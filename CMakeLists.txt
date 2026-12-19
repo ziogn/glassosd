@@ -56,6 +56,7 @@ qt_add_executable(glassosd
     src/soundplayer.cpp
     src/busywatcher.cpp
     src/systemcontrols.cpp
+    src/notifyconfig.cpp
 )
 
 target_compile_definitions(glassosd PRIVATE GLASSOSD_VERSION="${PROJECT_VERSION}")
@@ -117,6 +118,7 @@ qt_add_qml_module(glassosd
         src/mpriscontroller.h
         src/theme.h
         src/modules.h
+        src/notifyconfig.h
         src/buttonsmodel.h
         src/snoozestore.h
         src/soundplayer.h

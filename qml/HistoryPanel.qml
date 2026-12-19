@@ -43,6 +43,17 @@ Window {
         function onChanged() { Surface.setOutput(win, Appearance.centreOutput) }
     }
 
+    /* Installing or removing glassosd-notify-config should show or hide the
+       Configure button without restarting the daemon. Checking it when the
+       centre opens catches package changes made since it was last shown. */
+    Connections {
+        target: HistoryModel
+        function onPanelOpenChanged() {
+            if (HistoryModel.panelOpen)
+                NotifyConfig.refresh()
+        }
+    }
+
     /* One row of the per-app settings panel: what the switch does, then why
        you would want it, then the switch. The second line is not decoration —
        "Ignore" and "Mute" are one word apart and four letters different, and
@@ -172,6 +183,18 @@ Window {
                     visible: HistoryModel.groupFilter !== ""
                     label: "Show all"
                     onActivated: HistoryModel.clearFilter()
+                }
+
+                /* Only present when the separate glassosd-notify-config
+                   package has installed its browser UI. Kept immediately
+                   left of Clear so the two panel actions stay together. */
+                PanelButton {
+                    visible: NotifyConfig.available
+                    label: "Configure"
+                    onActivated: {
+                        HistoryModel.panelOpen = false
+                        NotifyConfig.open()
+                    }
                 }
 
                 PanelButton {

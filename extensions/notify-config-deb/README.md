@@ -53,6 +53,10 @@ package install never rewrites personal settings.
 The package installs a self-contained configuration page. Open
 `/usr/share/glassosd-notify-config/ui/index.html` in a browser, or open
 `ui/index.html` directly from this directory without installing anything.
+When the installed glassosd supports it, the notification centre also shows
+a **Configure** button immediately left of **Clear**; clicking it opens this
+page in the default browser. The button only appears while the package's UI
+file is present.
 
 The left sidebar switches between four categories: 基础显示, 弹窗与超时,
 分组与空闲 and 隐私与集成. The right panel edits the 19 `[Notifications]`
