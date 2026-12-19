@@ -13,7 +13,7 @@ notification keys are visible in one file instead of being implicit.
 ## Build
 
 ```bash
-cd extensions/notify-config-deb
+cd extensions/notify-config
 dpkg-buildpackage -us -uc -b
 ```
 

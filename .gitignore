@@ -14,4 +14,4 @@ rpmbuild/
 
 # Debian package build scratch
 .debhelper/
-extensions/notify-config-deb/debian/glassosd-notify-config/
+extensions/notify-config/debian/glassosd-notify-config/
