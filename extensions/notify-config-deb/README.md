@@ -26,12 +26,40 @@ The package is written one directory up:
 sudo apt install ../glassosd-notify-config_0.1.0_all.deb
 ```
 
+Or let the script build the package when it is missing and install it:
+
+```bash
+sudo ./install.sh
+```
+
+Run it from this directory; it also works when invoked by path from
+elsewhere. It requires root, reads the version from `debian/changelog`,
+runs `dpkg-buildpackage -us -uc -b` only when the matching
+`../glassosd-notify-config_<version>_all.deb` is absent, and installs the
+package with `apt-get install -y --no-install-recommends`. It does not
+download other packages.
+
 Installed files:
 
 - `/etc/xdg/glassosdrc` — the `[Notifications]` preset (a conffile).
+- `/usr/share/glassosd-notify-config/ui/` — the browser configuration UI
+  (`index.html`, `style.css`, `app.js`).
 
 A user's `~/.config/glassosdrc` overrides the system-wide file, so a
 package install never rewrites personal settings.
+
+## Configuration UI
+
+The package installs a self-contained configuration page. Open
+`/usr/share/glassosd-notify-config/ui/index.html` in a browser, or open
+`ui/index.html` directly from this directory without installing anything.
+
+The left sidebar switches between four categories: 基础显示, 弹窗与超时,
+分组与空闲 and 隐私与集成. The right panel edits the 19 `[Notifications]`
+keys and the generated `[Notifications]` block updates as values change;
+the Copy button puts it on the clipboard. The page has no backend and
+never writes `~/.config/glassosdrc` or calls `glassosdctl`; paste the
+copied block into your config by hand.
 
 ## Contents
 

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: 2026 glassosd contributors -->
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>glassosd 通知配置</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <h1>glassosd 通知配置</h1>
+      <p class="sidebar-note">选择分类修改 [Notifications] 设置</p>
+      <nav aria-label="配置分类">
+        <ul class="category-list">
+          <li><button type="button" class="category-button active" id="tab-basic" role="tab" aria-selected="true" aria-controls="panel-basic" data-category="basic">基础显示</button></li>
+          <li><button type="button" class="category-button" id="tab-popup" role="tab" aria-selected="false" aria-controls="panel-popup" data-category="popup">弹窗与超时</button></li>
+          <li><button type="button" class="category-button" id="tab-grouping" role="tab" aria-selected="false" aria-controls="panel-grouping" data-category="grouping">分组与空闲</button></li>
+          <li><button type="button" class="category-button" id="tab-privacy" role="tab" aria-selected="false" aria-controls="panel-privacy" data-category="privacy">隐私与集成</button></li>
+        </ul>
+      </nav>
+    </aside>
+    <main class="content">
+      <section class="panel" id="panel-basic" role="tabpanel" aria-labelledby="tab-basic" data-panel="basic">
+        <h2>基础显示</h2>
+        <div class="field">
+          <label for="key-Enabled"><span class="field-title">启用通知弹窗</span> <code class="field-key">Enabled</code></label>
+          <input type="checkbox" id="key-Enabled" data-key="Enabled" data-kind="bool" checked>
+        </div>
+        <div class="field">
+          <label for="key-Limit"><span class="field-title">同屏最多弹窗数</span> <code class="field-key">Limit</code></label>
+          <input type="number" id="key-Limit" data-key="Limit" data-kind="number" min="0" step="1" value="4">
+        </div>
+        <div class="field">
+          <label for="key-HistoryLength"><span class="field-title">历史记录保留条数</span> <code class="field-key">HistoryLength</code></label>
+          <input type="number" id="key-HistoryLength" data-key="HistoryLength" data-kind="number" min="0" step="1" value="200">
+        </div>
+        <div class="field">
+          <label for="key-NewestFirst"><span class="field-title">历史记录最新在上</span> <code class="field-key">NewestFirst</code></label>
+          <input type="checkbox" id="key-NewestFirst" data-key="NewestFirst" data-kind="bool">
+        </div>
+        <div class="field">
+          <label for="key-IndicateHidden"><span class="field-title">显示「还有 N 条」提示</span> <code class="field-key">IndicateHidden</code></label>
+          <input type="checkbox" id="key-IndicateHidden" data-key="IndicateHidden" data-kind="bool" checked>
+        </div>
+      </section>
+      <section class="panel" id="panel-popup" role="tabpanel" aria-labelledby="tab-popup" data-panel="popup" hidden>
+        <h2>弹窗与超时</h2>
+        <div class="field">
+          <label for="key-Timeout"><span class="field-title">普通弹窗停留时间（毫秒）</span> <code class="field-key">Timeout</code></label>
+          <input type="number" id="key-Timeout" data-key="Timeout" data-kind="number" min="0" step="1" value="6000">
+        </div>
+        <div class="field">
+          <label for="key-TimeoutLow"><span class="field-title">低优先级停留时间（毫秒）</span> <code class="field-key">TimeoutLow</code></label>
+          <input type="number" id="key-TimeoutLow" data-key="TimeoutLow" data-kind="number" min="0" step="1" value="4000">
+        </div>
+        <div class="field">
+          <label for="key-TimeoutCritical"><span class="field-title">紧急弹窗停留时间（毫秒）</span> <code class="field-key">TimeoutCritical</code></label>
+          <input type="number" id="key-TimeoutCritical" data-key="TimeoutCritical" data-kind="number" min="0" step="1" value="0">
+        </div>
+        <div class="field">
+          <label for="key-HoverPause"><span class="field-title">鼠标悬停时暂停关闭</span> <code class="field-key">HoverPause</code></label>
+          <input type="checkbox" id="key-HoverPause" data-key="HoverPause" data-kind="bool" checked>
+        </div>
+        <div class="field">
+          <label for="key-SnoozeMinutes"><span class="field-title">稍后提醒时长（分钟）</span> <code class="field-key">SnoozeMinutes</code></label>
+          <input type="number" id="key-SnoozeMinutes" data-key="SnoozeMinutes" data-kind="number" min="0" step="1" value="10">
+        </div>
+      </section>
+      <section class="panel" id="panel-grouping" role="tabpanel" aria-labelledby="tab-grouping" data-panel="grouping" hidden>
+        <h2>分组与空闲</h2>
+        <div class="field">
+          <label for="key-CoalesceThreshold"><span class="field-title">合并所需条数</span> <code class="field-key">CoalesceThreshold</code></label>
+          <input type="number" id="key-CoalesceThreshold" data-key="CoalesceThreshold" data-kind="number" min="0" step="1" value="3">
+        </div>
+        <div class="field">
+          <label for="key-CoalesceWindowMs"><span class="field-title">合并时间窗口（毫秒）</span> <code class="field-key">CoalesceWindowMs</code></label>
+          <input type="number" id="key-CoalesceWindowMs" data-key="CoalesceWindowMs" data-kind="number" min="0" step="1" value="20000">
+        </div>
+        <div class="field">
+          <label for="key-AutoCollapseOver"><span class="field-title">自动折叠的分组条数</span> <code class="field-key">AutoCollapseOver</code></label>
+          <input type="number" id="key-AutoCollapseOver" data-key="AutoCollapseOver" data-kind="number" min="0" step="1" value="3">
+        </div>
+        <div class="field">
+          <label for="key-IdleThresholdMs"><span class="field-title">判定离开的空闲时间（毫秒）</span> <code class="field-key">IdleThresholdMs</code></label>
+          <input type="number" id="key-IdleThresholdMs" data-key="IdleThresholdMs" data-kind="number" min="0" step="1" value="120000">
+        </div>
+        <div class="field">
+          <label for="key-QuietWhileBusy"><span class="field-title">忙碌时收起通知</span> <code class="field-key">QuietWhileBusy</code></label>
+          <input type="checkbox" id="key-QuietWhileBusy" data-key="QuietWhileBusy" data-kind="bool">
+        </div>
+      </section>
+      <section class="panel" id="panel-privacy" role="tabpanel" aria-labelledby="tab-privacy" data-panel="privacy" hidden>
+        <h2>隐私与集成</h2>
+        <div class="field">
+          <label for="key-JobProgress"><span class="field-title">显示文件操作进度卡片</span> <code class="field-key">JobProgress</code></label>
+          <input type="checkbox" id="key-JobProgress" data-key="JobProgress" data-kind="bool" checked>
+        </div>
+        <div class="field">
+          <label for="key-AppProgress"><span class="field-title">显示应用任务栏进度卡片</span> <code class="field-key">AppProgress</code></label>
+          <input type="checkbox" id="key-AppProgress" data-key="AppProgress" data-kind="bool" checked>
+        </div>
+        <div class="field">
+          <label for="key-LockscreenPrivacy"><span class="field-title">锁屏时通知显示方式</span> <code class="field-key">LockscreenPrivacy</code></label>
+          <select id="key-LockscreenPrivacy" data-key="LockscreenPrivacy" data-kind="enum">
+            <option value="show" selected>show（完整显示）</option>
+            <option value="hide-content">hide-content（隐藏内容）</option>
+            <option value="hide">hide（完全隐藏）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="key-Portal"><span class="field-title">由 glassosd 处理门户通知</span> <code class="field-key">Portal</code></label>
+          <input type="checkbox" id="key-Portal" data-key="Portal" data-kind="bool" checked>
+        </div>
+      </section>
+      <section class="output" aria-labelledby="output-title">
+        <div class="output-head">
+          <h2 id="output-title">生成的配置</h2>
+          <button type="button" class="copy-button" id="copy-config">复制</button>
+        </div>
+        <pre id="config-preview"></pre>
+        <p class="copy-status" id="copy-status" role="status"></p>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
