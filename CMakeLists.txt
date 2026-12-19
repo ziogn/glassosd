@@ -140,6 +140,14 @@ target_link_libraries(glassosd PRIVATE
     PkgConfig::DBUS1
 )
 
+# KLocalizedQmlContext (KF6 6.8+) re-evaluates i18n() bindings after a
+# runtime language change. Older KF6 releases keep KLocalizedContext and
+# apply the Language setting when glassosd next starts.
+if(KF6_VERSION VERSION_GREATER_EQUAL 6.8 AND TARGET KF6::I18nQml)
+    target_link_libraries(glassosd PRIVATE KF6::I18nQml)
+    target_compile_definitions(glassosd PRIVATE GLASSOSD_LIVE_LANGUAGE_SWITCH)
+endif()
+
 # Unit tests for the pure logic — the queue, history, rules and sound
 # selection. Nothing here needs a compositor or a session bus, which is the
 # whole point: it is the part that can be checked on every push. ON by default

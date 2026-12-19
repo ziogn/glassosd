@@ -14,6 +14,7 @@
 #include "trayicon.h"
 #include "historymodel.h"
 #include "notificationmodel.h"
+#include "notifyconfig.h"
 #include "notificationserver.h"
 #include "lockwatcher.h"
 #include "portalrelay.h"
@@ -49,7 +50,11 @@
 #include <KConfigGroup>
 #include <KConfigWatcher>
 #include <KGlobalAccel>
+#ifdef GLASSOSD_LIVE_LANGUAGE_SWITCH
+#include <KLocalizedQmlContext>
+#else
 #include <KLocalizedContext>
+#endif
 #include <KLocalizedString>
 #include <KSharedConfig>
 
@@ -186,15 +191,57 @@ int main(int argc, char *argv[])
 
     KLocalizedString::setApplicationDomain(QByteArrayLiteral("glassosd"));
 
+    auto cfg = KSharedConfig::openConfig(QStringLiteral("glassosdrc"));
+    KConfigGroup notifyCfg(cfg, QStringLiteral("Notifications"));
+
+    /* Apply the language choice before any model or QML object is built, so
+       startup notifications and the first rendered frame already use it.
+       "system" follows the desktop locale. */
+    QString activeLanguage;
+    const auto applyLanguage = [&activeLanguage](const QString &requested) {
+        const QString wanted =
+            (requested == QLatin1String("en") || requested == QLatin1String("zh_CN"))
+            ? requested
+            : QStringLiteral("system");
+        if (wanted == activeLanguage) {
+            return false;
+        }
+        activeLanguage = wanted;
+        if (wanted == QLatin1String("en")) {
+            KLocalizedString::setLanguages({QStringLiteral("en")});
+        } else if (wanted == QLatin1String("zh_CN")) {
+            KLocalizedString::setLanguages({QStringLiteral("zh_CN")});
+        } else {
+            KLocalizedString::clearLanguages();
+        }
+        return true;
+    };
+    applyLanguage(notifyCfg.readEntry("Language", QStringLiteral("system")));
+
     QQmlApplicationEngine engine;
     /* Expose i18n()/i18nc()/i18np() to QML through the KI18n QML context,
-       using the same "glassosd" catalog as the C++ side. KLocalizedContext
-       is used instead of KLocalization::setupLocalizedContext() because the
-       project still declares KF6 6.0 as its minimum; the replacement is
-       only available from KF6 6.8. */
+       using the same "glassosd" catalog as the C++ side. KF6 6.8+ gets the
+       replacement context, which refreshes i18n() bindings when the language
+       changes; older KF6 keeps KLocalizedContext and applies it on restart. */
+#ifdef GLASSOSD_LIVE_LANGUAGE_SWITCH
+    auto *localizedContext = KLocalization::setupLocalizedContext(&engine);
+    localizedContext->setTranslationDomain(QStringLiteral("glassosd"));
+#else
     auto *localizedContext = new KLocalizedContext(&engine);
     localizedContext->setTranslationDomain(QStringLiteral("glassosd"));
     engine.rootContext()->setContextObject(localizedContext);
+#endif
+#ifdef GLASSOSD_LIVE_LANGUAGE_SWITCH
+    auto *notifyConfig = engine.singletonInstance<NotifyConfig *>(
+        QStringLiteral("org.glassosd.ui"), QStringLiteral("NotifyConfig"));
+    if (notifyConfig) {
+        QObject::connect(notifyConfig, &NotifyConfig::valuesChanged, &engine, [&]() {
+            if (applyLanguage(notifyConfig->values().value(QStringLiteral("Language")).toString())) {
+                engine.retranslate();
+            }
+        });
+    }
+#endif
     /* Phase 2 finding: Fedora's Papirus-Dark inherits breeze-dark, not
        Papirus, so the dunstrc chain never actually reached Papirus. Naming
        plain Papirus as the fallback is what restores third-party app-icon
@@ -268,9 +315,6 @@ int main(int argc, char *argv[])
 
     auto *notifications = engine.singletonInstance<NotificationModel *>(
         QStringLiteral("org.glassosd.ui"), QStringLiteral("NotificationModel"));
-
-    auto cfg = KSharedConfig::openConfig(QStringLiteral("glassosdrc"));
-    KConfigGroup notifyCfg(cfg, QStringLiteral("Notifications"));
 
     /* Applied on start and again whenever glassosdrc changes on disk, so
        `kwriteconfig6` (or glassosdctl) takes effect immediately instead of
@@ -439,8 +483,14 @@ int main(int argc, char *argv[])
        and connecting to the dangling pointer segfaulted on startup. */
     KConfigWatcher::Ptr watcher = KConfigWatcher::create(cfg);
     QObject::connect(watcher.get(), &KConfigWatcher::configChanged, &app,
-                     [=](const KConfigGroup &group, const QByteArrayList &) mutable {
+                     [=, &engine](const KConfigGroup &group, const QByteArrayList &) mutable {
                          applySettings();
+#ifdef GLASSOSD_LIVE_LANGUAGE_SWITCH
+                         if (applyLanguage(KConfigGroup(cfg, QStringLiteral("Notifications"))
+                                               .readEntry("Language", QStringLiteral("system")))) {
+                             engine.retranslate();
+                         }
+#endif
                          history->setNewestFirst(
                              KConfigGroup(cfg, QStringLiteral("Notifications"))
                                  .readEntry("NewestFirst", true));

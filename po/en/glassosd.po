@@ -564,3 +564,17 @@ msgstr "Follow theme"
 msgid "Enter #rgb or #rrggbb and press Enter to save."
 msgstr "Enter #rgb or #rrggbb and press Enter to save."
 
+msgid "Language"
+msgstr "Language"
+
+msgid "Language used by glassosd and the notification centre. Follow system uses the desktop locale; English and Simplified Chinese can be chosen explicitly."
+msgstr "Language used by glassosd and the notification centre. Follow system uses the desktop locale; English and Simplified Chinese can be chosen explicitly."
+
+msgid "system · Follow system"
+msgstr "system · Follow system"
+
+msgid "en · English"
+msgstr "en · English"
+
+msgid "zh_CN · Simplified Chinese"
+msgstr "zh_CN · Simplified Chinese"

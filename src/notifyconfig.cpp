@@ -23,11 +23,14 @@ struct SettingSpec {
     QStringList choices;
 };
 
-/* The 19 keys the configuration view manages. Defaults match
-   man/glassosdrc.5:19-139. */
+/* The 20 keys the configuration view manages. Defaults match
+   man/glassosdrc.5. */
 const QList<SettingSpec> &specs()
 {
     static const QList<SettingSpec> list = {
+        {QStringLiteral("Language"), Kind::Enum,
+         QStringLiteral("system"), 0,
+         {QStringLiteral("system"), QStringLiteral("en"), QStringLiteral("zh_CN")}},
         {QStringLiteral("Enabled"), Kind::Bool, true, 0, {}},
         {QStringLiteral("Limit"), Kind::Int, 4, 0, {}},
         {QStringLiteral("HistoryLength"), Kind::Int, 200, 1, {}},
@@ -154,6 +157,15 @@ NotifyConfig::NotifyConfig(QObject *parent)
     , m_config(KSharedConfig::openConfig(QStringLiteral("glassosdrc")))
 {
     m_values = readAll();
+}
+
+bool NotifyConfig::languageSwitchLive() const
+{
+#ifdef GLASSOSD_LIVE_LANGUAGE_SWITCH
+    return true;
+#else
+    return false;
+#endif
 }
 
 QVariantMap NotifyConfig::readAll() const

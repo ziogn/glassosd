@@ -45,22 +45,22 @@ glassosd_test(tst_historymodel
 
 glassosd_test(tst_notificationmodel
     SOURCES notificationmodel.cpp soundplayer.cpp
-    LIBS Qt6::Qml Qt6::Quick KF6::WindowSystem KF6::IdleTime)
+    LIBS Qt6::Qml Qt6::Quick KF6::WindowSystem KF6::IdleTime KF6::I18n)
 
 glassosd_test(tst_portalserver
     SOURCES portalserver.cpp portalbackend.cpp notificationserver.cpp notificationmodel.cpp
             historymodel.cpp rules.cpp soundplayer.cpp notification.cpp
-    LIBS Qt6::Qml Qt6::Quick KF6::WindowSystem KF6::IdleTime KF6::ConfigCore)
+    LIBS Qt6::Qml Qt6::Quick KF6::WindowSystem KF6::IdleTime KF6::ConfigCore KF6::I18n)
 
 glassosd_test(tst_portalrelay
     SOURCES portalrelay.cpp portalbackend.cpp notificationserver.cpp notificationmodel.cpp
             historymodel.cpp rules.cpp soundplayer.cpp notification.cpp
-    LIBS Qt6::Qml Qt6::Quick KF6::WindowSystem KF6::IdleTime KF6::ConfigCore)
+    LIBS Qt6::Qml Qt6::Quick KF6::WindowSystem KF6::IdleTime KF6::ConfigCore KF6::I18n)
 
 glassosd_test(tst_notificationserver
     SOURCES notificationserver.cpp notificationmodel.cpp historymodel.cpp rules.cpp
             soundplayer.cpp notification.cpp
-    LIBS Qt6::Qml Qt6::Quick KF6::WindowSystem KF6::IdleTime KF6::ConfigCore)
+    LIBS Qt6::Qml Qt6::Quick KF6::WindowSystem KF6::IdleTime KF6::ConfigCore KF6::I18n)
 
 glassosd_test(tst_jobviewmonitor
     SOURCES jobviewmonitor.cpp
@@ -69,18 +69,18 @@ glassosd_test(tst_jobviewmonitor
 glassosd_test(tst_jobbridge
     SOURCES jobbridge.cpp notificationserver.cpp notificationmodel.cpp historymodel.cpp rules.cpp
             soundplayer.cpp notification.cpp
-    LIBS Qt6::Qml Qt6::Quick KF6::WindowSystem KF6::IdleTime KF6::ConfigCore)
+    LIBS Qt6::Qml Qt6::Quick KF6::WindowSystem KF6::IdleTime KF6::ConfigCore KF6::I18n)
 
 glassosd_test(tst_snoozestore
     SOURCES snoozestore.cpp)
 
 glassosd_test(tst_notifyconfig
     SOURCES notifyconfig.cpp
-    LIBS Qt6::Qml KF6::ConfigCore)
+    LIBS Qt6::Qml KF6::ConfigCore KF6::I18n)
 
 glassosd_test(tst_themeconfig
     SOURCES themeconfig.cpp theme.cpp
-    LIBS Qt6::Qml KF6::ConfigCore)
+    LIBS Qt6::Qml KF6::ConfigCore KF6::I18n)
 
 # The CLI's list of known keys, checked against the man page.
 add_test(NAME glassosdctl_set_keys

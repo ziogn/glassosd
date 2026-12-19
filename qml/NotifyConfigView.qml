@@ -26,6 +26,10 @@ Item {
         {
             label: i18n("Basic display"),
             items: [
+                { key: "Language", title: i18n("Language"), kind: "enum",
+                  restart: !NotifyConfig.languageSwitchLive,
+                  detail: i18n("Language used by glassosd and the notification centre. Follow system uses the desktop locale; English and Simplified Chinese can be chosen explicitly."),
+                  choices: ["system", "en", "zh_CN"] },
                 { key: "Enabled", title: i18n("Enable notification popups"), kind: "bool",
                   detail: i18n("Whether to show notification popups. When disabled, notifications still go to the notification centre.") },
                 { key: "Limit", title: i18n("Maximum popups on screen"), kind: "int", minimum: 0, unit: i18n("popups"),
@@ -255,6 +259,12 @@ Item {
         }
 
         function choiceLabel(value) {
+            if (value === "system")
+                return i18n("system · Follow system")
+            if (value === "en")
+                return i18n("en · English")
+            if (value === "zh_CN")
+                return i18n("zh_CN · Simplified Chinese")
             if (value === "show")
                 return i18n("show · Show in full")
             if (value === "hide-content")

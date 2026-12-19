@@ -562,3 +562,17 @@ msgstr "跟随主题"
 msgid "Enter #rgb or #rrggbb and press Enter to save."
 msgstr "输入 #rgb 或 #rrggbb 后按回车保存。"
 
+msgid "Language"
+msgstr "语言"
+
+msgid "Language used by glassosd and the notification centre. Follow system uses the desktop locale; English and Simplified Chinese can be chosen explicitly."
+msgstr "glassosd 和通知中心使用的语言。跟随系统使用桌面语言环境；也可以显式选择英语或简体中文。"
+
+msgid "system · Follow system"
+msgstr "system · 跟随系统"
+
+msgid "en · English"
+msgstr "en · 英文"
+
+msgid "zh_CN · Simplified Chinese"
+msgstr "zh_CN · 简体中文"
