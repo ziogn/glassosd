@@ -11,3 +11,7 @@ compile_commands.json
 *.rpm
 *.tar.gz
 rpmbuild/
+
+# Debian package build scratch
+.debhelper/
+extensions/notify-config/debian/glassosd-notify-config/

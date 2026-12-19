@@ -26,6 +26,10 @@ class Appearance : public QObject
 
     Q_PROPERTY(bool dark READ dark NOTIFY changed)
     Q_PROPERTY(QColor accent READ accent NOTIFY changed)
+    /* Whether [Appearance] AccentColor is set. Style.qml lets an override win
+       over the theme file's accent; without this flag a theme's accent always
+       shadowed the configured value. */
+    Q_PROPERTY(bool accentOverridden READ accentOverridden NOTIFY changed)
     /* "segmented" (discrete blocks, macOS-classic) or "bar" (continuous). */
     Q_PROPERTY(QString levelStyle READ levelStyle NOTIFY changed)
     /* "current" (follow the compositor), "primary", or an output name.
@@ -110,6 +114,7 @@ public:
 
     bool dark() const { return m_dark; }
     QColor accent() const { return m_accent; }
+    bool accentOverridden() const { return m_accentOverridden; }
     QString levelStyle() const { return m_levelStyle; }
     QString output() const { return m_output; }
     QString notifyOutput() const { return m_notifyOutput; }
@@ -135,7 +140,7 @@ public:
     Q_INVOKABLE bool hasWidget(const QString &name) const { return m_widgets.contains(name); }
     Q_INVOKABLE int widgetOrder(const QString &name) const { return m_widgets.indexOf(name); }
 
-    void reload();
+    Q_INVOKABLE void reload();
 
 Q_SIGNALS:
     void changed();
@@ -144,6 +149,7 @@ private:
     KSharedConfig::Ptr m_config;
     bool m_dark = true;
     QColor m_accent = QColor(QStringLiteral("#3daee9"));
+    bool m_accentOverridden = false;
     QString m_levelStyle = QStringLiteral("segmented");
     QString m_output = QStringLiteral("current");
     QString m_notifyOutput = QStringLiteral("current");

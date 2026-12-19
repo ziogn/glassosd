@@ -74,6 +74,14 @@ glassosd_test(tst_jobbridge
 glassosd_test(tst_snoozestore
     SOURCES snoozestore.cpp)
 
+glassosd_test(tst_notifyconfig
+    SOURCES notifyconfig.cpp
+    LIBS Qt6::Qml KF6::ConfigCore)
+
+glassosd_test(tst_themeconfig
+    SOURCES themeconfig.cpp theme.cpp
+    LIBS Qt6::Qml KF6::ConfigCore)
+
 # The CLI's list of known keys, checked against the man page.
 add_test(NAME glassosdctl_set_keys
          COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/glassosdctl-set-keys.sh

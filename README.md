@@ -310,6 +310,10 @@ Saving the file re-themes the running daemon. `material-dark.json` and
 `nord.json` in [`themes/`](themes/) are worked examples of turning the glass
 off entirely.
 
+The notification centre's **Configure** view also has a 主题 category for
+switching the theme file, dark/light palette and accent colour live, without
+restarting the daemon.
+
 **The full reference is `man glassosdrc`** — every setting, the rules engine,
 focus modes, sounds, widgets, the button grid and all the theme keys.
 

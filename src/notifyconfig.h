@@ -1,0 +1,60 @@
+/*
+    SPDX-FileCopyrightText: 2026 glassosd contributors
+
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+/*
+    The notification settings exposed to the built-in configuration view.
+
+    Every value lives in the [Notifications] group of ~/.config/glassosdrc, the
+    same file glassosdctl and hand edits write. This class only reads the 19
+    keys the view manages and writes back the single key a control changed;
+    other groups and keys are left alone. DoNotDisturb is deliberately not part
+    of this set: it is runtime state that glassosd itself persists.
+*/
+#pragma once
+
+#include <KSharedConfig>
+#include <QObject>
+#include <QQmlEngine>
+#include <QVariantMap>
+
+class NotifyConfig : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+
+    /* Current settings, with defaults filled in for keys missing from the
+       file. Replace the whole map on reload/changed so QML bindings refresh. */
+    Q_PROPERTY(QVariantMap values READ values NOTIFY valuesChanged)
+    /* Empty when the last write succeeded; a human-readable reason otherwise. */
+    Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+
+public:
+    explicit NotifyConfig(QObject *parent = nullptr);
+
+    QVariantMap values() const { return m_values; }
+    QString error() const { return m_error; }
+
+    /* Re-read from disk. Called whenever the configuration view opens, and
+       after a write, so a value changed by glassosdctl or by hand is picked
+       up instead of being overwritten from a stale copy. */
+    Q_INVOKABLE void reload();
+
+    /* Validate and persist one key. Returns false without writing anything
+       when the key is unknown or the value is not acceptable. */
+    Q_INVOKABLE bool setValue(const QString &key, const QVariant &value);
+
+Q_SIGNALS:
+    void valuesChanged();
+    void errorChanged();
+
+private:
+    void setError(const QString &message);
+    QVariantMap readAll() const;
+
+    KSharedConfig::Ptr m_config;
+    QVariantMap m_values;
+    QString m_error;
+};

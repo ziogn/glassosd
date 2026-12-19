@@ -17,6 +17,11 @@ import org.glassosd.ui
 Window {
     id: win
 
+    /* Whether the native notification settings view is showing inside the
+       centre instead of the notification list. Reset whenever the centre
+       closes so the next open starts on notifications. */
+    property bool configOpen: false
+
     flags: Qt.FramelessWindowHint
     color: "transparent"
     visible: Modules.notificationCentre && HistoryModel.panelOpen
@@ -41,6 +46,20 @@ Window {
     Connections {
         target: Appearance
         function onChanged() { Surface.setOutput(win, Appearance.centreOutput) }
+    }
+
+    /* The native settings view is part of glassosd, so Configure is always
+       available. Reload the configuration whenever the centre opens: the
+       file may have changed through glassosdctl or by hand since last time. */
+    Connections {
+        target: HistoryModel
+        function onPanelOpenChanged() {
+            win.configOpen = false
+            if (HistoryModel.panelOpen) {
+                NotifyConfig.reload()
+                ThemeConfig.reload()
+            }
+        }
     }
 
     /* One row of the per-app settings panel: what the switch does, then why
@@ -136,7 +155,12 @@ Window {
 
         Component.onCompleted: refreshBlur()
 
-        Keys.onEscapePressed: HistoryModel.panelOpen = false
+        Keys.onEscapePressed: {
+            if (win.configOpen)
+                win.configOpen = false
+            else
+                HistoryModel.panelOpen = false
+        }
 
         MouseArea { anchors.fill: parent; onClicked: {} }
 
@@ -172,6 +196,15 @@ Window {
                     visible: HistoryModel.groupFilter !== ""
                     label: "Show all"
                     onActivated: HistoryModel.clearFilter()
+                }
+
+                PanelButton {
+                    label: "Configure"
+                    onActivated: {
+                        win.configOpen = true
+                        NotifyConfig.reload()
+                        ThemeConfig.reload()
+                    }
                 }
 
                 PanelButton {
@@ -1021,6 +1054,7 @@ Window {
             anchors.fill: parent
             anchors.margins: Style.padding
             spacing: 10
+            visible: !win.configOpen
 
             /* Order and membership both come from the config. A name the
                build does not know is dropped by Appearance::reload with a
@@ -1042,6 +1076,13 @@ Window {
                     sourceComponent: panel.widgetComponents[modelData] || null
                 }
             }
+        }
+
+        NotifyConfigView {
+            anchors.fill: parent
+            anchors.margins: Style.padding
+            visible: win.configOpen
+            onBackRequested: win.configOpen = false
         }
     }
 }

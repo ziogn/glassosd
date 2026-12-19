@@ -71,7 +71,7 @@ public:
        search order in shell. */
     static QStringList searchPaths();
 
-    void reload();
+    Q_INVOKABLE void reload();
 
 Q_SIGNALS:
     void changed();

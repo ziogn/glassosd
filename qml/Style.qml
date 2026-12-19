@@ -260,7 +260,11 @@ QtObject {
     /* 0.55 measured at 3.94 against the light card — under the 4.5 AA body
        threshold. 0.68 clears it while still reading as secondary text. */
     readonly property color foregroundDim: tcolor("text.secondary", dark ? Qt.rgba(0xf4/255,0xf6/255,0xf8/255,0.60) : Qt.rgba(0x16/255,0x18/255,0x1c/255,0.68))
-    readonly property color accent: tcolor("accent", Appearance.accent)
+    /* An explicit [Appearance] AccentColor overrides the theme's accent, as
+       documented; otherwise the theme file's accent wins. */
+    readonly property color accent: Appearance.accentOverridden
+                                    ? Appearance.accent
+                                    : tcolor("accent", Appearance.accent)
     readonly property color critical: tcolor("urgency.critical", "#da4453")
 
     /* An "on" lock has to be unmistakable at a glance, so the chip fills with

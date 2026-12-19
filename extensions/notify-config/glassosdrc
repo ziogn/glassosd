@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 glassosd contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+# System-wide glassosd notification configuration shipped by
+# glassosd-notify-config. Every key below is documented in
+# glassosdrc(5) under THE NOTIFICATIONS GROUP and set to its documented
+# default; edit ~/.config/glassosdrc to override it per user.
+
+[Notifications]
+Enabled=true
+Limit=4
+HistoryLength=200
+Timeout=6000
+TimeoutLow=4000
+TimeoutCritical=0
+HoverPause=true
+IndicateHidden=true
+CoalesceThreshold=3
+CoalesceWindowMs=20000
+AutoCollapseOver=3
+IdleThresholdMs=120000
+NewestFirst=false
+SnoozeMinutes=10
+QuietWhileBusy=false
+JobProgress=true
+AppProgress=true
+LockscreenPrivacy=show
+Portal=true

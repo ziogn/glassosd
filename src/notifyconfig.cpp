@@ -1,0 +1,242 @@
+/*
+    SPDX-FileCopyrightText: 2026 glassosd contributors
+
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+#include "notifyconfig.h"
+
+#include <KConfigGroup>
+
+#include <cmath>
+#include <limits>
+
+namespace
+{
+enum class Kind { Bool, Int, Enum };
+
+struct SettingSpec {
+    QString key;
+    Kind kind;
+    QVariant defaultValue;
+    int minimum;
+    QStringList choices;
+};
+
+/* The 19 keys the configuration view manages. Defaults match
+   man/glassosdrc.5:19-139. */
+const QList<SettingSpec> &specs()
+{
+    static const QList<SettingSpec> list = {
+        {QStringLiteral("Enabled"), Kind::Bool, true, 0, {}},
+        {QStringLiteral("Limit"), Kind::Int, 4, 0, {}},
+        {QStringLiteral("HistoryLength"), Kind::Int, 200, 1, {}},
+        {QStringLiteral("Timeout"), Kind::Int, 6000, 0, {}},
+        {QStringLiteral("TimeoutLow"), Kind::Int, 4000, 0, {}},
+        {QStringLiteral("TimeoutCritical"), Kind::Int, 0, 0, {}},
+        {QStringLiteral("HoverPause"), Kind::Bool, true, 0, {}},
+        {QStringLiteral("IndicateHidden"), Kind::Bool, true, 0, {}},
+        {QStringLiteral("CoalesceThreshold"), Kind::Int, 3, 0, {}},
+        {QStringLiteral("CoalesceWindowMs"), Kind::Int, 20000, 0, {}},
+        {QStringLiteral("AutoCollapseOver"), Kind::Int, 3, 0, {}},
+        {QStringLiteral("IdleThresholdMs"), Kind::Int, 120000, 0, {}},
+        {QStringLiteral("NewestFirst"), Kind::Bool, false, 0, {}},
+        {QStringLiteral("SnoozeMinutes"), Kind::Int, 10, 0, {}},
+        {QStringLiteral("QuietWhileBusy"), Kind::Bool, false, 0, {}},
+        {QStringLiteral("JobProgress"), Kind::Bool, true, 0, {}},
+        {QStringLiteral("AppProgress"), Kind::Bool, true, 0, {}},
+        {QStringLiteral("LockscreenPrivacy"), Kind::Enum,
+         QStringLiteral("show"), 0,
+         {QStringLiteral("show"), QStringLiteral("hide-content"), QStringLiteral("hide")}},
+        {QStringLiteral("Portal"), Kind::Bool, true, 0, {}},
+    };
+    return list;
+}
+
+const SettingSpec *specFor(const QString &key)
+{
+    for (const SettingSpec &spec : specs()) {
+        if (spec.key == key) {
+            return &spec;
+        }
+    }
+    return nullptr;
+}
+
+QVariant readOne(const KConfigGroup &group, const SettingSpec &spec)
+{
+    switch (spec.kind) {
+    case Kind::Bool:
+        return group.readEntry(spec.key, spec.defaultValue.toBool());
+    case Kind::Int: {
+        const int value = group.readEntry(spec.key, spec.defaultValue.toInt());
+        /* Keep an invalid hand-edited value from putting the control in a
+           state the view does not accept. It is not written back unless the
+           user edits this key. */
+        return qMax(spec.minimum, value);
+    }
+    case Kind::Enum: {
+        const QString value = group.readEntry(spec.key, spec.defaultValue.toString());
+        return spec.choices.contains(value) ? value : spec.defaultValue.toString();
+    }
+    }
+    return spec.defaultValue;
+}
+
+bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QString *error)
+{
+    switch (spec.kind) {
+    case Kind::Bool:
+        if (value.typeId() != QMetaType::Bool) {
+            *error = QStringLiteral("%1 must be true or false").arg(spec.key);
+            return false;
+        }
+        *out = value.toBool();
+        return true;
+    case Kind::Int: {
+        qlonglong number = 0;
+        const int type = value.typeId();
+        if (type == QMetaType::Int || type == QMetaType::Long || type == QMetaType::LongLong) {
+            number = value.toLongLong();
+        } else if (type == QMetaType::UInt || type == QMetaType::ULong || type == QMetaType::ULongLong) {
+            const qulonglong raw = value.toULongLong();
+            if (raw > static_cast<qulonglong>(std::numeric_limits<int>::max())) {
+                *error = QStringLiteral("%1 is too large").arg(spec.key);
+                return false;
+            }
+            number = static_cast<qlonglong>(raw);
+        } else if (type == QMetaType::Double) {
+            const double raw = value.toDouble();
+            if (!std::isfinite(raw) || std::floor(raw) != raw
+                || raw < std::numeric_limits<int>::min()
+                || raw > std::numeric_limits<int>::max()) {
+                *error = QStringLiteral("%1 must be a whole number").arg(spec.key);
+                return false;
+            }
+            number = static_cast<qlonglong>(raw);
+        } else {
+            *error = QStringLiteral("%1 must be a whole number").arg(spec.key);
+            return false;
+        }
+        if (number > std::numeric_limits<int>::max()) {
+            *error = QStringLiteral("%1 is too large").arg(spec.key);
+            return false;
+        }
+        if (number < spec.minimum) {
+            *error = spec.minimum > 0
+                ? QStringLiteral("%1 must be at least %2").arg(spec.key).arg(spec.minimum)
+                : QStringLiteral("%1 must not be negative").arg(spec.key);
+            return false;
+        }
+        *out = static_cast<int>(number);
+        return true;
+    }
+    case Kind::Enum:
+        if (value.typeId() != QMetaType::QString) {
+            *error = QStringLiteral("%1 must be one of %2")
+                         .arg(spec.key, spec.choices.join(QStringLiteral(", ")));
+            return false;
+        }
+        if (!spec.choices.contains(value.toString())) {
+            *error = QStringLiteral("%1 must be one of %2")
+                         .arg(spec.key, spec.choices.join(QStringLiteral(", ")));
+            return false;
+        }
+        *out = value.toString();
+        return true;
+    }
+    return false;
+}
+} // namespace
+
+NotifyConfig::NotifyConfig(QObject *parent)
+    : QObject(parent)
+    , m_config(KSharedConfig::openConfig(QStringLiteral("glassosdrc")))
+{
+    m_values = readAll();
+}
+
+QVariantMap NotifyConfig::readAll() const
+{
+    m_config->reparseConfiguration();
+    const KConfigGroup group(m_config, QStringLiteral("Notifications"));
+    QVariantMap values;
+    for (const SettingSpec &spec : specs()) {
+        values.insert(spec.key, readOne(group, spec));
+    }
+    return values;
+}
+
+void NotifyConfig::reload()
+{
+    m_config->reparseConfiguration();
+    const KConfigGroup group(m_config, QStringLiteral("Notifications"));
+    QVariantMap values;
+    for (const SettingSpec &spec : specs()) {
+        values.insert(spec.key, readOne(group, spec));
+    }
+    setError(QString());
+    m_values = values;
+    Q_EMIT valuesChanged();
+}
+
+bool NotifyConfig::setValue(const QString &key, const QVariant &value)
+{
+    const SettingSpec *spec = specFor(key);
+    if (!spec) {
+        setError(QStringLiteral("Unknown notification setting: %1").arg(key));
+        return false;
+    }
+
+    QVariant normalised;
+    QString reason;
+    if (!normalise(*spec, value, &normalised, &reason)) {
+        setError(reason);
+        return false;
+    }
+
+    /* Reparse before writing, matching AppSettings: glassosdctl or a hand
+       edit may have changed the file since the view opened, and syncing a
+       stale copy would lose it. Only the key that changed is written. */
+    m_config->reparseConfiguration();
+    if (!m_config->isConfigWritable(false)) {
+        setError(QStringLiteral("Could not write ~/.config/glassosdrc"));
+        return false;
+    }
+
+    KConfigGroup group(m_config, QStringLiteral("Notifications"));
+    switch (spec->kind) {
+    case Kind::Bool:
+        group.writeEntry(spec->key, normalised.toBool());
+        break;
+    case Kind::Int:
+        group.writeEntry(spec->key, normalised.toInt());
+        break;
+    case Kind::Enum:
+        group.writeEntry(spec->key, normalised.toString());
+        break;
+    }
+    m_config->sync();
+
+    /* Read it back from disk. KConfig::sync() reports nothing, so a failed
+       flush would otherwise look like a successful save and the control would
+       hold a value the daemon never sees. */
+    m_config->reparseConfiguration();
+    const KConfigGroup check(m_config, QStringLiteral("Notifications"));
+    if (readOne(check, *spec) != normalised) {
+        setError(QStringLiteral("Could not save %1 to ~/.config/glassosdrc").arg(spec->key));
+        return false;
+    }
+
+    setError(QString());
+    reload();
+    return true;
+}
+
+void NotifyConfig::setError(const QString &message)
+{
+    if (m_error == message) {
+        return;
+    }
+    m_error = message;
+    Q_EMIT errorChanged();
+}
