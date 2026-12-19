@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 glassosd contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+Source: glassosd-notify-config
+Section: misc
+Priority: optional
+Maintainer: glassosd contributors <glassosd@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: glassosd-notify-config
+Architecture: all
+Depends: ${misc:Depends}
+Recommends: glassosd
+Description: system-wide notification configuration for glassosd
+ Ships /etc/xdg/glassosdrc setting every documented key of the
+ [Notifications] group to its documented default. A user's
+ ~/.config/glassosdrc takes precedence.

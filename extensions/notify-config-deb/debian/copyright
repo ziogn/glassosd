@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 glassosd contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: glassosd-notify-config
+Source: https://github.com/glassosd/glassosd
+
+Files: *
+Copyright: 2026 glassosd contributors
+License: GPL-2.0-or-later
+ On Debian systems, the complete text of the GNU General Public
+ License version 2 can be found in /usr/share/common-licenses/GPL-2.
