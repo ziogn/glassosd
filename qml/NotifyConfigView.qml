@@ -11,10 +11,10 @@ import org.glassosd.ui
     The built-in notification settings view. It lives inside the notification
     centre so Configure never needs a browser or a separately installed UI.
 
-    Left is one of four categories; right shows that category's controls,
-    key names and explanations. Every control writes through NotifyConfig,
-    which changes only its own key in ~/.config/glassosdrc and reads the
-    file again before writing.
+    Left is one of five categories; right shows that category's controls,
+    key names and explanations. The first four write through NotifyConfig and
+    the theme category through ThemeConfig; both change only their own key in
+    ~/.config/glassosdrc and read the file again before writing.
 */
 Item {
     id: view
@@ -81,9 +81,63 @@ Item {
                 { key: "Portal", title: "由 glassosd 处理门户通知", kind: "bool", restart: true,
                   detail: "是否直接处理沙箱应用通过 xdg-desktop-portal 发送的通知；关闭时转发给其他通知守护进程。" }
             ]
+        },
+        {
+            label: "主题",
+            theme: true,
+            items: []
         }
     ]
     readonly property var currentItems: categories[categoryIndex].items
+    readonly property bool themeCategory: categories[categoryIndex].theme === true
+
+    readonly property var accentPresets: [
+        "#3daee9", "#2ecc71", "#f1c40f", "#e67e22",
+        "#e91e63", "#9b59b6", "#e74c3c"
+    ]
+
+    readonly property string errorText: {
+        const parts = []
+        if (NotifyConfig.error !== "")
+            parts.push(NotifyConfig.error)
+        if (ThemeConfig.error !== "")
+            parts.push(ThemeConfig.error)
+        return parts.join("\n")
+    }
+
+    /* Built-in defaults first, then the files found in the search path. A
+       file configured by absolute path is still selected, but it is not
+       listed here; currentThemeListed flags that for the warning row. */
+    readonly property var themeChoices: {
+        const out = [{
+            name: "",
+            title: "内置默认",
+            path: "不加载主题文件，使用程序内置的深色/浅色配色",
+            selected: ThemeConfig.currentTheme === ""
+        }]
+        const list = ThemeConfig.themes
+        for (let i = 0; i < list.length; ++i) {
+            const entry = list[i]
+            out.push({
+                name: entry.name,
+                title: entry.name,
+                path: entry.path,
+                selected: entry.selected === true
+            })
+        }
+        return out
+    }
+
+    readonly property bool currentThemeListed: {
+        if (ThemeConfig.currentTheme === "")
+            return true
+        const list = ThemeConfig.themes
+        for (let i = 0; i < list.length; ++i) {
+            if (list[i].selected === true)
+                return true
+        }
+        return false
+    }
 
     /* A numeric field with an explicit unit. Invalid input is rejected before
        reaching the config file, the field returns to the stored value, and the
@@ -381,9 +435,89 @@ Item {
         }
     }
 
+    /* A hex colour input for AccentColor. Format errors stay under the
+       control; a failed save is reported by ThemeConfig.error at the top. */
+    component HexColorField: Rectangle {
+        id: field
+        property string currentValue: "#3daee9"
+        property string errorText: ""
+        signal colorCommitted(string value)
+
+        implicitWidth: Style.px(98)
+        implicitHeight: Style.px(32)
+        radius: Style.px(8)
+        color: colorInput.activeFocus ? Style.controlFillHover : Style.controlFill
+        border.color: colorInput.activeFocus ? Style.accent : Style.controlEdge
+        border.width: 1
+        Behavior on color { ColorAnimation { duration: 100 } }
+
+        function resetText() {
+            colorInput.text = currentValue
+        }
+
+        function commit() {
+            const raw = colorInput.text.trim()
+            if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(raw)) {
+                errorText = "请输入 #rgb 或 #rrggbb 格式的颜色"
+                colorInput.text = currentValue
+                return
+            }
+            errorText = ""
+            colorCommitted(raw)
+        }
+
+        onCurrentValueChanged: {
+            if (!colorInput.activeFocus)
+                colorInput.text = currentValue
+        }
+
+        Component.onCompleted: colorInput.text = currentValue
+
+        TextInput {
+            id: colorInput
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: Style.px(8)
+            anchors.rightMargin: Style.px(8)
+            verticalAlignment: TextInput.AlignVCenter
+            color: Style.foreground
+            selectionColor: Style.accent
+            selectedTextColor: "white"
+            font.family: Style.fontFamily
+            font.pointSize: Style.fontSize - 1
+            inputMethodHints: Qt.ImhNoPredictiveText
+            maximumLength: 7
+            selectByMouse: true
+            onEditingFinished: field.commit()
+            Keys.onReturnPressed: field.commit()
+            Keys.onEnterPressed: field.commit()
+        }
+    }
+
+    function chooseTheme(name) {
+        if (ThemeConfig.setTheme(name))
+            Theme.reload()
+    }
+
+    function chooseColorScheme(scheme) {
+        if (ThemeConfig.setColorScheme(scheme))
+            Appearance.reload()
+    }
+
+    function applyAccent(color) {
+        if (!ThemeConfig.setAccentColor(color))
+            return false
+        Appearance.reload()
+        return true
+    }
+
     function selectCategory(index) {
         categoryIndex = index
         flick.contentY = 0
+        if (categories[index].theme === true)
+            ThemeConfig.reload()
     }
 
     ColumnLayout {
@@ -424,7 +558,7 @@ Item {
         }
 
         Rectangle {
-            visible: NotifyConfig.error !== ""
+            visible: view.errorText !== ""
             Layout.fillWidth: true
             implicitHeight: errorLabel.implicitHeight + Style.px(14)
             radius: Style.px(8)
@@ -438,7 +572,7 @@ Item {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.margins: Style.px(7)
-                text: NotifyConfig.error
+                text: view.errorText
                 color: Style.foreground
                 font.family: Style.fontFamily
                 font.pointSize: Style.fontSize - 2
@@ -545,6 +679,431 @@ Item {
                                 delegate: SettingRow {
                                     width: settingsColumn.width
                                     setting: modelData
+                                }
+                            }
+
+                            /* ---- Theme: colour scheme ---------------------- */
+                            Rectangle {
+                                visible: view.themeCategory
+                                width: settingsColumn.width
+                                implicitHeight: colorSchemeCard.implicitHeight + Style.px(20)
+                                radius: Style.px(10)
+                                color: Style.entryCard
+                                border.color: Style.entryCardEdge
+                                border.width: 1
+
+                                ColumnLayout {
+                                    id: colorSchemeCard
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: Style.px(10)
+                                    spacing: Style.px(5)
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "配色模式"
+                                        color: Style.foreground
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 1
+                                        font.bold: true
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "Theme"
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "深色或浅色决定程序的默认配色；主题文件里显式写出的颜色优先。内置主题大多按深色设计，浅色模式主要影响未被主题覆盖的部分。"
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Repeater {
+                                        model: [
+                                            { value: "dark", label: "深色 · dark" },
+                                            { value: "light", label: "浅色 · light" }
+                                        ]
+                                        delegate: Rectangle {
+                                            id: schemeOption
+                                            required property var modelData
+                                            readonly property bool selected: ThemeConfig.colorScheme === modelData.value
+
+                                            Layout.fillWidth: true
+                                            implicitHeight: schemeText.implicitHeight + Style.px(12)
+                                            radius: Style.px(8)
+                                            color: selected ? Style.controlFill
+                                                            : (schemeHover.containsMouse ? Style.controlFillHover : "transparent")
+                                            border.color: selected ? Style.accent : Style.controlEdge
+                                            border.width: 1
+
+                                            Rectangle {
+                                                id: schemeRadio
+                                                anchors.left: parent.left
+                                                anchors.leftMargin: Style.px(8)
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Style.px(14)
+                                                height: width
+                                                radius: width / 2
+                                                color: "transparent"
+                                                border.color: schemeOption.selected ? Style.accent : Style.foregroundDim
+                                                border.width: 1.5
+
+                                                Rectangle {
+                                                    anchors.centerIn: parent
+                                                    width: Style.px(6)
+                                                    height: width
+                                                    radius: width / 2
+                                                    color: Style.accent
+                                                    visible: schemeOption.selected
+                                                }
+                                            }
+
+                                            Text {
+                                                id: schemeText
+                                                anchors.left: schemeRadio.right
+                                                anchors.leftMargin: Style.px(8)
+                                                anchors.right: parent.right
+                                                anchors.rightMargin: Style.px(8)
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: schemeOption.modelData.label
+                                                color: Style.foreground
+                                                font.family: Style.fontFamily
+                                                font.pointSize: Style.fontSize - 2
+                                                wrapMode: Text.WordWrap
+                                            }
+
+                                            MouseArea {
+                                                id: schemeHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: view.chooseColorScheme(schemeOption.modelData.value)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            /* ---- Theme: theme file ------------------------- */
+                            Rectangle {
+                                visible: view.themeCategory
+                                width: settingsColumn.width
+                                implicitHeight: themeCard.implicitHeight + Style.px(20)
+                                radius: Style.px(10)
+                                color: Style.entryCard
+                                border.color: Style.entryCardEdge
+                                border.width: 1
+
+                                ColumnLayout {
+                                    id: themeCard
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: Style.px(10)
+                                    spacing: Style.px(5)
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: Style.px(8)
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: Style.px(2)
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: "主题文件"
+                                                color: Style.foreground
+                                                font.family: Style.fontFamily
+                                                font.pointSize: Style.fontSize - 1
+                                                font.bold: true
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: "ThemeFile"
+                                                color: Style.foregroundDim
+                                                font.family: Style.fontFamily
+                                                font.pointSize: Style.fontSize - 3
+                                            }
+                                        }
+
+                                        PanelButton {
+                                            Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                                            label: "刷新"
+                                            onActivated: ThemeConfig.reload()
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "位于 ~/.config/glassosd/themes、~/.local/share/glassosd/themes 或 /usr/share/glassosd/themes；同名时排在前面的目录优先。主题文件保存后即时生效，可用 glassosdctl edit-theme 在终端编辑自定义主题。"
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Rectangle {
+                                        visible: !view.currentThemeListed
+                                        Layout.fillWidth: true
+                                        implicitHeight: missingThemeLabel.implicitHeight + Style.px(12)
+                                        radius: Style.px(8)
+                                        color: Qt.rgba(Style.critical.r, Style.critical.g, Style.critical.b, 0.14)
+                                        border.color: Qt.rgba(Style.critical.r, Style.critical.g, Style.critical.b, 0.45)
+                                        border.width: 1
+
+                                        Text {
+                                            id: missingThemeLabel
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.leftMargin: Style.px(8)
+                                            anchors.rightMargin: Style.px(8)
+                                            text: "当前配置的主题文件不在搜索路径中：" + ThemeConfig.currentTheme
+                                            color: Style.foreground
+                                            font.family: Style.fontFamily
+                                            font.pointSize: Style.fontSize - 3
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+
+                                    Repeater {
+                                        model: view.themeChoices
+                                        delegate: Rectangle {
+                                            id: themeOption
+                                            required property var modelData
+                                            readonly property bool selected: modelData.selected === true
+
+                                            Layout.fillWidth: true
+                                            implicitHeight: themeOptionContent.implicitHeight + Style.px(12)
+                                            radius: Style.px(8)
+                                            color: selected ? Style.controlFill
+                                                            : (themeHover.containsMouse ? Style.controlFillHover : "transparent")
+                                            border.color: selected ? Style.accent : Style.controlEdge
+                                            border.width: 1
+
+                                            Rectangle {
+                                                id: themeRadio
+                                                anchors.left: parent.left
+                                                anchors.leftMargin: Style.px(8)
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Style.px(14)
+                                                height: width
+                                                radius: width / 2
+                                                color: "transparent"
+                                                border.color: themeOption.selected ? Style.accent : Style.foregroundDim
+                                                border.width: 1.5
+
+                                                Rectangle {
+                                                    anchors.centerIn: parent
+                                                    width: Style.px(6)
+                                                    height: width
+                                                    radius: width / 2
+                                                    color: Style.accent
+                                                    visible: themeOption.selected
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                id: themeOptionContent
+                                                anchors.left: themeRadio.right
+                                                anchors.leftMargin: Style.px(8)
+                                                anchors.right: parent.right
+                                                anchors.rightMargin: Style.px(8)
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                spacing: Style.px(1)
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: themeOption.modelData.title
+                                                    color: Style.foreground
+                                                    font.family: Style.fontFamily
+                                                    font.pointSize: Style.fontSize - 2
+                                                    font.bold: themeOption.selected
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: themeOption.modelData.path
+                                                    color: Style.foregroundDim
+                                                    font.family: Style.fontFamily
+                                                    font.pointSize: Style.fontSize - 4
+                                                    elide: Text.ElideMiddle
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: themeHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: view.chooseTheme(themeOption.modelData.name)
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: ThemeConfig.themes.length === 0
+                                        text: "搜索路径中没有找到主题文件，当前仅使用内置配色。"
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+                            }
+
+                            /* ---- Theme: accent colour ---------------------- */
+                            Rectangle {
+                                visible: view.themeCategory
+                                width: settingsColumn.width
+                                implicitHeight: accentCard.implicitHeight + Style.px(20)
+                                radius: Style.px(10)
+                                color: Style.entryCard
+                                border.color: Style.entryCardEdge
+                                border.width: 1
+
+                                ColumnLayout {
+                                    id: accentCard
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: Style.px(10)
+                                    spacing: Style.px(6)
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: Style.px(8)
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: Style.px(2)
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: "强调色"
+                                                color: Style.foreground
+                                                font.family: Style.fontFamily
+                                                font.pointSize: Style.fontSize - 1
+                                                font.bold: true
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: "AccentColor"
+                                                color: Style.foregroundDim
+                                                font.family: Style.fontFamily
+                                                font.pointSize: Style.fontSize - 3
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                                            text: ThemeConfig.accentOverridden ? "已覆盖主题强调色" : "跟随主题强调色"
+                                            color: Style.foregroundDim
+                                            font.family: Style.fontFamily
+                                            font.pointSize: Style.fontSize - 4
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "用于进度、开关和选中状态。浅色模式下会自动压暗以保证可读性；点击「跟随主题」可清除覆盖，改用主题文件的 accent。"
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: Style.px(7)
+
+                                        Repeater {
+                                            model: view.accentPresets
+                                            delegate: Rectangle {
+                                                id: swatch
+                                                required property string modelData
+                                                readonly property bool selected: ThemeConfig.accentOverridden
+                                                    && ThemeConfig.accentColor.toLowerCase() === modelData.toLowerCase()
+                                                width: Style.px(26)
+                                                height: width
+                                                radius: width / 2
+                                                color: modelData
+                                                border.color: selected ? Style.foreground : Style.controlEdge
+                                                border.width: selected ? 2 : 1
+                                                scale: swatchHover.containsMouse ? 1.08 : 1.0
+                                                Behavior on scale { NumberAnimation { duration: 90 } }
+
+                                                MouseArea {
+                                                    id: swatchHover
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    onClicked: {
+                                                        if (view.applyAccent(modelData)) {
+                                                            accentField.errorText = ""
+                                                            accentField.resetText()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: Style.px(8)
+
+                                        PanelButton {
+                                            label: "跟随主题"
+                                            accented: !ThemeConfig.accentOverridden
+                                            onActivated: {
+                                                if (ThemeConfig.setAccentColor("")) {
+                                                    Appearance.reload()
+                                                    accentField.errorText = ""
+                                                    accentField.resetText()
+                                                }
+                                            }
+                                        }
+
+                                        HexColorField {
+                                            id: accentField
+                                            currentValue: ThemeConfig.accentColor
+                                            onColorCommitted: (value) => {
+                                                if (view.applyAccent(value))
+                                                    accentField.errorText = ""
+                                                accentField.resetText()
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: accentField.errorText !== ""
+                                        text: accentField.errorText
+                                        color: Style.critical
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "输入 #rgb 或 #rrggbb 后按回车保存。"
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 4
+                                        wrapMode: Text.WordWrap
+                                    }
                                 }
                             }
 

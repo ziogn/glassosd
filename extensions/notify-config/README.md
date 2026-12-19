@@ -55,10 +55,18 @@ to edit the 19 `[Notifications]` keys of `~/.config/glassosdrc` directly.
 Changes are saved as soon as a control changes and take effect in glassosd,
 except `JobProgress`, `AppProgress` and `Portal`, which are read at startup.
 
-The left sidebar switches between four categories: 基础显示, 弹窗与超时,
-分组与空闲 and 隐私与集成. The right panel edits one key at a time; other
+The left sidebar switches between five categories: 基础显示, 弹窗与超时,
+分组与空闲, 隐私与集成 and 主题. The right panel edits one key at a time; other
 groups and keys in `~/.config/glassosdrc` are preserved, and missing keys
 show the defaults documented in `man/glassosdrc.5`.
+
+The 主题 category manages the three `[Appearance]` keys that pick the theme:
+配色模式 (`Theme`, dark/light), 主题文件 (`ThemeFile`, built-in defaults or a
+JSON file found in the theme search path) and 强调色 (`AccentColor`, a preset,
+a `#rgb`/`#rrggbb` value, or 「跟随主题」 to clear the override). Selecting a
+theme or colour applies immediately without restarting glassosd; saving a
+theme file on disk is picked up by the running daemon as well. Custom theme
+files can be edited with `glassosdctl edit-theme` in a terminal.
 
 ## Contents
 

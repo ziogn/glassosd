@@ -55,8 +55,10 @@ Window {
         target: HistoryModel
         function onPanelOpenChanged() {
             win.configOpen = false
-            if (HistoryModel.panelOpen)
+            if (HistoryModel.panelOpen) {
                 NotifyConfig.reload()
+                ThemeConfig.reload()
+            }
         }
     }
 
@@ -201,6 +203,7 @@ Window {
                     onActivated: {
                         win.configOpen = true
                         NotifyConfig.reload()
+                        ThemeConfig.reload()
                     }
                 }
 

@@ -59,7 +59,9 @@ void Appearance::reload()
     const QString theme = g.readEntry("Theme", QStringLiteral("dark"));
     m_dark = theme.compare(QLatin1String("light"), Qt::CaseInsensitive) != 0;
 
-    const QColor configured(g.readEntry("AccentColor", QStringLiteral("#3daee9")));
+    const QString accentSpec = g.readEntry("AccentColor", QString()).trimmed();
+    m_accentOverridden = !accentSpec.isEmpty();
+    const QColor configured(accentSpec.isEmpty() ? QStringLiteral("#3daee9") : accentSpec);
     /* An unparseable colour would otherwise blank every accented element. */
     QColor accent = configured.isValid() ? configured : QColor(QStringLiteral("#3daee9"));
 
