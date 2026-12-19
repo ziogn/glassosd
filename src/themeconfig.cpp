@@ -8,6 +8,7 @@
 #include "theme.h"
 
 #include <KConfigGroup>
+#include <KLocalizedString>
 
 #include <QColor>
 #include <QDir>
@@ -122,7 +123,7 @@ bool ThemeConfig::writeAppearanceValue(const QString &key, const QString &value)
        syncing a stale copy would lose it. */
     m_config->reparseConfiguration();
     if (!m_config->isConfigWritable(false)) {
-        setError(QStringLiteral("Could not write ~/.config/glassosdrc"));
+        setError(i18n("Could not write ~/.config/glassosdrc"));
         return false;
     }
 
@@ -140,7 +141,7 @@ bool ThemeConfig::writeAppearanceValue(const QString &key, const QString &value)
         ? !check.hasKey(key)
         : check.readEntry(key, QString()) == value;
     if (!saved) {
-        setError(QStringLiteral("Could not save %1 to ~/.config/glassosdrc").arg(key));
+        setError(i18n("Could not save %1 to ~/.config/glassosdrc", key));
         return false;
     }
     return true;
@@ -150,7 +151,7 @@ bool ThemeConfig::setTheme(const QString &name)
 {
     const QString wanted = name.trimmed();
     if (!wanted.isEmpty() && themePath(wanted).isEmpty()) {
-        setError(QStringLiteral("Unknown theme: %1").arg(wanted));
+        setError(i18n("Unknown theme: %1", wanted));
         return false;
     }
 
@@ -168,7 +169,7 @@ bool ThemeConfig::setColorScheme(const QString &scheme)
 {
     const QString wanted = scheme.trimmed().toLower();
     if (wanted != QLatin1String("dark") && wanted != QLatin1String("light")) {
-        setError(QStringLiteral("Theme must be dark or light"));
+        setError(i18n("Theme must be dark or light"));
         return false;
     }
     if (!writeAppearanceValue(QStringLiteral("Theme"), wanted)) {
@@ -192,12 +193,12 @@ bool ThemeConfig::setAccentColor(const QString &color)
     static const QRegularExpression hex(
         QStringLiteral("^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"));
     if (!hex.match(raw).hasMatch()) {
-        setError(QStringLiteral("AccentColor must be a hex colour such as #3daee9"));
+        setError(i18n("AccentColor must be a hex colour such as #3daee9"));
         return false;
     }
     const QColor parsed(raw);
     if (!parsed.isValid()) {
-        setError(QStringLiteral("AccentColor must be a hex colour such as #3daee9"));
+        setError(i18n("AccentColor must be a hex colour such as #3daee9"));
         return false;
     }
     if (!writeAppearanceValue(QStringLiteral("AccentColor"), parsed.name())) {

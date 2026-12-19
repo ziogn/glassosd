@@ -645,7 +645,7 @@ Item {
                        said the same words for something else entirely —
                        notifications waiting behind the display limit, which
                        you cannot act on — so the two are worded apart. */
-                    text: "Show " + (root.entry.groupCount - 1) + " more"
+                    text: i18n("Show %1 more", root.entry.groupCount - 1)
                     color: Style.foreground
                     font.family: Style.fontFamily
                     font.pointSize: Style.fontSize - 2

@@ -6,6 +6,7 @@
 #include "notifyconfig.h"
 
 #include <KConfigGroup>
+#include <KLocalizedString>
 
 #include <cmath>
 #include <limits>
@@ -22,11 +23,14 @@ struct SettingSpec {
     QStringList choices;
 };
 
-/* The 19 keys the configuration view manages. Defaults match
-   man/glassosdrc.5:19-139. */
+/* The 20 keys the configuration view manages. Defaults match
+   man/glassosdrc.5. */
 const QList<SettingSpec> &specs()
 {
     static const QList<SettingSpec> list = {
+        {QStringLiteral("Language"), Kind::Enum,
+         QStringLiteral("system"), 0,
+         {QStringLiteral("system"), QStringLiteral("en"), QStringLiteral("zh_CN")}},
         {QStringLiteral("Enabled"), Kind::Bool, true, 0, {}},
         {QStringLiteral("Limit"), Kind::Int, 4, 0, {}},
         {QStringLiteral("HistoryLength"), Kind::Int, 200, 1, {}},
@@ -87,7 +91,7 @@ bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QS
     switch (spec.kind) {
     case Kind::Bool:
         if (value.typeId() != QMetaType::Bool) {
-            *error = QStringLiteral("%1 must be true or false").arg(spec.key);
+            *error = i18n("%1 must be true or false", spec.key);
             return false;
         }
         *out = value.toBool();
@@ -100,7 +104,7 @@ bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QS
         } else if (type == QMetaType::UInt || type == QMetaType::ULong || type == QMetaType::ULongLong) {
             const qulonglong raw = value.toULongLong();
             if (raw > static_cast<qulonglong>(std::numeric_limits<int>::max())) {
-                *error = QStringLiteral("%1 is too large").arg(spec.key);
+                *error = i18n("%1 is too large", spec.key);
                 return false;
             }
             number = static_cast<qlonglong>(raw);
@@ -109,22 +113,22 @@ bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QS
             if (!std::isfinite(raw) || std::floor(raw) != raw
                 || raw < std::numeric_limits<int>::min()
                 || raw > std::numeric_limits<int>::max()) {
-                *error = QStringLiteral("%1 must be a whole number").arg(spec.key);
+                *error = i18n("%1 must be a whole number", spec.key);
                 return false;
             }
             number = static_cast<qlonglong>(raw);
         } else {
-            *error = QStringLiteral("%1 must be a whole number").arg(spec.key);
+            *error = i18n("%1 must be a whole number", spec.key);
             return false;
         }
         if (number > std::numeric_limits<int>::max()) {
-            *error = QStringLiteral("%1 is too large").arg(spec.key);
+            *error = i18n("%1 is too large", spec.key);
             return false;
         }
         if (number < spec.minimum) {
             *error = spec.minimum > 0
-                ? QStringLiteral("%1 must be at least %2").arg(spec.key).arg(spec.minimum)
-                : QStringLiteral("%1 must not be negative").arg(spec.key);
+                ? i18n("%1 must be at least %2", spec.key, spec.minimum)
+                : i18n("%1 must not be negative", spec.key);
             return false;
         }
         *out = static_cast<int>(number);
@@ -132,13 +136,13 @@ bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QS
     }
     case Kind::Enum:
         if (value.typeId() != QMetaType::QString) {
-            *error = QStringLiteral("%1 must be one of %2")
-                         .arg(spec.key, spec.choices.join(QStringLiteral(", ")));
+            *error = i18n("%1 must be one of %2",
+                           spec.key, spec.choices.join(QStringLiteral(", ")));
             return false;
         }
         if (!spec.choices.contains(value.toString())) {
-            *error = QStringLiteral("%1 must be one of %2")
-                         .arg(spec.key, spec.choices.join(QStringLiteral(", ")));
+            *error = i18n("%1 must be one of %2",
+                           spec.key, spec.choices.join(QStringLiteral(", ")));
             return false;
         }
         *out = value.toString();
@@ -153,6 +157,15 @@ NotifyConfig::NotifyConfig(QObject *parent)
     , m_config(KSharedConfig::openConfig(QStringLiteral("glassosdrc")))
 {
     m_values = readAll();
+}
+
+bool NotifyConfig::languageSwitchLive() const
+{
+#ifdef GLASSOSD_LIVE_LANGUAGE_SWITCH
+    return true;
+#else
+    return false;
+#endif
 }
 
 QVariantMap NotifyConfig::readAll() const
@@ -183,7 +196,7 @@ bool NotifyConfig::setValue(const QString &key, const QVariant &value)
 {
     const SettingSpec *spec = specFor(key);
     if (!spec) {
-        setError(QStringLiteral("Unknown notification setting: %1").arg(key));
+        setError(i18n("Unknown notification setting: %1", key));
         return false;
     }
 
@@ -199,7 +212,7 @@ bool NotifyConfig::setValue(const QString &key, const QVariant &value)
        stale copy would lose it. Only the key that changed is written. */
     m_config->reparseConfiguration();
     if (!m_config->isConfigWritable(false)) {
-        setError(QStringLiteral("Could not write ~/.config/glassosdrc"));
+        setError(i18n("Could not write ~/.config/glassosdrc"));
         return false;
     }
 
@@ -223,7 +236,7 @@ bool NotifyConfig::setValue(const QString &key, const QVariant &value)
     m_config->reparseConfiguration();
     const KConfigGroup check(m_config, QStringLiteral("Notifications"));
     if (readOne(check, *spec) != normalised) {
-        setError(QStringLiteral("Could not save %1 to ~/.config/glassosdrc").arg(spec->key));
+        setError(i18n("Could not save %1 to ~/.config/glassosdrc", spec->key));
         return false;
     }
 

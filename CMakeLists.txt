@@ -140,6 +140,14 @@ target_link_libraries(glassosd PRIVATE
     PkgConfig::DBUS1
 )
 
+# KLocalizedQmlContext (KF6 6.8+) re-evaluates i18n() bindings after a
+# runtime language change. Older KF6 releases keep KLocalizedContext and
+# apply the Language setting when glassosd next starts.
+if(KF6_VERSION VERSION_GREATER_EQUAL 6.8 AND TARGET KF6::I18nQml)
+    target_link_libraries(glassosd PRIVATE KF6::I18nQml)
+    target_compile_definitions(glassosd PRIVATE GLASSOSD_LIVE_LANGUAGE_SWITCH)
+endif()
+
 # Unit tests for the pure logic — the queue, history, rules and sound
 # selection. Nothing here needs a compositor or a session bus, which is the
 # whole point: it is the part that can be checked on every push. ON by default
@@ -208,3 +216,9 @@ install(FILES man/glassosd.1 man/glassosdctl.1
         DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 install(FILES man/glassosdrc.5
         DESTINATION ${CMAKE_INSTALL_MANDIR}/man5)
+
+# Translation catalogs: po/<lang>/glassosd.po are compiled to .mo files and
+# installed under share/locale/<lang>/LC_MESSAGES/glassosd.mo. English is the
+# source language; zh_CN carries the Simplified Chinese translations.
+set(KDE_INSTALL_LOCALEDIR ${CMAKE_INSTALL_DATADIR}/locale)
+ki18n_install(po)

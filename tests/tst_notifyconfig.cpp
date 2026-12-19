@@ -57,7 +57,8 @@ private Q_SLOTS:
         NotifyConfig config;
 
         const QVariantMap v = config.values();
-        QCOMPARE(v.size(), 19);
+        QCOMPARE(v.size(), 20);
+        QCOMPARE(v.value("Language").toString(), QStringLiteral("system"));
         QCOMPARE(v.value("Enabled").toBool(), false);
         QCOMPARE(v.value("Limit").toInt(), 7);
         QCOMPARE(v.value("HistoryLength").toInt(), 200);
@@ -98,7 +99,7 @@ private Q_SLOTS:
         QVERIFY(raw.contains("HoverPause=false"));
         QVERIFY(raw.contains("[Other]"));
         QVERIFY(raw.contains("Keep=yes"));
-        /* The other 16 defaults are display-only until edited; they must not
+        /* The other 17 defaults are display-only until edited; they must not
            be written back as full [Notifications] groups. */
         QVERIFY(!raw.contains("HistoryLength"));
         QVERIFY(!raw.contains("Timeout="));
@@ -139,6 +140,28 @@ private Q_SLOTS:
         QVERIFY(raw.contains("Enabled=false"));
         QVERIFY(raw.contains("LockscreenPrivacy=hide-content"));
         QVERIFY(raw.contains("Limit=") == false);
+    }
+
+    void languageDefaultsToSystemAndPersists()
+    {
+        QVERIFY(!QFile::exists(configPath()));
+        NotifyConfig config;
+        QCOMPARE(config.values().value("Language").toString(), QStringLiteral("system"));
+        QSignalSpy valuesChanged(&config, &NotifyConfig::valuesChanged);
+
+        QVERIFY(config.setValue(QStringLiteral("Language"), QVariant(QStringLiteral("zh_CN"))));
+        QVERIFY(config.error().isEmpty());
+        QCOMPARE(config.values().value("Language").toString(), QStringLiteral("zh_CN"));
+        QCOMPARE(valuesChanged.count(), 1);
+        QVERIFY(rawConfig().contains("Language=zh_CN"));
+
+        QVERIFY(!config.setValue(QStringLiteral("Language"), QVariant(QStringLiteral("fr"))));
+        QVERIFY(!config.error().isEmpty());
+        QVERIFY(config.error().contains(QStringLiteral("system")));
+        QCOMPARE(config.values().value("Language").toString(), QStringLiteral("zh_CN"));
+
+        NotifyConfig reread;
+        QCOMPARE(reread.values().value("Language").toString(), QStringLiteral("zh_CN"));
     }
 
     void reloadPicksUpExternalEdits()

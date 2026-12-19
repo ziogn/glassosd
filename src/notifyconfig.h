@@ -7,7 +7,7 @@
     The notification settings exposed to the built-in configuration view.
 
     Every value lives in the [Notifications] group of ~/.config/glassosdrc, the
-    same file glassosdctl and hand edits write. This class only reads the 19
+    same file glassosdctl and hand edits write. This class only reads the 20
     keys the view manages and writes back the single key a control changed;
     other groups and keys are left alone. DoNotDisturb is deliberately not part
     of this set: it is runtime state that glassosd itself persists.
@@ -30,12 +30,15 @@ class NotifyConfig : public QObject
     Q_PROPERTY(QVariantMap values READ values NOTIFY valuesChanged)
     /* Empty when the last write succeeded; a human-readable reason otherwise. */
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    /* Whether changing Language updates the running interface immediately. */
+    Q_PROPERTY(bool languageSwitchLive READ languageSwitchLive CONSTANT)
 
 public:
     explicit NotifyConfig(QObject *parent = nullptr);
 
     QVariantMap values() const { return m_values; }
     QString error() const { return m_error; }
+    bool languageSwitchLive() const;
 
     /* Re-read from disk. Called whenever the configuration view opens, and
        after a write, so a value changed by glassosdctl or by hand is picked

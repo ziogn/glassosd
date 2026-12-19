@@ -21,6 +21,17 @@ which is read once at startup.
 .B Enabled
 Whether popups appear at all. Default true.
 .TP
+.B Language
+Language for glassosd and the notification centre: \fBsystem\fR (default),
+\fBen\fR or \fBzh_CN\fR.
+.B system
+follows the desktop locale; invalid values fall back to it.
+.B en
+forces English and
+.B zh_CN
+forces Simplified Chinese. With KF6 6.8 or newer the change applies
+immediately, otherwise it is read at startup.
+.TP
 .B Limit
 How many popups may be on screen at once. Default 4.
 .TP
