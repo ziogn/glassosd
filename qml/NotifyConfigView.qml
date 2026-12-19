@@ -22,6 +22,10 @@ Item {
     signal backRequested()
 
     property int categoryIndex: 0
+    /* True between clicking the restart button and the daemon going away.
+       The reset timer covers a systemctl that fails without taking glassosd
+       down, so the button does not stay disabled forever. */
+    property bool restarting: false
     readonly property var categories: [
         {
             label: i18n("Basic display"),
@@ -565,6 +569,27 @@ Item {
                     elide: Text.ElideRight
                 }
             }
+
+            PanelButton {
+                label: view.restarting ? i18n("Restarting…") : i18n("Restart")
+                enabled: !view.restarting
+                onActivated: {
+                    if (view.restarting)
+                        return
+                    view.restarting = true
+                    if (!NotifyConfig.restartDaemon()) {
+                        view.restarting = false
+                        return
+                    }
+                    restartReset.restart()
+                }
+            }
+        }
+
+        Timer {
+            id: restartReset
+            interval: 5000
+            onTriggered: view.restarting = false
         }
 
         Rectangle {

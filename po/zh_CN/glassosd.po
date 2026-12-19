@@ -576,3 +576,12 @@ msgstr "en · 英文"
 
 msgid "zh_CN · Simplified Chinese"
 msgstr "zh_CN · 简体中文"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Restarting…"
+msgstr "正在重启…"
+
+msgid "Could not restart glassosd"
+msgstr "无法重启 glassosd"

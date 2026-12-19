@@ -49,6 +49,11 @@ public:
        when the key is unknown or the value is not acceptable. */
     Q_INVOKABLE bool setValue(const QString &key, const QVariant &value);
 
+    /* Restart the glassosd user service through systemd, the same way
+       glassosdctl restart does. Returns false and sets error() when the
+       command could not be started. */
+    Q_INVOKABLE bool restartDaemon();
+
 Q_SIGNALS:
     void valuesChanged();
     void errorChanged();
