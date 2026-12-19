@@ -13,6 +13,8 @@
 #include <QLocale>
 #include <QUrl>
 
+#include <KLocalizedString>
+
 namespace
 {
 /* KJob::KilledJobError. A job ends with this when the person stopped it — chose
@@ -53,29 +55,29 @@ QString progressText(qlonglong done, qlonglong total)
     const int sa = a.lastIndexOf(QLatin1Char(' '));
     const int sb = b.lastIndexOf(QLatin1Char(' '));
     if (sa > 0 && sb > 0 && a.mid(sa) == b.mid(sb)) {
-        return QObject::tr("%1 of %2").arg(a.left(sa), b);
+        return i18n("%1 of %2").arg(a.left(sa), b);
     }
-    return QObject::tr("%1 of %2").arg(a, b);
+    return i18n("%1 of %2").arg(a, b);
 }
 
 /* "12 s", "3 min 20 s", "1 h 05 min": short enough for a line of a card. */
 QString durationText(int seconds)
 {
     if (seconds < 60) {
-        return QObject::tr("%1 s").arg(qMax(1, seconds));
+        return i18n("%1 s").arg(qMax(1, seconds));
     }
     if (seconds < 600) {
-        return QObject::tr("%1 min %2 s").arg(seconds / 60).arg(seconds % 60);
+        return i18n("%1 min %2 s").arg(seconds / 60).arg(seconds % 60);
     }
     if (seconds < 3600) {
-        return QObject::tr("%1 min").arg((seconds + 30) / 60);
+        return i18n("%1 min").arg((seconds + 30) / 60);
     }
-    return QObject::tr("%1 h %2 min").arg(seconds / 3600).arg((seconds % 3600) / 60, 2, 10, QLatin1Char('0'));
+    return i18n("%1 h %2 min").arg(seconds / 3600).arg((seconds % 3600) / 60, 2, 10, QLatin1Char('0'));
 }
 
 QString filesText(qlonglong n)
 {
-    return n == 1 ? QObject::tr("1 file") : QObject::tr("%1 files").arg(QLocale::system().toString(n));
+    return n == 1 ? i18n("1 file") : i18n("%1 files").arg(QLocale::system().toString(n));
 }
 
 /* Long names are shortened in the middle, where an extension survives: a name
@@ -103,15 +105,15 @@ QString destFolder(const QVariantMap &props)
 QString pastTense(const QString &title)
 {
     static const QHash<QString, QString> verbs = {
-        {QStringLiteral("Copying"), QStringLiteral("Copied")},
-        {QStringLiteral("Moving"), QStringLiteral("Moved")},
-        {QStringLiteral("Deleting"), QStringLiteral("Deleted")},
-        {QStringLiteral("Extracting"), QStringLiteral("Extracted")},
-        {QStringLiteral("Compressing"), QStringLiteral("Compressed")},
-        {QStringLiteral("Trashing"), QStringLiteral("Moved to trash")},
-        {QStringLiteral("Restoring"), QStringLiteral("Restored")},
-        {QStringLiteral("Downloading"), QStringLiteral("Downloaded")},
-        {QStringLiteral("Uploading"), QStringLiteral("Uploaded")},
+        {QStringLiteral("Copying"), i18n("Copied")},
+        {QStringLiteral("Moving"), i18n("Moved")},
+        {QStringLiteral("Deleting"), i18n("Deleted")},
+        {QStringLiteral("Extracting"), i18n("Extracted")},
+        {QStringLiteral("Compressing"), i18n("Compressed")},
+        {QStringLiteral("Trashing"), i18n("Moved to trash")},
+        {QStringLiteral("Restoring"), i18n("Restored")},
+        {QStringLiteral("Downloading"), i18n("Downloaded")},
+        {QStringLiteral("Uploading"), i18n("Uploaded")},
     };
     return verbs.value(title.section(QLatin1Char(' '), 0, 0));
 }
@@ -242,9 +244,9 @@ int JobBridge::secondsLeft(const Job &job)
 QString JobBridge::runningSummary(const Job &job)
 {
     const QString title = job.props.value(QStringLiteral("title")).toString();
-    const QString verb = title.isEmpty() ? QObject::tr("In progress") : title;
+    const QString verb = title.isEmpty() ? i18n("In progress") : title;
     const QString folder = destFolder(job.props);
-    return folder.isEmpty() ? verb : QObject::tr("%1 to %2").arg(verb, folder);
+    return folder.isEmpty() ? verb : i18n("%1 to %2").arg(verb, folder);
 }
 
 /* Three short lines, each one thing: what it is on now, how far, how fast. */
@@ -267,7 +269,7 @@ QString JobBridge::runningBody(const Job &job)
     if (total > 0) {
         how << progressText(done, total);
     } else if (files > 0 && totalFiles > 0) {
-        how << QObject::tr("%1 of %2").arg(QLocale::system().toString(files), filesText(totalFiles));
+        how << i18n("%1 of %2").arg(QLocale::system().toString(files), filesText(totalFiles));
     } else if (done > 0) {
         how << sizeText(done);
     }
@@ -275,11 +277,11 @@ QString JobBridge::runningBody(const Job &job)
 
     QStringList pace;
     if (job.smoothSpeed > 0) {
-        pace << QObject::tr("%1/s").arg(sizeText(qlonglong(job.smoothSpeed)));
+        pace << i18n("%1/s").arg(sizeText(qlonglong(job.smoothSpeed)));
     }
     const int left = secondsLeft(job);
     if (left >= 0) {
-        pace << QObject::tr("%1 left").arg(durationText(left));
+        pace << i18n("%1 left").arg(durationText(left));
     }
     if (!pace.isEmpty()) {
         lines << pace.join(QStringLiteral(" · "));
@@ -294,9 +296,9 @@ QString JobBridge::finishedSummary(const Job &job)
     const QString past = pastTense(title);
     const QString folder = destFolder(job.props);
     if (past.isEmpty()) {
-        return title.isEmpty() ? QObject::tr("Finished") : QObject::tr("Finished: %1").arg(title);
+        return title.isEmpty() ? i18n("Finished") : i18n("Finished: %1").arg(title);
     }
-    return folder.isEmpty() ? past : QObject::tr("%1 to %2").arg(past, folder);
+    return folder.isEmpty() ? past : i18n("%1 to %2").arg(past, folder);
 }
 
 /* How much and how long — not the last file it happened to touch. */
@@ -324,7 +326,7 @@ QString JobBridge::finishedBody(const Job &job)
         lines << what.join(QStringLiteral(" · "));
     }
     if (elapsedMs >= 1000) {
-        lines << QObject::tr("took %1").arg(durationText(int((elapsedMs + 500) / 1000)));
+        lines << i18n("took %1").arg(durationText(int((elapsedMs + 500) / 1000)));
     }
     return lines.join(QStringLiteral("<br>"));
 }
@@ -354,8 +356,8 @@ void JobBridge::present(Job &job, bool final, quint32 code, const QString &messa
             timeout = 4000;
         } else {
             const QString title = job.props.value(QStringLiteral("title")).toString();
-            summary = title.isEmpty() ? QObject::tr("File operation failed") : QObject::tr("%1 failed").arg(title);
-            body = message.isEmpty() ? QObject::tr("It did not finish.") : message.toHtmlEscaped();
+            summary = title.isEmpty() ? i18n("File operation failed") : i18n("%1 failed").arg(title);
+            body = message.isEmpty() ? i18n("It did not finish.") : message.toHtmlEscaped();
             hints.insert(QStringLiteral("category"), QStringLiteral("transfer.error"));
             timeout = -1;
         }

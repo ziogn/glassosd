@@ -270,7 +270,7 @@ Window {
                        something quite different — the rest of a group, which
                        pressing it opens. */
                     visible: storm.waiting
-                    text: NotificationModel.hiddenCount + " waiting"
+                    text: i18n("%1 waiting", NotificationModel.hiddenCount)
                     color: Style.foregroundDim
                     font.family: Style.fontFamily
                     font.pointSize: Style.fontSize - 1
@@ -284,7 +284,7 @@ Window {
                 }
                 Text {
                     id: clearAll
-                    text: "Clear all"
+                    text: i18n("Clear all")
                     color: stormHover.hovered ? Style.accent : Style.foreground
                     font.family: Style.fontFamily
                     font.pointSize: Style.fontSize - 1

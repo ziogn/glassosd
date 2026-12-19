@@ -1,0 +1,566 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: glassosd\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-20 03:50+0800\n"
+"PO-Revision-Date: 2026-12-20 03:50+0800\n"
+"Last-Translator: glassosd contributors\n"
+"Language-Team: English\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "%1 of %2"
+msgstr "%1 of %2"
+
+msgid "%1 s"
+msgstr "%1 s"
+
+msgid "%1 min %2 s"
+msgstr "%1 min %2 s"
+
+msgid "%1 min"
+msgstr "%1 min"
+
+msgid "%1 h %2 min"
+msgstr "%1 h %2 min"
+
+msgid "1 file"
+msgstr "1 file"
+
+msgid "%1 files"
+msgstr "%1 files"
+
+msgid "Copied"
+msgstr "Copied"
+
+msgid "Moved"
+msgstr "Moved"
+
+msgid "Deleted"
+msgstr "Deleted"
+
+msgid "Extracted"
+msgstr "Extracted"
+
+msgid "Compressed"
+msgstr "Compressed"
+
+msgid "Moved to trash"
+msgstr "Moved to trash"
+
+msgid "Restored"
+msgstr "Restored"
+
+msgid "Downloaded"
+msgstr "Downloaded"
+
+msgid "Uploaded"
+msgstr "Uploaded"
+
+msgid "In progress"
+msgstr "In progress"
+
+msgid "%1 to %2"
+msgstr "%1 to %2"
+
+msgid "%1/s"
+msgstr "%1/s"
+
+msgid "%1 left"
+msgstr "%1 left"
+
+msgid "Finished"
+msgstr "Finished"
+
+msgid "Finished: %1"
+msgstr "Finished: %1"
+
+msgid "took %1"
+msgstr "took %1"
+
+msgid "File operation failed"
+msgstr "File operation failed"
+
+msgid "%1 failed"
+msgstr "%1 failed"
+
+msgid "It did not finish."
+msgstr "It did not finish."
+
+msgid "glassosd was started by the notification portal"
+msgstr "glassosd was started by the notification portal"
+
+msgid "Flatpak notifications are still routed to glassosd, which is passing them on to your notification daemon. If you have stopped using glassosd, run glassosd-setup --undo."
+msgstr "Flatpak notifications are still routed to glassosd, which is passing them on to your notification daemon. If you have stopped using glassosd, run glassosd-setup --undo."
+
+msgctxt "keep short"
+msgid "Do Not Disturb On"
+msgstr "Do Not Disturb On"
+
+msgctxt "keep short"
+msgid "Do Not Disturb Off"
+msgstr "Do Not Disturb Off"
+
+msgid "Toggle Do Not Disturb"
+msgstr "Toggle Do Not Disturb"
+
+msgid "Toggle notification history"
+msgstr "Toggle notification history"
+
+msgid "Notification hidden"
+msgstr "Notification hidden"
+
+msgid "Reply…"
+msgstr "Reply…"
+
+msgid "Send"
+msgstr "Send"
+
+msgid "now"
+msgstr "now"
+
+msgid "%1m ago"
+msgstr "%1m ago"
+
+msgid "%1 must be true or false"
+msgstr "%1 must be true or false"
+
+msgid "%1 is too large"
+msgstr "%1 is too large"
+
+msgid "%1 must be a whole number"
+msgstr "%1 must be a whole number"
+
+msgid "%1 must be at least %2"
+msgstr "%1 must be at least %2"
+
+msgid "%1 must not be negative"
+msgstr "%1 must not be negative"
+
+msgid "%1 must be one of %2"
+msgstr "%1 must be one of %2"
+
+msgid "Unknown notification setting: %1"
+msgstr "Unknown notification setting: %1"
+
+msgid "Could not write ~/.config/glassosdrc"
+msgstr "Could not write ~/.config/glassosdrc"
+
+msgid "Could not save %1 to ~/.config/glassosdrc"
+msgstr "Could not save %1 to ~/.config/glassosdrc"
+
+msgctxt "OSD informing that the system is muted, keep short"
+msgid "Audio Muted"
+msgstr "Audio Muted"
+
+msgctxt "OSD informing that the microphone is muted, keep short"
+msgid "Microphone Muted"
+msgstr "Microphone Muted"
+
+msgctxt "OSD informing that some media app is muted"
+msgid "%1 Muted"
+msgstr "%1 Muted"
+
+msgctxt "touchpad was enabled, keep short"
+msgid "Touchpad On"
+msgstr "Touchpad On"
+
+msgctxt "touchpad was disabled, keep short"
+msgid "Touchpad Off"
+msgstr "Touchpad Off"
+
+msgctxt "wireless lan was enabled, keep short"
+msgid "Wifi On"
+msgstr "Wifi On"
+
+msgctxt "wireless lan was disabled, keep short"
+msgid "Wifi Off"
+msgstr "Wifi Off"
+
+msgctxt "Bluetooth was enabled, keep short"
+msgid "Bluetooth On"
+msgstr "Bluetooth On"
+
+msgctxt "Bluetooth was disabled, keep short"
+msgid "Bluetooth Off"
+msgstr "Bluetooth Off"
+
+msgctxt "mobile internet was enabled, keep short"
+msgid "Mobile Internet On"
+msgstr "Mobile Internet On"
+
+msgctxt "mobile internet was disabled, keep short"
+msgid "Mobile Internet Off"
+msgstr "Mobile Internet Off"
+
+msgctxt "on screen keyboard was enabled, keep short"
+msgid "On-Screen Keyboard Activated"
+msgstr "On-Screen Keyboard Activated"
+
+msgctxt "on screen keyboard was disabled, keep short"
+msgid "On-Screen Keyboard Deactivated"
+msgstr "On-Screen Keyboard Deactivated"
+
+msgctxt "power management was inhibited, keep short"
+msgid "Sleep and Screen Locking Blocked"
+msgstr "Sleep and Screen Locking Blocked"
+
+msgctxt "power management was uninhibited, keep short"
+msgid "Sleep and Screen Locking Unblocked"
+msgstr "Sleep and Screen Locking Unblocked"
+
+msgctxt "Power profile changed to power save, keep short"
+msgid "Power Save Mode"
+msgstr "Power Save Mode"
+
+msgctxt "Power profile changed to balanced, keep short"
+msgid "Balanced Power Mode"
+msgstr "Balanced Power Mode"
+
+msgctxt "Power profile changed to performance, keep short"
+msgid "Performance Mode"
+msgstr "Performance Mode"
+
+msgctxt "keep short"
+msgid "Caps Lock On"
+msgstr "Caps Lock On"
+
+msgctxt "keep short"
+msgid "Caps Lock Off"
+msgstr "Caps Lock Off"
+
+msgctxt "keep short"
+msgid "Num Lock On"
+msgstr "Num Lock On"
+
+msgctxt "keep short"
+msgid "Num Lock Off"
+msgstr "Num Lock Off"
+
+msgctxt "keep short"
+msgid "Fn Lock On"
+msgstr "Fn Lock On"
+
+msgctxt "keep short"
+msgid "Fn Lock Off"
+msgstr "Fn Lock Off"
+
+msgid "Unknown theme: %1"
+msgstr "Unknown theme: %1"
+
+msgid "Theme must be dark or light"
+msgstr "Theme must be dark or light"
+
+msgid "AccentColor must be a hex colour such as #3daee9"
+msgstr "AccentColor must be a hex colour such as #3daee9"
+
+msgid "Notifications"
+msgstr "Notifications"
+
+msgid "Do Not Disturb"
+msgstr "Do Not Disturb"
+
+msgid "Open notification centre"
+msgstr "Open notification centre"
+
+msgid "Clear all"
+msgstr "Clear all"
+
+msgid "Do Not Disturb is on"
+msgstr "Do Not Disturb is on"
+
+msgid "%1 new notification"
+msgid_plural "%1 new notifications"
+msgstr[0] "%1 new notification"
+msgstr[1] "%1 new notifications"
+
+msgid "%1 notification"
+msgid_plural "%1 notifications"
+msgstr[0] "%1 notification"
+msgstr[1] "%1 notifications"
+
+msgid "No notifications"
+msgstr "No notifications"
+
+msgid "Show all"
+msgstr "Show all"
+
+msgid "Configure"
+msgstr "Configure"
+
+msgid "Clear"
+msgstr "Clear"
+
+msgid "Search notifications"
+msgstr "Search notifications"
+
+msgid "Settings for %1"
+msgstr "Settings for %1"
+
+msgid "Mute"
+msgstr "Mute"
+
+msgid "Held on while this app is ignored"
+msgstr "Held on while this app is ignored"
+
+msgid "No popup, but still kept in history"
+msgstr "No popup, but still kept in history"
+
+msgid "Ignore"
+msgstr "Ignore"
+
+msgid "Dropped entirely — no popup and no record"
+msgstr "Dropped entirely — no popup and no record"
+
+msgid "Never expire"
+msgstr "Never expire"
+
+msgid "Popups stay on screen until you dismiss them"
+msgstr "Popups stay on screen until you dismiss them"
+
+msgid "Always collapsed"
+msgstr "Always collapsed"
+
+msgid "This app's group opens folded in the centre"
+msgstr "This app's group opens folded in the centre"
+
+msgid "Nothing from this app"
+msgstr "Nothing from this app"
+
+msgid "Show %1 more"
+msgstr "Show %1 more"
+
+msgid "%1 waiting"
+msgstr "%1 waiting"
+
+msgid "Basic display"
+msgstr "Basic display"
+
+msgid "Enable notification popups"
+msgstr "Enable notification popups"
+
+msgid "Whether to show notification popups. When disabled, notifications still go to the notification centre."
+msgstr "Whether to show notification popups. When disabled, notifications still go to the notification centre."
+
+msgid "Maximum popups on screen"
+msgstr "Maximum popups on screen"
+
+msgid "popups"
+msgstr "popups"
+
+msgid "Number of notification popups shown on screen at once."
+msgstr "Number of notification popups shown on screen at once."
+
+msgid "History entries to keep"
+msgstr "History entries to keep"
+
+msgid "entries"
+msgstr "entries"
+
+msgid "Number of history entries kept in the notification centre, at least 1; repeated notifications are folded into a single counted entry."
+msgstr "Number of history entries kept in the notification centre, at least 1; repeated notifications are folded into a single counted entry."
+
+msgid "Newest history entries first"
+msgstr "Newest history entries first"
+
+msgid "When on, the newest notifications appear at the top; when off, they appear at the bottom like a message thread."
+msgstr "When on, the newest notifications appear at the top; when off, they appear at the bottom like a message thread."
+
+msgid "Show the \"N more\" hint"
+msgstr "Show the \"N more\" hint"
+
+msgid "When the popup limit is reached, show +N to indicate how many notifications are hidden."
+msgstr "When the popup limit is reached, show +N to indicate how many notifications are hidden."
+
+msgid "Popups & timeouts"
+msgstr "Popups & timeouts"
+
+msgid "Normal popup duration"
+msgstr "Normal popup duration"
+
+msgid "ms"
+msgstr "ms"
+
+msgid "How long a normal notification popup stays on screen; 0 keeps it visible until dismissed manually. A timeout supplied by the notification takes precedence."
+msgstr "How long a normal notification popup stays on screen; 0 keeps it visible until dismissed manually. A timeout supplied by the notification takes precedence."
+
+msgid "Low priority duration"
+msgstr "Low priority duration"
+
+msgid "How long a low-priority notification popup stays on screen; 0 keeps it visible until dismissed manually."
+msgstr "How long a low-priority notification popup stays on screen; 0 keeps it visible until dismissed manually."
+
+msgid "Critical popup duration"
+msgstr "Critical popup duration"
+
+msgid "How long a critical notification popup stays on screen; 0 keeps it visible until dismissed manually."
+msgstr "How long a critical notification popup stays on screen; 0 keeps it visible until dismissed manually."
+
+msgid "Pause dismissal on hover"
+msgstr "Pause dismissal on hover"
+
+msgid "Keep the popup visible while the pointer is over it; the timer resumes when the pointer leaves."
+msgstr "Keep the popup visible while the pointer is over it; the timer resumes when the pointer leaves."
+
+msgid "Snooze duration"
+msgstr "Snooze duration"
+
+msgid "min"
+msgstr "min"
+
+msgid "How many minutes to wait before showing the notification again after clicking the snooze button on a popup."
+msgstr "How many minutes to wait before showing the notification again after clicking the snooze button on a popup."
+
+msgid "Grouping & idle"
+msgstr "Grouping & idle"
+
+msgid "Notifications needed to merge"
+msgstr "Notifications needed to merge"
+
+msgid "How many notifications from the same app within the merge window are combined into a single card."
+msgstr "How many notifications from the same app within the merge window are combined into a single card."
+
+msgid "Merge window"
+msgstr "Merge window"
+
+msgid "Length of the time window in which notifications from the same app are merged."
+msgstr "Length of the time window in which notifications from the same app are merged."
+
+msgid "Group size that auto-collapses"
+msgstr "Group size that auto-collapses"
+
+msgid "Once a group reaches this many notifications, the notification centre folds it by default."
+msgstr "Once a group reaches this many notifications, the notification centre folds it by default."
+
+msgid "Idle time before away"
+msgstr "Idle time before away"
+
+msgid "After this long without input, glassosd considers you away."
+msgstr "After this long without input, glassosd considers you away."
+
+msgid "Hold notifications while busy"
+msgstr "Hold notifications while busy"
+
+msgid "Defer notifications while an application requests that the screen stay on."
+msgstr "Defer notifications while an application requests that the screen stay on."
+
+msgid "Privacy & integration"
+msgstr "Privacy & integration"
+
+msgid "Show file operation progress cards"
+msgstr "Show file operation progress cards"
+
+msgid "Show progress cards for KDE file copies, moves, extractions and similar operations, plus taskbar progress from browsers and Steam. The cards are read-only; pause and cancel in plasmashell."
+msgstr "Show progress cards for KDE file copies, moves, extractions and similar operations, plus taskbar progress from browsers and Steam. The cards are read-only; pause and cancel in plasmashell."
+
+msgid "Show application taskbar progress cards"
+msgstr "Show application taskbar progress cards"
+
+msgid "Show progress cards for terminal operations such as apt, cargo and systemd that have no KDE job; requires JobProgress to be enabled first."
+msgstr "Show progress cards for terminal operations such as apt, cargo and systemd that have no KDE job; requires JobProgress to be enabled first."
+
+msgid "Notifications on the lock screen"
+msgstr "Notifications on the lock screen"
+
+msgid "How notifications appear when the screen is locked: show displays them in full, hide-content hides the summary and body, hide does not show them but keeps history. A privacy request made by the app itself always wins."
+msgstr "How notifications appear when the screen is locked: show displays them in full, hide-content hides the summary and body, hide does not show them but keeps history. A privacy request made by the app itself always wins."
+
+msgid "Handle portal notifications in glassosd"
+msgstr "Handle portal notifications in glassosd"
+
+msgid "Whether to handle notifications sent by sandboxed apps through xdg-desktop-portal directly; when off, they are forwarded to other notification daemons."
+msgstr "Whether to handle notifications sent by sandboxed apps through xdg-desktop-portal directly; when off, they are forwarded to other notification daemons."
+
+msgid "Theme"
+msgstr "Theme"
+
+msgid "Built-in default"
+msgstr "Built-in default"
+
+msgid "Don't load a theme file; use the built-in dark/light colours"
+msgstr "Don't load a theme file; use the built-in dark/light colours"
+
+msgid "Please enter a non-negative whole number"
+msgstr "Please enter a non-negative whole number"
+
+msgid "Value is too large"
+msgstr "Value is too large"
+
+msgid "Must not be less than %1"
+msgstr "Must not be less than %1"
+
+msgid "Must not be less than 0"
+msgstr "Must not be less than 0"
+
+msgid "show · Show in full"
+msgstr "show · Show in full"
+
+msgid "hide-content · Hide content"
+msgstr "hide-content · Hide content"
+
+msgid "hide · Hide completely"
+msgstr "hide · Hide completely"
+
+msgid "Restart required"
+msgstr "Restart required"
+
+msgid "Please enter a colour in #rgb or #rrggbb format"
+msgstr "Please enter a colour in #rgb or #rrggbb format"
+
+msgid "Back"
+msgstr "Back"
+
+msgid "Notification settings"
+msgstr "Notification settings"
+
+msgid "Changes are saved directly to ~/.config/glassosdrc"
+msgstr "Changes are saved directly to ~/.config/glassosdrc"
+
+msgid "Colour scheme"
+msgstr "Colour scheme"
+
+msgid "Dark or light determines the program's default colours; colours explicitly set in a theme file take precedence. Most built-in themes are designed for dark mode, so light mode mainly affects the parts not overridden by a theme."
+msgstr "Dark or light determines the program's default colours; colours explicitly set in a theme file take precedence. Most built-in themes are designed for dark mode, so light mode mainly affects the parts not overridden by a theme."
+
+msgid "Dark · dark"
+msgstr "Dark · dark"
+
+msgid "Light · light"
+msgstr "Light · light"
+
+msgid "Theme file"
+msgstr "Theme file"
+
+msgid "Reload"
+msgstr "Reload"
+
+msgid "In ~/.config/glassosd/themes, ~/.local/share/glassosd/themes or /usr/share/glassosd/themes; earlier directories win when names collide. Theme files take effect as soon as they are saved; use glassosdctl edit-theme in a terminal to edit a custom theme."
+msgstr "In ~/.config/glassosd/themes, ~/.local/share/glassosd/themes or /usr/share/glassosd/themes; earlier directories win when names collide. Theme files take effect as soon as they are saved; use glassosdctl edit-theme in a terminal to edit a custom theme."
+
+msgid "The configured theme file is not in the search path: %1"
+msgstr "The configured theme file is not in the search path: %1"
+
+msgid "No theme files found in the search path; using only the built-in colours."
+msgstr "No theme files found in the search path; using only the built-in colours."
+
+msgid "Accent colour"
+msgstr "Accent colour"
+
+msgid "Overrides the theme accent colour"
+msgstr "Overrides the theme accent colour"
+
+msgid "Follows the theme accent colour"
+msgstr "Follows the theme accent colour"
+
+msgid "Used for progress bars, switches and selection states. It is dimmed automatically in light mode for readability; click \"Follow theme\" to clear the override and use the theme file's accent instead."
+msgstr "Used for progress bars, switches and selection states. It is dimmed automatically in light mode for readability; click \"Follow theme\" to clear the override and use the theme file's accent instead."
+
+msgid "Follow theme"
+msgstr "Follow theme"
+
+msgid "Enter #rgb or #rrggbb and press Enter to save."
+msgstr "Enter #rgb or #rrggbb and press Enter to save."
+

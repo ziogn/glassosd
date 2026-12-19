@@ -44,10 +44,12 @@
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QQmlApplicationEngine>
+#include <QQmlContext>
 
 #include <KConfigGroup>
 #include <KConfigWatcher>
 #include <KGlobalAccel>
+#include <KLocalizedContext>
 #include <KLocalizedString>
 #include <KSharedConfig>
 
@@ -185,6 +187,14 @@ int main(int argc, char *argv[])
     KLocalizedString::setApplicationDomain(QByteArrayLiteral("glassosd"));
 
     QQmlApplicationEngine engine;
+    /* Expose i18n()/i18nc()/i18np() to QML through the KI18n QML context,
+       using the same "glassosd" catalog as the C++ side. KLocalizedContext
+       is used instead of KLocalization::setupLocalizedContext() because the
+       project still declares KF6 6.0 as its minimum; the replacement is
+       only available from KF6 6.8. */
+    auto *localizedContext = new KLocalizedContext(&engine);
+    localizedContext->setTranslationDomain(QStringLiteral("glassosd"));
+    engine.rootContext()->setContextObject(localizedContext);
     /* Phase 2 finding: Fedora's Papirus-Dark inherits breeze-dark, not
        Papirus, so the dunstrc chain never actually reached Papirus. Naming
        plain Papirus as the fallback is what restores third-party app-icon
@@ -531,10 +541,10 @@ int main(int argc, char *argv[])
             QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"),
             QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("Notify"));
         notice.setArguments({QStringLiteral("glassosd"), 0u, QStringLiteral("dialog-information"),
-                             QStringLiteral("glassosd was started by the notification portal"),
-                             QStringLiteral("Flatpak notifications are still routed to glassosd, which is "
-                                            "passing them on to your notification daemon. If you have "
-                                            "stopped using glassosd, run glassosd-setup --undo."),
+                             i18n("glassosd was started by the notification portal"),
+                             i18n("Flatpak notifications are still routed to glassosd, which is "
+                                  "passing them on to your notification daemon. If you have "
+                                  "stopped using glassosd, run glassosd-setup --undo."),
                              QStringList(), QVariantMap(), -1});
         QDBusConnection::sessionBus().call(notice, QDBus::NoBlock);
     }

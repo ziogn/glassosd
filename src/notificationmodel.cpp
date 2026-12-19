@@ -12,6 +12,7 @@
 #include <QDateTime>
 
 #include <KIdleTime>
+#include <KLocalizedString>
 
 #include <algorithm>
 #include <KWaylandExtras>
@@ -82,7 +83,7 @@ QVariant NotificationModel::data(const QModelIndex &index, int role) const
        arrived, and unlocking reveals it without the sender resending. */
     if (m_screenLocked && effectiveLockPrivacy(n) == Notification::LockPrivacy::HideContent) {
         switch (role) {
-        case SummaryRole: return tr("Notification hidden");
+        case SummaryRole: return i18n("Notification hidden");
         case BodyRole:    return QString();
         default:          break;
         }
@@ -127,17 +128,17 @@ QVariant NotificationModel::data(const QModelIndex &index, int role) const
     case ProgressRole:         return n.progressValue;
     case InlineReplyRole:      return n.inlineReply;
     case ReplyPlaceholderRole: return n.replyPlaceholder.isEmpty()
-                                      ? QStringLiteral("Reply…") : n.replyPlaceholder;
+                                      ? i18n("Reply…") : n.replyPlaceholder;
     case ReplySubmitTextRole:  return n.replySubmitText.isEmpty()
-                                      ? QStringLiteral("Send") : n.replySubmitText;
+                                      ? i18n("Send") : n.replySubmitText;
     case WhenRole: {
         /* Apple-style relative time: "now" while fresh, then minutes. */
         const qint64 secs = n.received.secsTo(QDateTime::currentDateTimeUtc());
         if (secs < 60) {
-            return QStringLiteral("now");
+            return i18n("now");
         }
         if (secs < 3600) {
-            return QStringLiteral("%1m ago").arg(secs / 60);
+            return i18n("%1m ago").arg(secs / 60);
         }
         return n.received.toLocalTime().toString(QStringLiteral("HH:mm"));
     }

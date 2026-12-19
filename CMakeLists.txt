@@ -208,3 +208,9 @@ install(FILES man/glassosd.1 man/glassosdctl.1
         DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 install(FILES man/glassosdrc.5
         DESTINATION ${CMAKE_INSTALL_MANDIR}/man5)
+
+# Translation catalogs: po/<lang>/glassosd.po are compiled to .mo files and
+# installed under share/locale/<lang>/LC_MESSAGES/glassosd.mo. English is the
+# source language; zh_CN carries the Simplified Chinese translations.
+set(KDE_INSTALL_LOCALEDIR ${CMAKE_INSTALL_DATADIR}/locale)
+ki18n_install(po)

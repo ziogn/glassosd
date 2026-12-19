@@ -24,66 +24,66 @@ Item {
     property int categoryIndex: 0
     readonly property var categories: [
         {
-            label: "基础显示",
+            label: i18n("Basic display"),
             items: [
-                { key: "Enabled", title: "启用通知弹窗", kind: "bool",
-                  detail: "是否显示通知弹窗。关闭后通知仍会进入通知中心。" },
-                { key: "Limit", title: "同屏最多弹窗数", kind: "int", minimum: 0, unit: "个",
-                  detail: "屏幕上同时显示的通知弹窗数量。" },
-                { key: "HistoryLength", title: "历史记录保留条数", kind: "int", minimum: 1, unit: "条",
-                  detail: "通知中心保留的历史条数，至少为 1；重复通知会折叠成一条计数记录。" },
-                { key: "NewestFirst", title: "历史记录最新在上", kind: "bool",
-                  detail: "开启后最新通知排在最上方；关闭时按消息线程的方式排在最下方。" },
-                { key: "IndicateHidden", title: "显示「还有 N 条」提示", kind: "bool",
-                  detail: "弹窗达到上限时，用 +N 提示还有多少条未显示。" }
+                { key: "Enabled", title: i18n("Enable notification popups"), kind: "bool",
+                  detail: i18n("Whether to show notification popups. When disabled, notifications still go to the notification centre.") },
+                { key: "Limit", title: i18n("Maximum popups on screen"), kind: "int", minimum: 0, unit: i18n("popups"),
+                  detail: i18n("Number of notification popups shown on screen at once.") },
+                { key: "HistoryLength", title: i18n("History entries to keep"), kind: "int", minimum: 1, unit: i18n("entries"),
+                  detail: i18n("Number of history entries kept in the notification centre, at least 1; repeated notifications are folded into a single counted entry.") },
+                { key: "NewestFirst", title: i18n("Newest history entries first"), kind: "bool",
+                  detail: i18n("When on, the newest notifications appear at the top; when off, they appear at the bottom like a message thread.") },
+                { key: "IndicateHidden", title: i18n("Show the \"N more\" hint"), kind: "bool",
+                  detail: i18n("When the popup limit is reached, show +N to indicate how many notifications are hidden.") }
             ]
         },
         {
-            label: "弹窗与超时",
+            label: i18n("Popups & timeouts"),
             items: [
-                { key: "Timeout", title: "普通弹窗停留时间", kind: "int", minimum: 0, unit: "毫秒",
-                  detail: "普通通知弹窗的停留时间；0 表示一直显示到手动关闭。通知自带超时设置时以通知为准。" },
-                { key: "TimeoutLow", title: "低优先级停留时间", kind: "int", minimum: 0, unit: "毫秒",
-                  detail: "低优先级通知弹窗的停留时间；0 表示一直显示到手动关闭。" },
-                { key: "TimeoutCritical", title: "紧急弹窗停留时间", kind: "int", minimum: 0, unit: "毫秒",
-                  detail: "紧急通知弹窗的停留时间；0 表示一直显示到手动关闭。" },
-                { key: "HoverPause", title: "鼠标悬停时暂停关闭", kind: "bool",
-                  detail: "指针停留在弹窗上时保持显示，移开后继续计时。" },
-                { key: "SnoozeMinutes", title: "稍后提醒时长", kind: "int", minimum: 0, unit: "分钟",
-                  detail: "点击弹窗上的稍后提醒按钮后，延迟多少分钟再次显示。" }
+                { key: "Timeout", title: i18n("Normal popup duration"), kind: "int", minimum: 0, unit: i18n("ms"),
+                  detail: i18n("How long a normal notification popup stays on screen; 0 keeps it visible until dismissed manually. A timeout supplied by the notification takes precedence.") },
+                { key: "TimeoutLow", title: i18n("Low priority duration"), kind: "int", minimum: 0, unit: i18n("ms"),
+                  detail: i18n("How long a low-priority notification popup stays on screen; 0 keeps it visible until dismissed manually.") },
+                { key: "TimeoutCritical", title: i18n("Critical popup duration"), kind: "int", minimum: 0, unit: i18n("ms"),
+                  detail: i18n("How long a critical notification popup stays on screen; 0 keeps it visible until dismissed manually.") },
+                { key: "HoverPause", title: i18n("Pause dismissal on hover"), kind: "bool",
+                  detail: i18n("Keep the popup visible while the pointer is over it; the timer resumes when the pointer leaves.") },
+                { key: "SnoozeMinutes", title: i18n("Snooze duration"), kind: "int", minimum: 0, unit: i18n("min"),
+                  detail: i18n("How many minutes to wait before showing the notification again after clicking the snooze button on a popup.") }
             ]
         },
         {
-            label: "分组与空闲",
+            label: i18n("Grouping & idle"),
             items: [
-                { key: "CoalesceThreshold", title: "合并所需条数", kind: "int", minimum: 0, unit: "条",
-                  detail: "同一应用在合并时间窗口内收到多少条通知后合并为一张卡片。" },
-                { key: "CoalesceWindowMs", title: "合并时间窗口", kind: "int", minimum: 0, unit: "毫秒",
-                  detail: "同一应用的通知参与合并的时间窗口长度。" },
-                { key: "AutoCollapseOver", title: "自动折叠的分组条数", kind: "int", minimum: 0, unit: "条",
-                  detail: "分组达到多少条通知后，通知中心默认将其折叠显示。" },
-                { key: "IdleThresholdMs", title: "判定离开的空闲时间", kind: "int", minimum: 0, unit: "毫秒",
-                  detail: "超过这段时间没有输入后，glassosd 认为你已离开。" },
-                { key: "QuietWhileBusy", title: "忙碌时收起通知", kind: "bool",
-                  detail: "应用请求屏幕保持不熄灭时，暂缓显示通知。" }
+                { key: "CoalesceThreshold", title: i18n("Notifications needed to merge"), kind: "int", minimum: 0, unit: i18n("entries"),
+                  detail: i18n("How many notifications from the same app within the merge window are combined into a single card.") },
+                { key: "CoalesceWindowMs", title: i18n("Merge window"), kind: "int", minimum: 0, unit: i18n("ms"),
+                  detail: i18n("Length of the time window in which notifications from the same app are merged.") },
+                { key: "AutoCollapseOver", title: i18n("Group size that auto-collapses"), kind: "int", minimum: 0, unit: i18n("entries"),
+                  detail: i18n("Once a group reaches this many notifications, the notification centre folds it by default.") },
+                { key: "IdleThresholdMs", title: i18n("Idle time before away"), kind: "int", minimum: 0, unit: i18n("ms"),
+                  detail: i18n("After this long without input, glassosd considers you away.") },
+                { key: "QuietWhileBusy", title: i18n("Hold notifications while busy"), kind: "bool",
+                  detail: i18n("Defer notifications while an application requests that the screen stay on.") }
             ]
         },
         {
-            label: "隐私与集成",
+            label: i18n("Privacy & integration"),
             items: [
-                { key: "JobProgress", title: "显示文件操作进度卡片", kind: "bool", restart: true,
-                  detail: "显示 KDE 文件复制、移动、解压等进度卡片，以及浏览器和 Steam 的任务栏进度。卡片只读，暂停和取消要在 plasmashell 里操作。" },
-                { key: "AppProgress", title: "显示应用任务栏进度卡片", kind: "bool", restart: true,
-                  detail: "显示终端中 apt、cargo、systemd 等没有 KDE 任务的进度卡片；需要先启用 JobProgress。" },
-                { key: "LockscreenPrivacy", title: "锁屏时通知显示方式", kind: "enum",
-                  detail: "锁屏时通知的显示方式：show 完整显示，hide-content 隐藏摘要和正文，hide 不显示但保留记录。应用自带的锁屏隐私请求始终优先。",
+                { key: "JobProgress", title: i18n("Show file operation progress cards"), kind: "bool", restart: true,
+                  detail: i18n("Show progress cards for KDE file copies, moves, extractions and similar operations, plus taskbar progress from browsers and Steam. The cards are read-only; pause and cancel in plasmashell.") },
+                { key: "AppProgress", title: i18n("Show application taskbar progress cards"), kind: "bool", restart: true,
+                  detail: i18n("Show progress cards for terminal operations such as apt, cargo and systemd that have no KDE job; requires JobProgress to be enabled first.") },
+                { key: "LockscreenPrivacy", title: i18n("Notifications on the lock screen"), kind: "enum",
+                  detail: i18n("How notifications appear when the screen is locked: show displays them in full, hide-content hides the summary and body, hide does not show them but keeps history. A privacy request made by the app itself always wins."),
                   choices: ["show", "hide-content", "hide"] },
-                { key: "Portal", title: "由 glassosd 处理门户通知", kind: "bool", restart: true,
-                  detail: "是否直接处理沙箱应用通过 xdg-desktop-portal 发送的通知；关闭时转发给其他通知守护进程。" }
+                { key: "Portal", title: i18n("Handle portal notifications in glassosd"), kind: "bool", restart: true,
+                  detail: i18n("Whether to handle notifications sent by sandboxed apps through xdg-desktop-portal directly; when off, they are forwarded to other notification daemons.") }
             ]
         },
         {
-            label: "主题",
+            label: i18n("Theme"),
             theme: true,
             items: []
         }
@@ -111,8 +111,8 @@ Item {
     readonly property var themeChoices: {
         const out = [{
             name: "",
-            title: "内置默认",
-            path: "不加载主题文件，使用程序内置的深色/浅色配色",
+            title: i18n("Built-in default"),
+            path: i18n("Don't load a theme file; use the built-in dark/light colours"),
             selected: ThemeConfig.currentTheme === ""
         }]
         const list = ThemeConfig.themes
@@ -210,18 +210,18 @@ Item {
                 return
             }
             if (!/^[0-9]+$/.test(raw)) {
-                validationFailed("请输入非负整数")
+                validationFailed(i18n("Please enter a non-negative whole number"))
                 numberInput.text = String(currentValue)
                 return
             }
             const value = Number(raw)
             if (!Number.isSafeInteger(value) || value > 2147483647) {
-                validationFailed("数值过大")
+                validationFailed(i18n("Value is too large"))
                 numberInput.text = String(currentValue)
                 return
             }
             if (value < minimum) {
-                validationFailed(minimum > 0 ? "不能小于 " + minimum : "不能小于 0")
+                validationFailed(minimum > 0 ? i18n("Must not be less than %1", minimum) : i18n("Must not be less than 0"))
                 numberInput.text = String(currentValue)
                 return
             }
@@ -256,11 +256,11 @@ Item {
 
         function choiceLabel(value) {
             if (value === "show")
-                return "show · 完整显示"
+                return i18n("show · Show in full")
             if (value === "hide-content")
-                return "hide-content · 隐藏内容"
+                return i18n("hide-content · Hide content")
             if (value === "hide")
-                return "hide · 完全隐藏"
+                return i18n("hide · Hide completely")
             return value
         }
 
@@ -316,7 +316,7 @@ Item {
                             Text {
                                 id: restartLabel
                                 anchors.centerIn: parent
-                                text: "重启后生效"
+                                text: i18n("Restart required")
                                 color: Style.accent
                                 font.family: Style.fontFamily
                                 font.pointSize: Style.fontSize - 4
@@ -458,7 +458,7 @@ Item {
         function commit() {
             const raw = colorInput.text.trim()
             if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(raw)) {
-                errorText = "请输入 #rgb 或 #rrggbb 格式的颜色"
+                errorText = i18n("Please enter a colour in #rgb or #rrggbb format")
                 colorInput.text = currentValue
                 return
             }
@@ -529,7 +529,7 @@ Item {
             spacing: Style.px(8)
 
             PanelButton {
-                label: "返回"
+                label: i18n("Back")
                 onActivated: view.backRequested()
             }
 
@@ -539,7 +539,7 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "通知配置"
+                    text: i18n("Notification settings")
                     color: Style.foreground
                     font.family: Style.fontFamily
                     font.pointSize: Style.fontSize + 3
@@ -548,7 +548,7 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "修改后直接保存到 ~/.config/glassosdrc"
+                    text: i18n("Changes are saved directly to ~/.config/glassosdrc")
                     color: Style.foregroundDim
                     font.family: Style.fontFamily
                     font.pointSize: Style.fontSize - 3
@@ -702,7 +702,7 @@ Item {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "配色模式"
+                                        text: i18n("Colour scheme")
                                         color: Style.foreground
                                         font.family: Style.fontFamily
                                         font.pointSize: Style.fontSize - 1
@@ -719,7 +719,7 @@ Item {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "深色或浅色决定程序的默认配色；主题文件里显式写出的颜色优先。内置主题大多按深色设计，浅色模式主要影响未被主题覆盖的部分。"
+                                        text: i18n("Dark or light determines the program's default colours; colours explicitly set in a theme file take precedence. Most built-in themes are designed for dark mode, so light mode mainly affects the parts not overridden by a theme.")
                                         color: Style.foregroundDim
                                         font.family: Style.fontFamily
                                         font.pointSize: Style.fontSize - 3
@@ -728,8 +728,8 @@ Item {
 
                                     Repeater {
                                         model: [
-                                            { value: "dark", label: "深色 · dark" },
-                                            { value: "light", label: "浅色 · light" }
+                                            { value: "dark", label: i18n("Dark · dark") },
+                                            { value: "light", label: i18n("Light · light") }
                                         ]
                                         delegate: Rectangle {
                                             id: schemeOption
@@ -819,7 +819,7 @@ Item {
 
                                             Text {
                                                 Layout.fillWidth: true
-                                                text: "主题文件"
+                                                text: i18n("Theme file")
                                                 color: Style.foreground
                                                 font.family: Style.fontFamily
                                                 font.pointSize: Style.fontSize - 1
@@ -837,14 +837,14 @@ Item {
 
                                         PanelButton {
                                             Layout.alignment: Qt.AlignTop | Qt.AlignRight
-                                            label: "刷新"
+                                            label: i18n("Reload")
                                             onActivated: ThemeConfig.reload()
                                         }
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "位于 ~/.config/glassosd/themes、~/.local/share/glassosd/themes 或 /usr/share/glassosd/themes；同名时排在前面的目录优先。主题文件保存后即时生效，可用 glassosdctl edit-theme 在终端编辑自定义主题。"
+                                        text: i18n("In ~/.config/glassosd/themes, ~/.local/share/glassosd/themes or /usr/share/glassosd/themes; earlier directories win when names collide. Theme files take effect as soon as they are saved; use glassosdctl edit-theme in a terminal to edit a custom theme.")
                                         color: Style.foregroundDim
                                         font.family: Style.fontFamily
                                         font.pointSize: Style.fontSize - 3
@@ -867,7 +867,7 @@ Item {
                                             anchors.verticalCenter: parent.verticalCenter
                                             anchors.leftMargin: Style.px(8)
                                             anchors.rightMargin: Style.px(8)
-                                            text: "当前配置的主题文件不在搜索路径中：" + ThemeConfig.currentTheme
+                                            text: i18n("The configured theme file is not in the search path: %1", ThemeConfig.currentTheme)
                                             color: Style.foreground
                                             font.family: Style.fontFamily
                                             font.pointSize: Style.fontSize - 3
@@ -953,7 +953,7 @@ Item {
                                     Text {
                                         Layout.fillWidth: true
                                         visible: ThemeConfig.themes.length === 0
-                                        text: "搜索路径中没有找到主题文件，当前仅使用内置配色。"
+                                        text: i18n("No theme files found in the search path; using only the built-in colours.")
                                         color: Style.foregroundDim
                                         font.family: Style.fontFamily
                                         font.pointSize: Style.fontSize - 3
@@ -990,7 +990,7 @@ Item {
 
                                             Text {
                                                 Layout.fillWidth: true
-                                                text: "强调色"
+                                                text: i18n("Accent colour")
                                                 color: Style.foreground
                                                 font.family: Style.fontFamily
                                                 font.pointSize: Style.fontSize - 1
@@ -1008,7 +1008,7 @@ Item {
 
                                         Text {
                                             Layout.alignment: Qt.AlignTop | Qt.AlignRight
-                                            text: ThemeConfig.accentOverridden ? "已覆盖主题强调色" : "跟随主题强调色"
+                                            text: ThemeConfig.accentOverridden ? i18n("Overrides the theme accent colour") : i18n("Follows the theme accent colour")
                                             color: Style.foregroundDim
                                             font.family: Style.fontFamily
                                             font.pointSize: Style.fontSize - 4
@@ -1017,7 +1017,7 @@ Item {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "用于进度、开关和选中状态。浅色模式下会自动压暗以保证可读性；点击「跟随主题」可清除覆盖，改用主题文件的 accent。"
+                                        text: i18n("Used for progress bars, switches and selection states. It is dimmed automatically in light mode for readability; click \"Follow theme\" to clear the override and use the theme file's accent instead.")
                                         color: Style.foregroundDim
                                         font.family: Style.fontFamily
                                         font.pointSize: Style.fontSize - 3
@@ -1064,7 +1064,7 @@ Item {
                                         spacing: Style.px(8)
 
                                         PanelButton {
-                                            label: "跟随主题"
+                                            label: i18n("Follow theme")
                                             accented: !ThemeConfig.accentOverridden
                                             onActivated: {
                                                 if (ThemeConfig.setAccentColor("")) {
@@ -1098,7 +1098,7 @@ Item {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "输入 #rgb 或 #rrggbb 后按回车保存。"
+                                        text: i18n("Enter #rgb or #rrggbb and press Enter to save.")
                                         color: Style.foregroundDim
                                         font.family: Style.fontFamily
                                         font.pointSize: Style.fontSize - 4

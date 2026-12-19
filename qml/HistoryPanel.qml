@@ -184,7 +184,7 @@ Window {
                 Text {
                     Layout.fillWidth: true
                     text: HistoryModel.groupFilter !== ""
-                          ? HistoryModel.groupFilterLabel : "Notifications"
+                          ? HistoryModel.groupFilterLabel : i18n("Notifications")
                     color: Style.foreground
                     font.family: Style.fontFamily
                     font.pointSize: Style.fontSize + 4
@@ -194,12 +194,12 @@ Window {
 
                 PanelButton {
                     visible: HistoryModel.groupFilter !== ""
-                    label: "Show all"
+                    label: i18n("Show all")
                     onActivated: HistoryModel.clearFilter()
                 }
 
                 PanelButton {
-                    label: "Configure"
+                    label: i18n("Configure")
                     onActivated: {
                         win.configOpen = true
                         NotifyConfig.reload()
@@ -208,7 +208,7 @@ Window {
                 }
 
                 PanelButton {
-                    label: "Clear"
+                    label: i18n("Clear")
                     enabled: HistoryModel.total > 0
                     onActivated: HistoryModel.clearAll()
                 }
@@ -359,7 +359,7 @@ Window {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "Do Not Disturb"
+                        text: i18n("Do Not Disturb")
                         color: Style.foreground
                         font.family: Style.fontFamily
                         font.pointSize: Style.fontSize
@@ -435,7 +435,7 @@ Window {
                         anchors.fill: parent
                         verticalAlignment: Text.AlignVCenter
                         visible: searchInput.text === "" && !searchInput.activeFocus
-                        text: "Search notifications"
+                        text: i18n("Search notifications")
                         color: Style.foregroundDim
                         font: searchInput.font
                     }
@@ -514,7 +514,7 @@ Window {
                             spacing: 10
 
                             Text {
-                                text: "Settings for " + HistoryModel.groupFilterLabel
+                                text: i18n("Settings for %1", HistoryModel.groupFilterLabel)
                                 color: Style.foregroundMuted
                                 font.family: Style.fontFamily
                                 font.pointSize: Style.fontSize - 2
@@ -571,9 +571,9 @@ Window {
                                command line. */
                             SettingRow {
                                 id: muteRow
-                                title: "Mute"
-                                detail: locked ? "Held on while this app is ignored"
-                                               : "No popup, but still kept in history"
+                                title: i18n("Mute")
+                                detail: locked ? i18n("Held on while this app is ignored")
+                                               : i18n("No popup, but still kept in history")
                                 locked: ignoreRow.checked
                                 checked: appRules.muted
                                 onToggled: {
@@ -584,8 +584,8 @@ Window {
 
                             SettingRow {
                                 id: ignoreRow
-                                title: "Ignore"
-                                detail: "Dropped entirely — no popup and no record"
+                                title: i18n("Ignore")
+                                detail: i18n("Dropped entirely — no popup and no record")
                                 checked: appRules.ignored
                                 onToggled: {
                                     AppSettings.setIgnored(appRules.app, !checked)
@@ -595,8 +595,8 @@ Window {
 
                             SettingRow {
                                 id: expireRow
-                                title: "Never expire"
-                                detail: "Popups stay on screen until you dismiss them"
+                                title: i18n("Never expire")
+                                detail: i18n("Popups stay on screen until you dismiss them")
                                 checked: appRules.neverExpires
                                 onToggled: {
                                     AppSettings.setNeverExpires(appRules.app, !checked)
@@ -606,8 +606,8 @@ Window {
 
                             SettingRow {
                                 id: collapseRow
-                                title: "Always collapsed"
-                                detail: "This app's group opens folded in the centre"
+                                title: i18n("Always collapsed")
+                                detail: i18n("This app's group opens folded in the centre")
                                 checked: appRules.alwaysCollapsed
                                 onToggled: {
                                     AppSettings.setAlwaysCollapsed(appRules.app, !checked)
@@ -999,7 +999,7 @@ Window {
                     Text {
                         Layout.fillWidth: true
                         visible: list.count === 0
-                        text: HistoryModel.groupFilter !== "" ? "Nothing from this app" : "No notifications"
+                        text: HistoryModel.groupFilter !== "" ? i18n("Nothing from this app") : i18n("No notifications")
                         color: Style.foregroundDim
                         font.family: Style.fontFamily
                         font.pointSize: Style.fontSize - 1
