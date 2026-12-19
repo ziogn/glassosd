@@ -17,6 +17,11 @@ import org.glassosd.ui
 Window {
     id: win
 
+    /* Whether the native notification settings view is showing inside the
+       centre instead of the notification list. Reset whenever the centre
+       closes so the next open starts on notifications. */
+    property bool configOpen: false
+
     flags: Qt.FramelessWindowHint
     color: "transparent"
     visible: Modules.notificationCentre && HistoryModel.panelOpen
@@ -43,14 +48,15 @@ Window {
         function onChanged() { Surface.setOutput(win, Appearance.centreOutput) }
     }
 
-    /* Installing or removing glassosd-notify-config should show or hide the
-       Configure button without restarting the daemon. Checking it when the
-       centre opens catches package changes made since it was last shown. */
+    /* The native settings view is part of glassosd, so Configure is always
+       available. Reload the configuration whenever the centre opens: the
+       file may have changed through glassosdctl or by hand since last time. */
     Connections {
         target: HistoryModel
         function onPanelOpenChanged() {
+            win.configOpen = false
             if (HistoryModel.panelOpen)
-                NotifyConfig.refresh()
+                NotifyConfig.reload()
         }
     }
 
@@ -147,7 +153,12 @@ Window {
 
         Component.onCompleted: refreshBlur()
 
-        Keys.onEscapePressed: HistoryModel.panelOpen = false
+        Keys.onEscapePressed: {
+            if (win.configOpen)
+                win.configOpen = false
+            else
+                HistoryModel.panelOpen = false
+        }
 
         MouseArea { anchors.fill: parent; onClicked: {} }
 
@@ -185,15 +196,11 @@ Window {
                     onActivated: HistoryModel.clearFilter()
                 }
 
-                /* Only present when the separate glassosd-notify-config
-                   package has installed its browser UI. Kept immediately
-                   left of Clear so the two panel actions stay together. */
                 PanelButton {
-                    visible: NotifyConfig.available
                     label: "Configure"
                     onActivated: {
-                        HistoryModel.panelOpen = false
-                        NotifyConfig.open()
+                        win.configOpen = true
+                        NotifyConfig.reload()
                     }
                 }
 
@@ -1044,6 +1051,7 @@ Window {
             anchors.fill: parent
             anchors.margins: Style.padding
             spacing: 10
+            visible: !win.configOpen
 
             /* Order and membership both come from the config. A name the
                build does not know is dropped by Appearance::reload with a
@@ -1065,6 +1073,13 @@ Window {
                     sourceComponent: panel.widgetComponents[modelData] || null
                 }
             }
+        }
+
+        NotifyConfigView {
+            anchors.fill: parent
+            anchors.margins: Style.padding
+            visible: win.configOpen
+            onBackRequested: win.configOpen = false
         }
     }
 }

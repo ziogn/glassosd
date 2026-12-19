@@ -42,28 +42,23 @@ download other packages.
 Installed files:
 
 - `/etc/xdg/glassosdrc` — the `[Notifications]` preset (a conffile).
-- `/usr/share/glassosd-notify-config/ui/` — the browser configuration UI
-  (`index.html`, `style.css`, `app.js`).
 
 A user's `~/.config/glassosdrc` overrides the system-wide file, so a
 package install never rewrites personal settings.
 
 ## Configuration UI
 
-The package installs a self-contained configuration page. Open
-`/usr/share/glassosd-notify-config/ui/index.html` in a browser, or open
-`ui/index.html` directly from this directory without installing anything.
-When the installed glassosd supports it, the notification centre also shows
-a **Configure** button immediately left of **Clear**; clicking it opens this
-page in the default browser. The button only appears while the package's UI
-file is present.
+The configuration interface is built into glassosd as a native QML view;
+this package only provides the `/etc/xdg/glassosdrc` preset. Open the
+notification centre and click **Configure**, immediately left of **Clear**,
+to edit the 19 `[Notifications]` keys of `~/.config/glassosdrc` directly.
+Changes are saved as soon as a control changes and take effect in glassosd,
+except `JobProgress`, `AppProgress` and `Portal`, which are read at startup.
 
 The left sidebar switches between four categories: 基础显示, 弹窗与超时,
-分组与空闲 and 隐私与集成. The right panel edits the 19 `[Notifications]`
-keys and the generated `[Notifications]` block updates as values change;
-the Copy button puts it on the clipboard. The page has no backend and
-never writes `~/.config/glassosdrc` or calls `glassosdctl`; paste the
-copied block into your config by hand.
+分组与空闲 and 隐私与集成. The right panel edits one key at a time; other
+groups and keys in `~/.config/glassosdrc` are preserved, and missing keys
+show the defaults documented in `man/glassosdrc.5`.
 
 ## Contents
 

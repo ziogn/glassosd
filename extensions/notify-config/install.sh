@@ -7,7 +7,6 @@ PACKAGE="glassosd-notify-config"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT_PATH="${SCRIPT_DIR}/$(basename -- "${BASH_SOURCE[0]}")"
 CONFIG_PATH="/etc/xdg/glassosdrc"
-UI_PATH="/usr/share/glassosd-notify-config/ui/index.html"
 
 if [ "${EUID:-$(id -u)}" -ne 0 ]; then
   echo "error: 需要 root 权限，请改用: sudo ${SCRIPT_PATH}" >&2
@@ -54,11 +53,10 @@ fi
 echo "==> 安装 $DEB"
 apt-get install -y --no-install-recommends "$DEB"
 
-if [ ! -f "$CONFIG_PATH" ] || [ ! -f "$UI_PATH" ]; then
-  echo "error: 安装命令已结束，但未找到 $CONFIG_PATH 或 $UI_PATH" >&2
+if [ ! -f "$CONFIG_PATH" ]; then
+  echo "error: 安装命令已结束，但未找到 $CONFIG_PATH" >&2
   exit 1
 fi
 
 echo "已安装 ${PACKAGE} ${VERSION}"
 echo "配置: $CONFIG_PATH"
-echo "界面: $UI_PATH"

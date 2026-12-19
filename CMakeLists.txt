@@ -76,6 +76,7 @@ qt_add_qml_module(glassosd
         qml/NotificationStack.qml
         qml/NotificationCard.qml
         qml/HistoryPanel.qml
+        qml/NotifyConfigView.qml
         qml/PanelButton.qml
         qml/Toggle.qml
         qml/CardButton.qml

@@ -76,7 +76,7 @@ glassosd_test(tst_snoozestore
 
 glassosd_test(tst_notifyconfig
     SOURCES notifyconfig.cpp
-    LIBS Qt6::Qml)
+    LIBS Qt6::Qml KF6::ConfigCore)
 
 # The CLI's list of known keys, checked against the man page.
 add_test(NAME glassosdctl_set_keys
