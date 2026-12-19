@@ -138,7 +138,7 @@ QVariant NotificationModel::data(const QModelIndex &index, int role) const
             return i18n("now");
         }
         if (secs < 3600) {
-            return i18n("%1m ago").arg(secs / 60);
+            return i18n("%1m ago", secs / 60);
         }
         return n.received.toLocalTime().toString(QStringLiteral("HH:mm"));
     }

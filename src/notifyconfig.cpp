@@ -91,7 +91,7 @@ bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QS
     switch (spec.kind) {
     case Kind::Bool:
         if (value.typeId() != QMetaType::Bool) {
-            *error = i18n("%1 must be true or false").arg(spec.key);
+            *error = i18n("%1 must be true or false", spec.key);
             return false;
         }
         *out = value.toBool();
@@ -104,7 +104,7 @@ bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QS
         } else if (type == QMetaType::UInt || type == QMetaType::ULong || type == QMetaType::ULongLong) {
             const qulonglong raw = value.toULongLong();
             if (raw > static_cast<qulonglong>(std::numeric_limits<int>::max())) {
-                *error = i18n("%1 is too large").arg(spec.key);
+                *error = i18n("%1 is too large", spec.key);
                 return false;
             }
             number = static_cast<qlonglong>(raw);
@@ -113,22 +113,22 @@ bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QS
             if (!std::isfinite(raw) || std::floor(raw) != raw
                 || raw < std::numeric_limits<int>::min()
                 || raw > std::numeric_limits<int>::max()) {
-                *error = i18n("%1 must be a whole number").arg(spec.key);
+                *error = i18n("%1 must be a whole number", spec.key);
                 return false;
             }
             number = static_cast<qlonglong>(raw);
         } else {
-            *error = i18n("%1 must be a whole number").arg(spec.key);
+            *error = i18n("%1 must be a whole number", spec.key);
             return false;
         }
         if (number > std::numeric_limits<int>::max()) {
-            *error = i18n("%1 is too large").arg(spec.key);
+            *error = i18n("%1 is too large", spec.key);
             return false;
         }
         if (number < spec.minimum) {
             *error = spec.minimum > 0
-                ? i18n("%1 must be at least %2").arg(spec.key).arg(spec.minimum)
-                : i18n("%1 must not be negative").arg(spec.key);
+                ? i18n("%1 must be at least %2", spec.key, spec.minimum)
+                : i18n("%1 must not be negative", spec.key);
             return false;
         }
         *out = static_cast<int>(number);
@@ -136,13 +136,13 @@ bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QS
     }
     case Kind::Enum:
         if (value.typeId() != QMetaType::QString) {
-            *error = i18n("%1 must be one of %2")
-                         .arg(spec.key, spec.choices.join(QStringLiteral(", ")));
+            *error = i18n("%1 must be one of %2",
+                           spec.key, spec.choices.join(QStringLiteral(", ")));
             return false;
         }
         if (!spec.choices.contains(value.toString())) {
-            *error = i18n("%1 must be one of %2")
-                         .arg(spec.key, spec.choices.join(QStringLiteral(", ")));
+            *error = i18n("%1 must be one of %2",
+                           spec.key, spec.choices.join(QStringLiteral(", ")));
             return false;
         }
         *out = value.toString();
@@ -196,7 +196,7 @@ bool NotifyConfig::setValue(const QString &key, const QVariant &value)
 {
     const SettingSpec *spec = specFor(key);
     if (!spec) {
-        setError(i18n("Unknown notification setting: %1").arg(key));
+        setError(i18n("Unknown notification setting: %1", key));
         return false;
     }
 
@@ -236,7 +236,7 @@ bool NotifyConfig::setValue(const QString &key, const QVariant &value)
     m_config->reparseConfiguration();
     const KConfigGroup check(m_config, QStringLiteral("Notifications"));
     if (readOne(check, *spec) != normalised) {
-        setError(i18n("Could not save %1 to ~/.config/glassosdrc").arg(spec->key));
+        setError(i18n("Could not save %1 to ~/.config/glassosdrc", spec->key));
         return false;
     }
 

@@ -141,7 +141,7 @@ bool ThemeConfig::writeAppearanceValue(const QString &key, const QString &value)
         ? !check.hasKey(key)
         : check.readEntry(key, QString()) == value;
     if (!saved) {
-        setError(i18n("Could not save %1 to ~/.config/glassosdrc").arg(key));
+        setError(i18n("Could not save %1 to ~/.config/glassosdrc", key));
         return false;
     }
     return true;
@@ -151,7 +151,7 @@ bool ThemeConfig::setTheme(const QString &name)
 {
     const QString wanted = name.trimmed();
     if (!wanted.isEmpty() && themePath(wanted).isEmpty()) {
-        setError(i18n("Unknown theme: %1").arg(wanted));
+        setError(i18n("Unknown theme: %1", wanted));
         return false;
     }
 
