@@ -673,9 +673,23 @@ void NotificationModel::activate(QQuickWindow *window, uint id, const QString &k
         invokeAction(id, key);
     };
 
-    auto future = KWaylandExtras::xdgActivationToken(window, 0, appId);
-    future.then(this, [fire](const QString &token) { fire(token); });
-    QTimer::singleShot(kActivationTokenWaitMs, this, [fire] { fire(QString()); });
+    /* KWindowSystem 6.13 has no xdgActivationToken() QFuture API (added in
+       6.15); use the older request/signal pair. */
+    const quint32 serial = KWaylandExtras::lastInputSerial(window);
+    auto waiting = std::make_shared<QMetaObject::Connection>();
+    *waiting = connect(KWaylandExtras::self(), &KWaylandExtras::xdgActivationTokenArrived,
+                       this, [fire, waiting, serial](int arrivedSerial, const QString &token) {
+        if (quint32(arrivedSerial) != serial) {
+            return;
+        }
+        QObject::disconnect(*waiting);
+        fire(token);
+    });
+    KWaylandExtras::requestXdgActivationToken(window, serial, appId);
+    QTimer::singleShot(kActivationTokenWaitMs, this, [fire, waiting] {
+        QObject::disconnect(*waiting);
+        fire(QString());
+    });
 }
 
 void NotificationModel::invokeAction(uint id, const QString &key)
