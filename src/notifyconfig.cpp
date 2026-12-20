@@ -8,6 +8,8 @@
 #include <KConfigGroup>
 #include <KLocalizedString>
 
+#include <QProcess>
+
 #include <cmath>
 #include <limits>
 
@@ -252,4 +254,16 @@ void NotifyConfig::setError(const QString &message)
     }
     m_error = message;
     Q_EMIT errorChanged();
+}
+
+bool NotifyConfig::restartDaemon()
+{
+    if (!QProcess::startDetached(QStringLiteral("systemctl"),
+                                 {QStringLiteral("--user"), QStringLiteral("restart"),
+                                  QStringLiteral("glassosd.service")})) {
+        setError(i18n("Could not restart glassosd"));
+        return false;
+    }
+    setError(QString());
+    return true;
 }
