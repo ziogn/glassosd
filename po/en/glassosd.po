@@ -587,3 +587,186 @@ msgstr "Restarting…"
 
 msgid "Could not restart glassosd"
 msgstr "Could not restart glassosd"
+
+msgid "#rrggbb or rgba()"
+msgstr "#rrggbb or rgba()"
+
+msgid "%1 must be a colour such as #rrggbb or rgba(r, g, b, a)"
+msgstr "%1 must be a colour such as #rrggbb or rgba(r, g, b, a)"
+
+msgid "%1 must be a number"
+msgstr "%1 must be a number"
+
+msgid "%1 must be at most %2"
+msgstr "%1 must be at most %2"
+
+msgid "%1 must be between %2 and %3"
+msgstr "%1 must be between %2 and %3"
+
+msgid "%1 must not be empty"
+msgstr "%1 must not be empty"
+
+msgid "%1 must not contain line breaks"
+msgstr "%1 must not contain line breaks"
+
+msgid "Accent colour defined by the theme. The AccentColor override above takes precedence when set."
+msgstr "Accent colour defined by the theme. The AccentColor override above takes precedence when set."
+
+msgid "Background colour of notification popup cards."
+msgstr "Background colour of notification popup cards."
+
+msgid "Background colour of on-screen displays such as volume and brightness."
+msgstr "Background colour of on-screen displays such as volume and brightness."
+
+msgid "Background colour of the notification centre panel."
+msgstr "Background colour of the notification centre panel."
+
+msgid "Base font size in points (1–512). An Appearance FontSize value overrides this when set."
+msgstr "Base font size in points (1–512). An Appearance FontSize value overrides this when set."
+
+msgid "Card corner radius"
+msgstr "Card corner radius"
+
+msgid "Component styles"
+msgstr "Component styles"
+
+msgid "Component styles can only be edited in a writable custom theme file."
+msgstr "Component styles can only be edited in a writable custom theme file."
+
+msgid "Corner radius of notification and settings cards, in pixels (0–512)."
+msgstr "Corner radius of notification and settings cards, in pixels (0–512)."
+
+msgid "Could not read theme file: %1"
+msgstr "Could not read theme file: %1"
+
+msgid "Could not save %1"
+msgstr "Could not save %1"
+
+msgid "Could not save %1 to %2"
+msgstr "Could not save %1 to %2"
+
+msgid "Could not write theme file: %1"
+msgstr "Could not write theme file: %1"
+
+msgid "Distance from the left or right screen edge to the popup stack, in pixels (0–2000)."
+msgstr "Distance from the left or right screen edge to the popup stack, in pixels (0–2000)."
+
+msgid "Distance from the top or bottom screen edge to the popup stack, in pixels (0–2000)."
+msgstr "Distance from the top or bottom screen edge to the popup stack, in pixels (0–2000)."
+
+msgid "Edit component colours, corners and typography in the selected theme file. Saving writes only that key to the JSON file and reloads the theme immediately; the built-in default and other theme files are never changed."
+msgstr "Edit component colours, corners and typography in the selected theme file. Saving writes only that key to the JSON file and reloads the theme immediately; the built-in default and other theme files are never changed."
+
+msgid "Font family"
+msgstr "Font family"
+
+msgid "Font family used for glassosd text."
+msgstr "Font family used for glassosd text."
+
+msgid "Font size"
+msgstr "Font size"
+
+msgid "Horizontal margin"
+msgstr "Horizontal margin"
+
+msgid "In ~/.config/glassosd/themes, ~/.local/share/glassosd/themes or /usr/share/glassosd/themes; earlier directories win when names collide. Theme files take effect as soon as they are saved; use Component styles below to edit the selected custom theme."
+msgstr "In ~/.config/glassosd/themes, ~/.local/share/glassosd/themes or /usr/share/glassosd/themes; earlier directories win when names collide. Theme files take effect as soon as they are saved; use Component styles below to edit the selected custom theme."
+
+msgid "Main text colour on glassosd surfaces."
+msgstr "Main text colour on glassosd surfaces."
+
+msgid "Must be between %1 and %2"
+msgstr "Must be between %1 and %2"
+
+msgid "Must not be empty"
+msgstr "Must not be empty"
+
+msgid "Must not be more than %1"
+msgstr "Must not be more than %1"
+
+msgid "Must not contain line breaks"
+msgstr "Must not contain line breaks"
+
+msgid "No custom theme file selected"
+msgstr "No custom theme file selected"
+
+msgid "No writable theme file is selected"
+msgstr "No writable theme file is selected"
+
+msgid "Notification card background"
+msgstr "Notification card background"
+
+msgid "OSD background"
+msgstr "OSD background"
+
+msgid "Panel background"
+msgstr "Panel background"
+
+msgid "Please enter a colour such as #rrggbb or rgba(r, g, b, a)"
+msgstr "Please enter a colour such as #rrggbb or rgba(r, g, b, a)"
+
+msgid "Please enter a number"
+msgstr "Please enter a number"
+
+msgid "Popup position"
+msgstr "Popup position"
+
+msgid "Press Enter to save. Colours accept #rgb, #rrggbb, #rrggbbaa, rgba(r, g, b, a) or an @reference. Numbers accept 0–512."
+msgstr "Press Enter to save. Colours accept #rgb, #rrggbb, #rrggbbaa, rgba(r, g, b, a) or an @reference. Numbers accept 0–512."
+
+msgid "Primary text"
+msgstr "Primary text"
+
+msgid "Screen corner where notification popups appear. The margins below shift the stack away from that corner."
+msgstr "Screen corner where notification popups appear. The margins below shift the stack away from that corner."
+
+msgid "The built-in theme has no theme file. Select a custom theme file to edit component styles."
+msgstr "The built-in theme has no theme file. Select a custom theme file to edit component styles."
+
+msgid "Theme accent"
+msgstr "Theme accent"
+
+msgid "Theme file is not readable: %1"
+msgstr "Theme file is not readable: %1"
+
+msgid "Theme file is not valid JSON: %1"
+msgstr "Theme file is not valid JSON: %1"
+
+msgid "Theme file is read-only: %1"
+msgstr "Theme file is read-only: %1"
+
+msgid "Theme file not found: %1"
+msgstr "Theme file not found: %1"
+
+msgid "Unknown setting: %1"
+msgstr "Unknown setting: %1"
+
+msgid "Unknown theme style: %1"
+msgstr "Unknown theme style: %1"
+
+msgid "Vertical margin"
+msgstr "Vertical margin"
+
+msgid "bottom-centre · Bottom centre"
+msgstr "bottom-centre · Bottom centre"
+
+msgid "bottom-left · Bottom left"
+msgstr "bottom-left · Bottom left"
+
+msgid "bottom-right · Bottom right"
+msgstr "bottom-right · Bottom right"
+
+msgid "pt"
+msgstr "pt"
+
+msgid "px"
+msgstr "px"
+
+msgid "top-centre · Top centre"
+msgstr "top-centre · Top centre"
+
+msgid "top-left · Top left"
+msgstr "top-left · Top left"
+
+msgid "top-right · Top right"
+msgstr "top-right · Top right"

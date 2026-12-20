@@ -23,9 +23,12 @@ struct SettingSpec {
     QVariant defaultValue;
     int minimum;
     QStringList choices;
+    QString group = QStringLiteral("Notifications");
+    int maximum = std::numeric_limits<int>::max();
 };
 
-/* The 20 keys the configuration view manages. Defaults match
+/* The keys the configuration view manages: the 20 [Notifications] keys and
+   the three [Appearance] popup placement keys. Defaults match
    man/glassosdrc.5. */
 const QList<SettingSpec> &specs()
 {
@@ -54,6 +57,16 @@ const QList<SettingSpec> &specs()
          QStringLiteral("show"), 0,
          {QStringLiteral("show"), QStringLiteral("hide-content"), QStringLiteral("hide")}},
         {QStringLiteral("Portal"), Kind::Bool, true, 0, {}},
+        {QStringLiteral("NotifyPosition"), Kind::Enum,
+         QStringLiteral("top-right"), 0,
+         {QStringLiteral("top-left"), QStringLiteral("top-centre"),
+          QStringLiteral("top-right"), QStringLiteral("bottom-left"),
+          QStringLiteral("bottom-centre"), QStringLiteral("bottom-right")},
+         QStringLiteral("Appearance")},
+        {QStringLiteral("NotifyMarginX"), Kind::Int, 0, 0, {},
+         QStringLiteral("Appearance"), 2000},
+        {QStringLiteral("NotifyMarginY"), Kind::Int, 0, 0, {},
+         QStringLiteral("Appearance"), 2000},
     };
     return list;
 }
@@ -78,7 +91,7 @@ QVariant readOne(const KConfigGroup &group, const SettingSpec &spec)
         /* Keep an invalid hand-edited value from putting the control in a
            state the view does not accept. It is not written back unless the
            user edits this key. */
-        return qMax(spec.minimum, value);
+        return qBound(spec.minimum, value, spec.maximum);
     }
     case Kind::Enum: {
         const QString value = group.readEntry(spec.key, spec.defaultValue.toString());
@@ -133,6 +146,10 @@ bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QS
                 : i18n("%1 must not be negative", spec.key);
             return false;
         }
+        if (number > spec.maximum) {
+            *error = i18n("%1 must be at most %2", spec.key, spec.maximum);
+            return false;
+        }
         *out = static_cast<int>(number);
         return true;
     }
@@ -173,9 +190,9 @@ bool NotifyConfig::languageSwitchLive() const
 QVariantMap NotifyConfig::readAll() const
 {
     m_config->reparseConfiguration();
-    const KConfigGroup group(m_config, QStringLiteral("Notifications"));
     QVariantMap values;
     for (const SettingSpec &spec : specs()) {
+        const KConfigGroup group(m_config, spec.group);
         values.insert(spec.key, readOne(group, spec));
     }
     return values;
@@ -184,9 +201,9 @@ QVariantMap NotifyConfig::readAll() const
 void NotifyConfig::reload()
 {
     m_config->reparseConfiguration();
-    const KConfigGroup group(m_config, QStringLiteral("Notifications"));
     QVariantMap values;
     for (const SettingSpec &spec : specs()) {
+        const KConfigGroup group(m_config, spec.group);
         values.insert(spec.key, readOne(group, spec));
     }
     setError(QString());
@@ -198,7 +215,7 @@ bool NotifyConfig::setValue(const QString &key, const QVariant &value)
 {
     const SettingSpec *spec = specFor(key);
     if (!spec) {
-        setError(i18n("Unknown notification setting: %1", key));
+        setError(i18n("Unknown setting: %1", key));
         return false;
     }
 
@@ -218,7 +235,7 @@ bool NotifyConfig::setValue(const QString &key, const QVariant &value)
         return false;
     }
 
-    KConfigGroup group(m_config, QStringLiteral("Notifications"));
+    KConfigGroup group(m_config, spec->group);
     switch (spec->kind) {
     case Kind::Bool:
         group.writeEntry(spec->key, normalised.toBool());
@@ -236,7 +253,7 @@ bool NotifyConfig::setValue(const QString &key, const QVariant &value)
        flush would otherwise look like a successful save and the control would
        hold a value the daemon never sees. */
     m_config->reparseConfiguration();
-    const KConfigGroup check(m_config, QStringLiteral("Notifications"));
+    const KConfigGroup check(m_config, spec->group);
     if (readOne(check, *spec) != normalised) {
         setError(i18n("Could not save %1 to ~/.config/glassosdrc", spec->key));
         return false;

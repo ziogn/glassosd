@@ -51,22 +51,31 @@ package install never rewrites personal settings.
 The configuration interface is built into glassosd as a native QML view;
 this package only provides the `/etc/xdg/glassosdrc` preset. Open the
 notification centre and click **Configure**, immediately left of **Clear**,
-to edit the 19 `[Notifications]` keys of `~/.config/glassosdrc` directly.
+to edit the 20 `[Notifications]` keys of `~/.config/glassosdrc` directly,
+plus `NotifyPosition`, `NotifyMarginX` and `NotifyMarginY` in `[Appearance]`.
 Changes are saved as soon as a control changes and take effect in glassosd,
 except `JobProgress`, `AppProgress` and `Portal`, which are read at startup.
 
 The left sidebar switches between five categories: 基础显示, 弹窗与超时,
-分组与空闲, 隐私与集成 and 主题. The right panel edits one key at a time; other
-groups and keys in `~/.config/glassosdrc` are preserved, and missing keys
-show the defaults documented in `man/glassosdrc.5`.
+分组与空闲, 隐私与集成 and 主题. 弹窗与超时 includes the popup position
+(`top-left`, `top-centre`, `top-right`, `bottom-left`, `bottom-centre` or
+`bottom-right`) and the horizontal and vertical margins (0 to 2000 pixels).
+The right panel edits one key at a time; other groups and keys in
+`~/.config/glassosdrc` are preserved, and missing keys show the defaults
+documented in `man/glassosdrc.5`.
 
 The 主题 category manages the three `[Appearance]` keys that pick the theme:
 配色模式 (`Theme`, dark/light), 主题文件 (`ThemeFile`, built-in defaults or a
 JSON file found in the theme search path) and 强调色 (`AccentColor`, a preset,
 a `#rgb`/`#rrggbb` value, or 「跟随主题」 to clear the override). Selecting a
 theme or colour applies immediately without restarting glassosd; saving a
-theme file on disk is picked up by the running daemon as well. Custom theme
-files can be edited with `glassosdctl edit-theme` in a terminal.
+theme file on disk is picked up by the running daemon as well. When a custom
+theme file is selected, the Component styles section of the 主题 category can
+edit `card.background`, `panel.background`, `osd.background`, `accent`,
+`text.primary`, `radius.card`, `font.family` and `font.size` in that JSON
+file, then reloads the theme immediately. The built-in default has no file to
+edit and the editor is disabled; no other theme file is changed. Custom theme
+files can still be edited with `glassosdctl edit-theme` in a terminal.
 
 ## Contents
 
@@ -76,6 +85,7 @@ lines 19-139) and is set to the default stated there:
 | key | value | man line |
 |---|---|---|
 | Enabled | true | 22 |
+| Language | system | 24 |
 | Limit | 4 | 25 |
 | HistoryLength | 200 | 28 |
 | Timeout | 6000 | 33 |

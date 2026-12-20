@@ -585,3 +585,186 @@ msgstr "正在重启…"
 
 msgid "Could not restart glassosd"
 msgstr "无法重启 glassosd"
+
+msgid "#rrggbb or rgba()"
+msgstr "#rrggbb 或 rgba()"
+
+msgid "%1 must be a colour such as #rrggbb or rgba(r, g, b, a)"
+msgstr "%1 必须是颜色，例如 #rrggbb 或 rgba(r, g, b, a)"
+
+msgid "%1 must be a number"
+msgstr "%1 必须是数字"
+
+msgid "%1 must be at most %2"
+msgstr "%1 不能超过 %2"
+
+msgid "%1 must be between %2 and %3"
+msgstr "%1 必须介于 %2 和 %3 之间"
+
+msgid "%1 must not be empty"
+msgstr "%1 不能为空"
+
+msgid "%1 must not contain line breaks"
+msgstr "%1 不能包含换行符"
+
+msgid "Accent colour defined by the theme. The AccentColor override above takes precedence when set."
+msgstr "主题定义的点缀色。设置上方的 AccentColor 覆盖值时以其为准。"
+
+msgid "Background colour of notification popup cards."
+msgstr "通知弹窗卡片的背景颜色。"
+
+msgid "Background colour of on-screen displays such as volume and brightness."
+msgstr "音量、亮度等屏幕显示（OSD）的背景颜色。"
+
+msgid "Background colour of the notification centre panel."
+msgstr "通知中心面板的背景颜色。"
+
+msgid "Base font size in points (1–512). An Appearance FontSize value overrides this when set."
+msgstr "基础字体大小（磅，1–512）。设置 Appearance FontSize 时以其为准。"
+
+msgid "Card corner radius"
+msgstr "卡片圆角半径"
+
+msgid "Component styles"
+msgstr "组件样式"
+
+msgid "Component styles can only be edited in a writable custom theme file."
+msgstr "组件样式只能在可写的自定义主题文件中编辑。"
+
+msgid "Corner radius of notification and settings cards, in pixels (0–512)."
+msgstr "通知和设置卡片的圆角半径，单位像素（0–512）。"
+
+msgid "Could not read theme file: %1"
+msgstr "无法读取主题文件：%1"
+
+msgid "Could not save %1"
+msgstr "无法保存 %1"
+
+msgid "Could not save %1 to %2"
+msgstr "无法将 %1 保存到 %2"
+
+msgid "Could not write theme file: %1"
+msgstr "无法写入主题文件：%1"
+
+msgid "Distance from the left or right screen edge to the popup stack, in pixels (0–2000)."
+msgstr "弹窗堆栈距屏幕左/右边缘的距离，单位像素（0–2000）。"
+
+msgid "Distance from the top or bottom screen edge to the popup stack, in pixels (0–2000)."
+msgstr "弹窗堆栈距屏幕上/下边缘的距离，单位像素（0–2000）。"
+
+msgid "Edit component colours, corners and typography in the selected theme file. Saving writes only that key to the JSON file and reloads the theme immediately; the built-in default and other theme files are never changed."
+msgstr "在所选主题文件中编辑组件颜色、圆角与字体排版。保存时只会将该项写入 JSON 文件并立即重新加载主题；内置默认主题和其他主题文件永远不会被修改。"
+
+msgid "Font family"
+msgstr "字体族"
+
+msgid "Font family used for glassosd text."
+msgstr "glassosd 文本使用的字体族。"
+
+msgid "Font size"
+msgstr "字体大小"
+
+msgid "Horizontal margin"
+msgstr "水平边距"
+
+msgid "In ~/.config/glassosd/themes, ~/.local/share/glassosd/themes or /usr/share/glassosd/themes; earlier directories win when names collide. Theme files take effect as soon as they are saved; use Component styles below to edit the selected custom theme."
+msgstr "位于 ~/.config/glassosd/themes、~/.local/share/glassosd/themes 或 /usr/share/glassosd/themes；同名时靠前的目录优先。主题文件保存后立即生效；可在下方“组件样式”中编辑所选自定义主题。"
+
+msgid "Main text colour on glassosd surfaces."
+msgstr "glassosd 界面上的主文本颜色。"
+
+msgid "Must be between %1 and %2"
+msgstr "必须介于 %1 和 %2 之间"
+
+msgid "Must not be empty"
+msgstr "不能为空"
+
+msgid "Must not be more than %1"
+msgstr "不能超过 %1"
+
+msgid "Must not contain line breaks"
+msgstr "不能包含换行符"
+
+msgid "No custom theme file selected"
+msgstr "未选择自定义主题文件"
+
+msgid "No writable theme file is selected"
+msgstr "未选择可写的主题文件"
+
+msgid "Notification card background"
+msgstr "通知卡片背景"
+
+msgid "OSD background"
+msgstr "OSD 背景"
+
+msgid "Panel background"
+msgstr "面板背景"
+
+msgid "Please enter a colour such as #rrggbb or rgba(r, g, b, a)"
+msgstr "请输入颜色，例如 #rrggbb 或 rgba(r, g, b, a)"
+
+msgid "Please enter a number"
+msgstr "请输入数字"
+
+msgid "Popup position"
+msgstr "弹窗位置"
+
+msgid "Press Enter to save. Colours accept #rgb, #rrggbb, #rrggbbaa, rgba(r, g, b, a) or an @reference. Numbers accept 0–512."
+msgstr "按回车保存。颜色支持 #rgb、#rrggbb、#rrggbbaa、rgba(r, g, b, a) 或 @引用。数字范围为 0–512。"
+
+msgid "Primary text"
+msgstr "主文本"
+
+msgid "Screen corner where notification popups appear. The margins below shift the stack away from that corner."
+msgstr "通知弹窗出现的屏幕角落。下方边距会让弹窗堆叠远离该角落。"
+
+msgid "The built-in theme has no theme file. Select a custom theme file to edit component styles."
+msgstr "内置主题没有对应的主题文件。请选择自定义主题文件以编辑组件样式。"
+
+msgid "Theme accent"
+msgstr "主题点缀色"
+
+msgid "Theme file is not readable: %1"
+msgstr "主题文件不可读：%1"
+
+msgid "Theme file is not valid JSON: %1"
+msgstr "主题文件不是有效的 JSON：%1"
+
+msgid "Theme file is read-only: %1"
+msgstr "主题文件是只读的：%1"
+
+msgid "Theme file not found: %1"
+msgstr "未找到主题文件：%1"
+
+msgid "Unknown setting: %1"
+msgstr "未知设置：%1"
+
+msgid "Unknown theme style: %1"
+msgstr "未知主题样式：%1"
+
+msgid "Vertical margin"
+msgstr "垂直边距"
+
+msgid "bottom-centre · Bottom centre"
+msgstr "bottom-centre · 底部居中"
+
+msgid "bottom-left · Bottom left"
+msgstr "bottom-left · 左下"
+
+msgid "bottom-right · Bottom right"
+msgstr "bottom-right · 右下"
+
+msgid "pt"
+msgstr "磅"
+
+msgid "px"
+msgstr "像素"
+
+msgid "top-centre · Top centre"
+msgstr "top-centre · 顶部居中"
+
+msgid "top-left · Top left"
+msgstr "top-left · 左上"
+
+msgid "top-right · Top right"
+msgstr "top-right · 右上"
