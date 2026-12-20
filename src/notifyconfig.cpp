@@ -171,6 +171,25 @@ bool normalise(const SettingSpec &spec, const QVariant &value, QVariant *out, QS
 }
 } // namespace
 
+QVariant NotifyConfig::defaultValueFor(const QString &key)
+{
+    const SettingSpec *spec = specFor(key);
+    return spec ? spec->defaultValue : QVariant();
+}
+
+bool NotifyConfig::normaliseValue(const QString &key, const QVariant &value,
+                                  QVariant *out, QString *error)
+{
+    const SettingSpec *spec = specFor(key);
+    if (!spec) {
+        if (error) {
+            *error = i18n("Unknown setting: %1", key);
+        }
+        return false;
+    }
+    return normalise(*spec, value, out, error);
+}
+
 NotifyConfig::NotifyConfig(QObject *parent)
     : QObject(parent)
     , m_config(KSharedConfig::openConfig(QStringLiteral("glassosdrc")))

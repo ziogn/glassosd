@@ -23,6 +23,7 @@
 #include <KSharedConfig>
 #include <QObject>
 #include <QQmlEngine>
+#include <QVariant>
 
 class AppSettings : public QObject
 {
@@ -62,10 +63,36 @@ public:
     Q_INVOKABLE bool alwaysCollapsed(const QString &appName) const;
     Q_INVOKABLE void setAlwaysCollapsed(const QString &appName, bool on);
 
+    /* Per-app settings exposed by the application management page. Keys are
+       the names of the matching global [Notifications] keys where one exists,
+       and each value is normalised with NotifyConfig's own default and
+       validation rules before it is written into the app's rule group.
+
+       Supported: Enabled, Timeout, TimeoutLow, TimeoutCritical,
+       SnoozeMinutes, AlwaysCollapsed and Ignored. Everything else the global
+       panel offers has no representation in the rule engine and is
+       deliberately absent. */
+    Q_INVOKABLE QVariant value(const QString &appName, const QString &key) const;
+    Q_INVOKABLE bool setAppValue(const QString &appName, const QString &key,
+                                 const QVariant &value);
+
+    /* Bumped on every successful write so QML bindings that called value()
+       re-read it; KConfig gives us no change notification of its own. */
+    Q_PROPERTY(int revision READ revision NOTIFY rulesChanged)
+    Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    int revision() const { return m_revision; }
+    QString error() const { return m_error; }
+
 Q_SIGNALS:
     void rulesChanged();
+    void errorChanged();
 
 private:
     QString groupFor(const QString &appName) const;
+    QString urgencyGroupFor(const QString &appName, int urgency) const;
+    void setError(const QString &message);
+    void finishWrite();
     KSharedConfig::Ptr m_config;
+    int m_revision = 0;
+    QString m_error;
 };

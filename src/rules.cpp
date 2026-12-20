@@ -194,7 +194,9 @@ void Rules::apply(Notification &n) const
         if (!r.run.isEmpty()) {
             n.run = r.run;
         }
-        if (r.snoozeMinutes > 0) {
+        /* -1 means "not set"; 0 is a deliberate "no snooze helpers for this
+           app" and must be able to override the default. */
+        if (r.snoozeMinutes >= 0) {
             n.snoozeMinutes = r.snoozeMinutes;
         }
     }
