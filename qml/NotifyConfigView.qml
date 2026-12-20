@@ -1000,6 +1000,38 @@ Item {
                         contentHeight: settingsColumn.implicitHeight
                         boundsBehavior: Flickable.StopAtBounds
                         flickableDirection: Flickable.VerticalFlick
+                        /* Touchpad flicks glide closer to native desktop scrolling. */
+                        flickDeceleration: 900
+                        maximumFlickVelocity: 6000
+
+                        /* Flickable's built-in wheel handling turns each notch
+                           into a short flick and replaces it when the next notch
+                           arrives, so spinning the wheel barely moves the page.
+                           Accumulate onto an animation instead; touchpads keep
+                           using Flickable's direct pixel-delta tracking. */
+                        WheelHandler {
+                            id: wheel
+                            target: null
+                            acceptedDevices: PointerDevice.Mouse
+                            property real notch: 180   // px per detent
+
+                            onWheel: (event) => {
+                                const maxY = Math.max(0, flick.contentHeight - flick.height)
+                                if (maxY <= 0)
+                                    return
+                                const from = scrollAnim.running ? scrollAnim.to : flick.contentY
+                                const delta = event.angleDelta.y / 120 * wheel.notch
+                                scrollAnim.to = Math.max(0, Math.min(maxY, from - delta))
+                                scrollAnim.restart()
+                            }
+                        }
+                        NumberAnimation {
+                            id: scrollAnim
+                            target: flick
+                            property: "contentY"
+                            duration: 220
+                            easing.type: Easing.OutCubic
+                        }
 
                         Column {
                             id: settingsColumn
