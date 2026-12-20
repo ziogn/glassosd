@@ -57,7 +57,7 @@ private Q_SLOTS:
         NotifyConfig config;
 
         const QVariantMap v = config.values();
-        QCOMPARE(v.size(), 20);
+        QCOMPARE(v.size(), 23);
         QCOMPARE(v.value("Language").toString(), QStringLiteral("system"));
         QCOMPARE(v.value("Enabled").toBool(), false);
         QCOMPARE(v.value("Limit").toInt(), 7);
@@ -78,6 +78,9 @@ private Q_SLOTS:
         QCOMPARE(v.value("AppProgress").toBool(), true);
         QCOMPARE(v.value("LockscreenPrivacy").toString(), QStringLiteral("show"));
         QCOMPARE(v.value("Portal").toBool(), true);
+        QCOMPARE(v.value("NotifyPosition").toString(), QStringLiteral("top-right"));
+        QCOMPARE(v.value("NotifyMarginX").toInt(), 0);
+        QCOMPARE(v.value("NotifyMarginY").toInt(), 0);
         QVERIFY(!v.contains("DoNotDisturb"));
         QVERIFY(config.error().isEmpty());
     }
@@ -178,6 +181,42 @@ private Q_SLOTS:
         QVERIFY(config.error().isEmpty());
     }
 
+    void popupPositionAndMarginsWriteToAppearanceGroup()
+    {
+        seed("[Other]\nKeep=yes\n\n[Appearance]\nTheme=default\n\n[Notifications]\nLimit=4\n");
+        NotifyConfig config;
+        QSignalSpy valuesChanged(&config, &NotifyConfig::valuesChanged);
+
+        QVERIFY(config.setValue(QStringLiteral("NotifyPosition"), QVariant(QStringLiteral("bottom-left"))));
+        QVERIFY(config.setValue(QStringLiteral("NotifyMarginX"), QVariant(40)));
+        QVERIFY(config.setValue(QStringLiteral("NotifyMarginY"), QVariant(2000)));
+        QVERIFY(config.error().isEmpty());
+        QCOMPARE(valuesChanged.count(), 3);
+        QCOMPARE(config.values().value("NotifyPosition").toString(), QStringLiteral("bottom-left"));
+        QCOMPARE(config.values().value("NotifyMarginX").toInt(), 40);
+        QCOMPARE(config.values().value("NotifyMarginY").toInt(), 2000);
+
+        const QByteArray raw = rawConfig();
+        QVERIFY(raw.contains("[Appearance]"));
+        QVERIFY(raw.contains("Theme=default"));
+        QVERIFY(raw.contains("NotifyPosition=bottom-left"));
+        QVERIFY(raw.contains("NotifyMarginX=40"));
+        QVERIFY(raw.contains("NotifyMarginY=2000"));
+        QVERIFY(raw.contains("Limit=4"));
+        QVERIFY(raw.contains("Keep=yes"));
+        const int notifications = raw.indexOf("[Notifications]");
+        QVERIFY(notifications >= 0);
+        const QByteArray notificationsSection = raw.mid(notifications);
+        QVERIFY(!notificationsSection.contains("NotifyPosition"));
+        QVERIFY(!notificationsSection.contains("NotifyMargin"));
+
+        NotifyConfig reread;
+        QCOMPARE(reread.values().value("NotifyPosition").toString(), QStringLiteral("bottom-left"));
+        QCOMPARE(reread.values().value("NotifyMarginX").toInt(), 40);
+        QCOMPARE(reread.values().value("NotifyMarginY").toInt(), 2000);
+        QCOMPARE(reread.values().value("Limit").toInt(), 4);
+    }
+
     void invalidValuesAreRejectedWithoutWriting()
     {
         seed("[Notifications]\nEnabled=true\nLimit=4\nHistoryLength=200\nLockscreenPrivacy=show\n");
@@ -198,6 +237,11 @@ private Q_SLOTS:
         QVERIFY(!config.setValue(QStringLiteral("HistoryLength"), QVariant(-3)));
         QVERIFY(!config.setValue(QStringLiteral("Enabled"), QVariant(QStringLiteral("yes"))));
         QVERIFY(!config.setValue(QStringLiteral("LockscreenPrivacy"), QVariant(QStringLiteral("bogus"))));
+        QVERIFY(!config.setValue(QStringLiteral("NotifyPosition"), QVariant(QStringLiteral("middle"))));
+        QVERIFY(!config.setValue(QStringLiteral("NotifyMarginX"), QVariant(2001)));
+        QVERIFY(config.error().contains(QStringLiteral("at most")));
+        QVERIFY(!config.setValue(QStringLiteral("NotifyMarginY"), QVariant(-1)));
+        QVERIFY(!config.setValue(QStringLiteral("NotifyMarginX"), QVariant(QStringLiteral("40"))));
         QVERIFY(!config.setValue(QStringLiteral("DoesNotExist"), QVariant(true)));
         QVERIFY(!config.setValue(QStringLiteral("DoNotDisturb"), QVariant(true)));
 
@@ -206,6 +250,9 @@ private Q_SLOTS:
         QCOMPARE(config.values().value("HistoryLength").toInt(), 200);
         QCOMPARE(config.values().value("Enabled").toBool(), true);
         QCOMPARE(config.values().value("LockscreenPrivacy").toString(), QStringLiteral("show"));
+        QCOMPARE(config.values().value("NotifyPosition").toString(), QStringLiteral("top-right"));
+        QCOMPARE(config.values().value("NotifyMarginX").toInt(), 0);
+        QCOMPARE(config.values().value("NotifyMarginY").toInt(), 0);
         QCOMPARE(valuesChanged.count(), 0);
     }
 

@@ -9,6 +9,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QStandardPaths>
 
@@ -53,6 +55,28 @@ private:
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write(QByteArrayLiteral("{\"accent\": \"#123456\"}")), 21);
         file.close();
+    }
+
+    static QString themeFile(const QString &dir, const QString &name)
+    {
+        return dir + QLatin1Char('/') + name + QStringLiteral(".json");
+    }
+
+    static void seedThemeContent(const QString &path, const QByteArray &content)
+    {
+        QVERIFY(QDir().mkpath(QFileInfo(path).path()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(content), content.size());
+        file.close();
+    }
+
+    static QByteArray rawFile(const QString &path)
+    {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+        return file.readAll();
     }
 
     static QByteArray rawConfig()
@@ -322,6 +346,166 @@ private Q_SLOTS:
         QVERIFY(rawConfig().contains("ThemeFile=rose"));
 
         QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+    }
+
+    void builtInThemeDisablesStyleEditing()
+    {
+        seedTheme(themeDirs().first(), QStringLiteral("rose"));
+        seed("[Other]\nKeep=yes\n");
+        const QByteArray before = rawConfig();
+        ThemeConfig config;
+
+        QVERIFY(config.error().isEmpty());
+        QCOMPARE(config.currentTheme(), QString());
+        QVERIFY(!config.styleEditable());
+        QVERIFY(config.stylePath().isEmpty());
+        QVERIFY(!config.styleMessage().isEmpty());
+        QVERIFY(config.styleValues().isEmpty());
+
+        QVERIFY(!config.setStyleValue(QStringLiteral("accent"), QStringLiteral("#ff0000")));
+        QVERIFY(!config.error().isEmpty());
+        QCOMPARE(rawConfig(), before);
+    }
+
+    void styleEditsWriteOnlySelectedThemeFileAndPersist()
+    {
+        const QString dir = themeDirs().first();
+        const QString rose = themeFile(dir, QStringLiteral("rose"));
+        const QString nord = themeFile(dir, QStringLiteral("nord"));
+        seedThemeContent(rose, QByteArrayLiteral("{\n  \"accent\": \"#123456\",\n  \"text.primary\": \"#eeeeee\"\n}\n"));
+        seedThemeContent(nord, QByteArrayLiteral("{\"accent\": \"#654321\"}\n"));
+        const QByteArray nordBefore = rawFile(nord);
+        seed("[Other]\nKeep=yes\n\n[Appearance]\nThemeFile=rose\nTheme=dark\n");
+        const QByteArray configBefore = rawConfig();
+
+        ThemeConfig config;
+        QSignalSpy styleChanged(&config, &ThemeConfig::styleChanged);
+        QVERIFY(config.error().isEmpty());
+        QVERIFY(config.styleEditable());
+        QCOMPARE(config.stylePath(), rose);
+        QVERIFY(config.styleMessage().isEmpty());
+        QCOMPARE(config.styleValues().value("accent").toString(), QStringLiteral("#123456"));
+        QCOMPARE(config.styleValues().value("text.primary").toString(), QStringLiteral("#eeeeee"));
+
+        QVERIFY(config.setStyleValue(QStringLiteral("card.background"), QStringLiteral("#112233")));
+        QVERIFY(config.setStyleValue(QStringLiteral("panel.background"), QStringLiteral("rgba(1, 2, 3, 0.5)")));
+        QVERIFY(config.setStyleValue(QStringLiteral("radius.card"), QStringLiteral("24")));
+        QVERIFY(config.setStyleValue(QStringLiteral("font.family"), QStringLiteral("Inter")));
+        QVERIFY(config.setStyleValue(QStringLiteral("font.size"), QStringLiteral("13")));
+        QVERIFY(config.setStyleValue(QStringLiteral("accent"), QStringLiteral("#abcdef")));
+        QVERIFY(config.error().isEmpty());
+        QCOMPARE(styleChanged.count(), 6);
+        QCOMPARE(config.styleValues().value("card.background").toString(), QStringLiteral("#112233"));
+        QCOMPARE(config.styleValues().value("accent").toString(), QStringLiteral("#abcdef"));
+        QCOMPARE(config.styleValues().value("radius.card").toString(), QStringLiteral("24"));
+        QCOMPARE(config.styleValues().value("font.family").toString(), QStringLiteral("Inter"));
+
+        QFile saved(rose);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QJsonDocument document = QJsonDocument::fromJson(saved.readAll());
+        QVERIFY(document.isObject());
+        const QJsonObject root = document.object();
+        QCOMPARE(root.value(QStringLiteral("card.background")).toString(), QStringLiteral("#112233"));
+        QCOMPARE(root.value(QStringLiteral("panel.background")).toString(), QStringLiteral("rgba(1, 2, 3, 0.5)"));
+        QCOMPARE(root.value(QStringLiteral("accent")).toString(), QStringLiteral("#abcdef"));
+        QCOMPARE(root.value(QStringLiteral("radius.card")).toDouble(), 24.0);
+        QCOMPARE(root.value(QStringLiteral("font.family")).toString(), QStringLiteral("Inter"));
+        QCOMPARE(root.value(QStringLiteral("font.size")).toDouble(), 13.0);
+        QCOMPARE(root.value(QStringLiteral("text.primary")).toString(), QStringLiteral("#eeeeee"));
+
+        QCOMPARE(rawFile(nord), nordBefore);
+        QCOMPARE(rawConfig(), configBefore);
+
+        ThemeConfig reread;
+        QCOMPARE(reread.styleValues().value("accent").toString(), QStringLiteral("#abcdef"));
+        QCOMPARE(reread.styleValues().value("font.size").toString(), QStringLiteral("13"));
+    }
+
+    void styleEditsKeepNestedThemeStructure()
+    {
+        const QString dir = themeDirs().first();
+        const QString rose = themeFile(dir, QStringLiteral("rose"));
+        seedThemeContent(rose, QByteArrayLiteral("{\n  \"card\": {\"background\": \"#010203\", \"sheen\": true},\n  \"accent\": \"#123456\"\n}\n"));
+        seed("[Appearance]\nThemeFile=rose\n");
+
+        ThemeConfig config;
+        QVERIFY(config.styleEditable());
+        QCOMPARE(config.styleValues().value("card.background").toString(), QStringLiteral("#010203"));
+        QVERIFY(config.setStyleValue(QStringLiteral("card.background"), QStringLiteral("#aabbcc")));
+
+        QFile saved(rose);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(saved.readAll()).object();
+        QVERIFY(!root.contains(QStringLiteral("card.background")));
+        const QJsonObject card = root.value(QStringLiteral("card")).toObject();
+        QCOMPARE(card.value(QStringLiteral("background")).toString(), QStringLiteral("#aabbcc"));
+        QCOMPARE(card.value(QStringLiteral("sheen")).toBool(), true);
+        QCOMPARE(root.value(QStringLiteral("accent")).toString(), QStringLiteral("#123456"));
+    }
+
+    void styleValidationRejectsInvalidValuesWithoutWriting()
+    {
+        const QString dir = themeDirs().first();
+        const QString rose = themeFile(dir, QStringLiteral("rose"));
+        seedThemeContent(rose, QByteArrayLiteral("{\n  \"accent\": \"#123456\",\n  \"radius.card\": 16,\n  \"font.family\": \"Noto Sans\"\n}\n"));
+        seed("[Appearance]\nThemeFile=rose\n");
+        const QByteArray before = rawFile(rose);
+
+        ThemeConfig config;
+        QSignalSpy styleChanged(&config, &ThemeConfig::styleChanged);
+        QVERIFY(!config.setStyleValue(QStringLiteral("does.not.exist"), QStringLiteral("1")));
+        QVERIFY(!config.setStyleValue(QStringLiteral("accent"), QStringLiteral("red")));
+        QVERIFY(!config.setStyleValue(QStringLiteral("accent"), QStringLiteral("#12")));
+        QVERIFY(!config.setStyleValue(QStringLiteral("accent"), QStringLiteral("rgba(1, 2, 3, 4")));
+        QVERIFY(!config.setStyleValue(QStringLiteral("radius.card"), QStringLiteral("-1")));
+        QVERIFY(!config.setStyleValue(QStringLiteral("radius.card"), QStringLiteral("513")));
+        QVERIFY(!config.setStyleValue(QStringLiteral("radius.card"), QStringLiteral("wide")));
+        QVERIFY(!config.setStyleValue(QStringLiteral("font.size"), QStringLiteral("0")));
+        QVERIFY(!config.setStyleValue(QStringLiteral("font.size"), QStringLiteral("513")));
+        QVERIFY(!config.setStyleValue(QStringLiteral("font.family"), QString()));
+        QVERIFY(!config.setStyleValue(QStringLiteral("font.family"), QStringLiteral("a\nb")));
+
+        QVERIFY(!config.error().isEmpty());
+        QCOMPARE(rawFile(rose), before);
+        QCOMPARE(config.styleValues().value("accent").toString(), QStringLiteral("#123456"));
+        QCOMPARE(config.styleValues().value("radius.card").toString(), QStringLiteral("16"));
+        QCOMPARE(config.styleValues().value("font.family").toString(), QStringLiteral("Noto Sans"));
+        QCOMPARE(styleChanged.count(), 0);
+    }
+
+    void missingAndReadOnlyThemeFilesRejectStyleEdits()
+    {
+        const QString dir = themeDirs().first();
+        seed("[Appearance]\nThemeFile=missing\n");
+        ThemeConfig missing;
+        QVERIFY(!missing.styleEditable());
+        QVERIFY(missing.styleMessage().contains(QStringLiteral("not found")));
+        QVERIFY(!missing.setStyleValue(QStringLiteral("accent"), QStringLiteral("#ff0000")));
+        QVERIFY(!missing.error().isEmpty());
+        QVERIFY(!QFile::exists(themeFile(dir, QStringLiteral("missing"))));
+
+        const QString rose = themeFile(dir, QStringLiteral("rose"));
+        seedThemeContent(rose, QByteArrayLiteral("{\"accent\": \"#123456\"}\n"));
+        const QByteArray before = rawFile(rose);
+        QFile file(rose);
+        QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::ReadGroup
+                                    | QFileDevice::ReadOther));
+        file.close();
+        if (QFileInfo(rose).isWritable()) {
+            QFile::setPermissions(rose, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+            QSKIP("read-only files are still writable for this user");
+        }
+
+        seed("[Appearance]\nThemeFile=rose\n");
+        ThemeConfig readOnly;
+        QVERIFY(!readOnly.styleEditable());
+        QVERIFY(readOnly.styleMessage().contains(QStringLiteral("read-only")));
+        QVERIFY(!readOnly.setStyleValue(QStringLiteral("accent"), QStringLiteral("#ff0000")));
+        QVERIFY(!readOnly.error().isEmpty());
+        QCOMPARE(rawFile(rose), before);
+        QCOMPARE(readOnly.styleValues().value("accent").toString(), QStringLiteral("#123456"));
+
+        QVERIFY(QFile::setPermissions(rose, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
     }
 };
 

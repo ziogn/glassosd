@@ -182,7 +182,8 @@ see\-through.
 .B NotifyPosition ", " NotifyMarginX ", " NotifyMarginY
 Where popups sit, and extra clearance from the anchored edges. See
 .B POSITION
-below.
+below. The notification centre's Configure view (弹窗与超时 category) can
+change all three live, in the range 0 to 2000 for the margins.
 .TP
 .B CentrePosition ", " OsdPosition
 Which side the control centre opens on, and whether the OSD sits at the top,
@@ -898,7 +899,18 @@ glassosdctl edit\-theme
 .PP
 The same three settings can be changed live from the notification centre's
 Configure view: its 主题 category offers the built\-in or a discovered theme
-file, the dark/light palette and an accent colour override.
+file, the dark/light palette and an accent colour override. When a custom
+theme file is selected, its Component styles section can also edit
+.BR card.background ,
+.BR panel.background ,
+.BR osd.background ,
+.BR accent ,
+.BR text.primary ,
+.BR radius.card ,
+.BR font.family " and "
+.B font.size
+in that file and reloads the theme immediately. The built\-in default has no
+file to edit, and no other theme file is changed.
 .PP
 Themes live in
 .IR ~/.config/glassosd/themes/NAME.json ,

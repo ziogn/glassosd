@@ -6,11 +6,12 @@
 /*
     The notification settings exposed to the built-in configuration view.
 
-    Every value lives in the [Notifications] group of ~/.config/glassosdrc, the
-    same file glassosdctl and hand edits write. This class only reads the 20
-    keys the view manages and writes back the single key a control changed;
-    other groups and keys are left alone. DoNotDisturb is deliberately not part
-    of this set: it is runtime state that glassosd itself persists.
+    Most values live in the [Notifications] group of ~/.config/glassosdrc, the
+    same file glassosdctl and hand edits write; popup placement and margins
+    live in [Appearance]. This class only reads the keys the view manages and
+    writes back the single key a control changed; other groups and keys are
+    left alone. DoNotDisturb is deliberately not part of this set: it is
+    runtime state that glassosd itself persists.
 */
 #pragma once
 

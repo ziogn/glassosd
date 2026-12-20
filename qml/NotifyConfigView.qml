@@ -12,9 +12,11 @@ import org.glassosd.ui
     centre so Configure never needs a browser or a separately installed UI.
 
     Left is one of five categories; right shows that category's controls,
-    key names and explanations. The first four write through NotifyConfig and
-    the theme category through ThemeConfig; both change only their own key in
-    ~/.config/glassosdrc and read the file again before writing.
+    key names and explanations. The first four write through NotifyConfig
+    (the popup position and margins live in [Appearance]) and the theme
+    category through ThemeConfig; NotifyConfig touches only its own keys in
+    ~/.config/glassosdrc, ThemeConfig edits the selected custom theme file or
+    AccentColor, and both read the file again before writing.
 */
 Item {
     id: view
@@ -49,6 +51,13 @@ Item {
         {
             label: i18n("Popups & timeouts"),
             items: [
+                { key: "NotifyPosition", title: i18n("Popup position"), kind: "enum",
+                  detail: i18n("Screen corner where notification popups appear. The margins below shift the stack away from that corner."),
+                  choices: ["top-left", "top-centre", "top-right", "bottom-left", "bottom-centre", "bottom-right"] },
+                { key: "NotifyMarginX", title: i18n("Horizontal margin"), kind: "int", minimum: 0, maximum: 2000, unit: i18n("px"),
+                  detail: i18n("Distance from the left or right screen edge to the popup stack, in pixels (0–2000).") },
+                { key: "NotifyMarginY", title: i18n("Vertical margin"), kind: "int", minimum: 0, maximum: 2000, unit: i18n("px"),
+                  detail: i18n("Distance from the top or bottom screen edge to the popup stack, in pixels (0–2000).") },
                 { key: "Timeout", title: i18n("Normal popup duration"), kind: "int", minimum: 0, unit: i18n("ms"),
                   detail: i18n("How long a normal notification popup stays on screen; 0 keeps it visible until dismissed manually. A timeout supplied by the notification takes precedence.") },
                 { key: "TimeoutLow", title: i18n("Low priority duration"), kind: "int", minimum: 0, unit: i18n("ms"),
@@ -155,6 +164,7 @@ Item {
         property string configKey: ""
         property int currentValue: 0
         property int minimum: 0
+        property int maximum: 2147483647
         property string unit: ""
         signal numberCommitted(int value)
         signal validationFailed(string message)
@@ -233,6 +243,11 @@ Item {
                 numberInput.text = String(currentValue)
                 return
             }
+            if (value > maximum) {
+                validationFailed(i18n("Must not be more than %1", maximum))
+                numberInput.text = String(currentValue)
+                return
+            }
             numberInput.text = String(value)
             numberCommitted(value)
         }
@@ -242,7 +257,7 @@ Item {
        booleans and numbers; enum choices sit below the explanation. */
     component SettingRow: Rectangle {
         id: row
-        property var setting: ({ key: "", title: "", detail: "", kind: "bool", minimum: 0, unit: "", choices: [], restart: false })
+        property var setting: ({ key: "", title: "", detail: "", kind: "bool", minimum: 0, maximum: 2147483647, unit: "", choices: [], restart: false })
         property string errorText: ""
 
         readonly property string fieldKey: setting.key
@@ -259,7 +274,10 @@ Item {
                error property; values is replaced only after the read-back
                succeeds, so controls keep the old value on a failed write. */
             errorText = ""
-            return NotifyConfig.setValue(fieldKey, next)
+            const saved = NotifyConfig.setValue(fieldKey, next)
+            if (saved && (fieldKey === "NotifyPosition" || fieldKey === "NotifyMarginX" || fieldKey === "NotifyMarginY"))
+                Appearance.reload()
+            return saved
         }
 
         function choiceLabel(value) {
@@ -275,6 +293,18 @@ Item {
                 return i18n("hide-content · Hide content")
             if (value === "hide")
                 return i18n("hide · Hide completely")
+            if (value === "top-left")
+                return i18n("top-left · Top left")
+            if (value === "top-centre")
+                return i18n("top-centre · Top centre")
+            if (value === "top-right")
+                return i18n("top-right · Top right")
+            if (value === "bottom-left")
+                return i18n("bottom-left · Bottom left")
+            if (value === "bottom-centre")
+                return i18n("bottom-centre · Bottom centre")
+            if (value === "bottom-right")
+                return i18n("bottom-right · Bottom right")
             return value
         }
 
@@ -353,6 +383,7 @@ Item {
                     configKey: row.fieldKey
                     currentValue: row.setting.kind === "int" ? Number(row.current) : 0
                     minimum: row.setting.kind === "int" ? row.setting.minimum : 0
+                    maximum: row.setting.kind === "int" && row.setting.maximum !== undefined ? Number(row.setting.maximum) : 2147483647
                     unit: row.setting.kind === "int" ? row.setting.unit : ""
                     onNumberCommitted: (value) => {
                         if (!row.commitValue(value))
@@ -507,6 +538,208 @@ Item {
             onEditingFinished: field.commit()
             Keys.onReturnPressed: field.commit()
             Keys.onEnterPressed: field.commit()
+        }
+    }
+
+    /* One component style key from the selected theme file. Format errors are
+       rejected locally and a failed save resets the text to the stored value;
+       the theme file is reloaded so Style.qml repaints immediately. */
+    component StyleField: Rectangle {
+        id: field
+        property string styleKey: ""
+        property string title: ""
+        property string detail: ""
+        property string kind: "color"
+        property real minimum: 0
+        property real maximum: 0
+        property string unit: ""
+        property string placeholder: ""
+        property string errorText: ""
+
+        readonly property string currentValue: {
+            const map = ThemeConfig.styleValues
+            return map[styleKey] !== undefined ? String(map[styleKey]) : ""
+        }
+        readonly property bool editable: ThemeConfig.styleEditable
+        readonly property int maximumLength: kind === "color" ? 64 : (kind === "number" ? 12 : 128)
+        implicitHeight: styleContent.implicitHeight + Style.px(20)
+        radius: Style.px(10)
+        color: Style.entryCard
+        border.color: Style.entryCardEdge
+        border.width: 1
+        opacity: editable ? 1.0 : 0.65
+
+        function validColor(raw) {
+            if (/^@\S+$/.test(raw))
+                return true
+            if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(raw))
+                return true
+            return /^rgba?\(\s*[0-9]+(?:\.[0-9]+)?\s*,\s*[0-9]+(?:\.[0-9]+)?\s*,\s*[0-9]+(?:\.[0-9]+)?\s*(?:,\s*[0-9]+(?:\.[0-9]+)?\s*)?\)$/i.test(raw)
+        }
+
+        function commit() {
+            if (!editable)
+                return
+            const raw = styleInput.text.trim()
+            if (raw === currentValue) {
+                styleInput.text = currentValue
+                return
+            }
+            let message = ""
+            if (kind === "color") {
+                if (!validColor(raw))
+                    message = i18n("Please enter a colour such as #rrggbb or rgba(r, g, b, a)")
+            } else if (kind === "number") {
+                const value = Number(raw)
+                if (!/^[0-9]+(?:\.[0-9]+)?$/.test(raw) || !Number.isFinite(value))
+                    message = i18n("Please enter a number")
+                else if (value < minimum || value > maximum)
+                    message = i18n("Must be between %1 and %2", minimum, maximum)
+            } else {
+                if (raw === "")
+                    message = i18n("Must not be empty")
+                else if (raw.indexOf("\n") >= 0 || raw.indexOf("\r") >= 0)
+                    message = i18n("Must not contain line breaks")
+            }
+            if (message !== "") {
+                errorText = message
+                styleInput.text = currentValue
+                return
+            }
+            if (!ThemeConfig.setStyleValue(styleKey, raw)) {
+                errorText = ThemeConfig.error !== "" ? ThemeConfig.error : i18n("Could not save %1", styleKey)
+                styleInput.text = currentValue
+                return
+            }
+            errorText = ""
+            Theme.reload()
+            styleInput.text = currentValue
+        }
+
+        onCurrentValueChanged: {
+            if (!styleInput.activeFocus)
+                styleInput.text = currentValue
+        }
+
+        Component.onCompleted: styleInput.text = currentValue
+
+        ColumnLayout {
+            id: styleContent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Style.px(10)
+            spacing: Style.px(5)
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Style.px(8)
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Style.px(2)
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: field.title
+                        color: Style.foreground
+                        font.family: Style.fontFamily
+                        font.pointSize: Style.fontSize - 1
+                        font.bold: true
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: field.styleKey
+                        color: Style.foregroundDim
+                        font.family: Style.fontFamily
+                        font.pointSize: Style.fontSize - 3
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: Style.px(32)
+                    radius: Style.px(8)
+                    color: styleInput.activeFocus ? Style.controlFillHover : Style.controlFill
+                    border.color: styleInput.activeFocus ? Style.accent : Style.controlEdge
+                    border.width: 1
+                    Behavior on color { ColorAnimation { duration: 100 } }
+
+                    Text {
+                        id: stylePlaceholder
+                        visible: styleInput.text.length === 0 && field.placeholder !== ""
+                        anchors.left: parent.left
+                        anchors.leftMargin: Style.px(8)
+                        anchors.right: styleUnit.visible ? styleUnit.left : parent.right
+                        anchors.rightMargin: styleUnit.visible ? Style.px(5) : Style.px(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: field.placeholder
+                        color: Style.foregroundDim
+                        font.family: Style.fontFamily
+                        font.pointSize: Style.fontSize - 1
+                        elide: Text.ElideRight
+                    }
+
+                    TextInput {
+                        id: styleInput
+                        enabled: field.editable
+                        anchors.left: parent.left
+                        anchors.leftMargin: Style.px(8)
+                        anchors.right: styleUnit.visible ? styleUnit.left : parent.right
+                        anchors.rightMargin: styleUnit.visible ? Style.px(5) : Style.px(8)
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        horizontalAlignment: field.kind === "number" ? TextInput.AlignRight : TextInput.AlignLeft
+                        verticalAlignment: TextInput.AlignVCenter
+                        color: Style.foreground
+                        selectionColor: Style.accent
+                        selectedTextColor: "white"
+                        font.family: Style.fontFamily
+                        font.pointSize: Style.fontSize - 1
+                        inputMethodHints: field.kind === "number" ? Qt.ImhFormattedNumbersOnly : Qt.ImhNoPredictiveText
+                        maximumLength: field.maximumLength
+                        selectByMouse: true
+                        clip: true
+                        onEditingFinished: field.commit()
+                        Keys.onReturnPressed: field.commit()
+                        Keys.onEnterPressed: field.commit()
+                    }
+
+                    Text {
+                        id: styleUnit
+                        visible: field.unit !== ""
+                        anchors.right: parent.right
+                        anchors.rightMargin: Style.px(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: field.unit
+                        color: Style.foregroundDim
+                        font.family: Style.fontFamily
+                        font.pointSize: Style.fontSize - 3
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: field.detail
+                color: Style.foregroundDim
+                font.family: Style.fontFamily
+                font.pointSize: Style.fontSize - 3
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: field.errorText !== ""
+                text: field.errorText
+                color: Style.critical
+                font.family: Style.fontFamily
+                font.pointSize: Style.fontSize - 3
+                wrapMode: Text.WordWrap
+            }
         }
     }
 
@@ -879,7 +1112,7 @@ Item {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: i18n("In ~/.config/glassosd/themes, ~/.local/share/glassosd/themes or /usr/share/glassosd/themes; earlier directories win when names collide. Theme files take effect as soon as they are saved; use glassosdctl edit-theme in a terminal to edit a custom theme.")
+                                        text: i18n("In ~/.config/glassosd/themes, ~/.local/share/glassosd/themes or /usr/share/glassosd/themes; earlier directories win when names collide. Theme files take effect as soon as they are saved; use Component styles below to edit the selected custom theme.")
                                         color: Style.foregroundDim
                                         font.family: Style.fontFamily
                                         font.pointSize: Style.fontSize - 3
@@ -1134,6 +1367,170 @@ Item {
                                     Text {
                                         Layout.fillWidth: true
                                         text: i18n("Enter #rgb or #rrggbb and press Enter to save.")
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 4
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+                            }
+
+                            /* ---- Theme: component styles ------------------- */
+                            Rectangle {
+                                visible: view.themeCategory
+                                width: settingsColumn.width
+                                implicitHeight: styleCard.implicitHeight + Style.px(20)
+                                radius: Style.px(10)
+                                color: Style.entryCard
+                                border.color: Style.entryCardEdge
+                                border.width: 1
+
+                                ColumnLayout {
+                                    id: styleCard
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: Style.px(10)
+                                    spacing: Style.px(6)
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: i18n("Component styles")
+                                        color: Style.foreground
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 1
+                                        font.bold: true
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: ThemeConfig.stylePath !== "" ? ThemeConfig.stylePath : i18n("No custom theme file selected")
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        elide: Text.ElideMiddle
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: i18n("Edit component colours, corners and typography in the selected theme file. Saving writes only that key to the JSON file and reloads the theme immediately; the built-in default and other theme files are never changed.")
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Rectangle {
+                                        visible: !ThemeConfig.styleEditable
+                                        Layout.fillWidth: true
+                                        implicitHeight: styleMessageLabel.implicitHeight + Style.px(12)
+                                        radius: Style.px(8)
+                                        color: Qt.rgba(Style.critical.r, Style.critical.g, Style.critical.b, 0.14)
+                                        border.color: Qt.rgba(Style.critical.r, Style.critical.g, Style.critical.b, 0.45)
+                                        border.width: 1
+
+                                        Text {
+                                            id: styleMessageLabel
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.leftMargin: Style.px(8)
+                                            anchors.rightMargin: Style.px(8)
+                                            text: ThemeConfig.styleMessage !== "" ? ThemeConfig.styleMessage
+                                                : i18n("Component styles can only be edited in a writable custom theme file.")
+                                            color: Style.foreground
+                                            font.family: Style.fontFamily
+                                            font.pointSize: Style.fontSize - 3
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: Style.px(5)
+
+                                        StyleField {
+                                            Layout.fillWidth: true
+                                            styleKey: "card.background"
+                                            title: i18n("Notification card background")
+                                            detail: i18n("Background colour of notification popup cards.")
+                                            kind: "color"
+                                            placeholder: i18n("#rrggbb or rgba()")
+                                        }
+
+                                        StyleField {
+                                            Layout.fillWidth: true
+                                            styleKey: "panel.background"
+                                            title: i18n("Panel background")
+                                            detail: i18n("Background colour of the notification centre panel.")
+                                            kind: "color"
+                                            placeholder: i18n("#rrggbb or rgba()")
+                                        }
+
+                                        StyleField {
+                                            Layout.fillWidth: true
+                                            styleKey: "osd.background"
+                                            title: i18n("OSD background")
+                                            detail: i18n("Background colour of on-screen displays such as volume and brightness.")
+                                            kind: "color"
+                                            placeholder: i18n("#rrggbb or rgba()")
+                                        }
+
+                                        StyleField {
+                                            Layout.fillWidth: true
+                                            styleKey: "accent"
+                                            title: i18n("Theme accent")
+                                            detail: i18n("Accent colour defined by the theme. The AccentColor override above takes precedence when set.")
+                                            kind: "color"
+                                            placeholder: i18n("#rrggbb or rgba()")
+                                        }
+
+                                        StyleField {
+                                            Layout.fillWidth: true
+                                            styleKey: "text.primary"
+                                            title: i18n("Primary text")
+                                            detail: i18n("Main text colour on glassosd surfaces.")
+                                            kind: "color"
+                                            placeholder: i18n("#rrggbb or rgba()")
+                                        }
+
+                                        StyleField {
+                                            Layout.fillWidth: true
+                                            styleKey: "radius.card"
+                                            title: i18n("Card corner radius")
+                                            detail: i18n("Corner radius of notification and settings cards, in pixels (0–512).")
+                                            kind: "number"
+                                            minimum: 0
+                                            maximum: 512
+                                            unit: i18n("px")
+                                            placeholder: "16"
+                                        }
+
+                                        StyleField {
+                                            Layout.fillWidth: true
+                                            styleKey: "font.family"
+                                            title: i18n("Font family")
+                                            detail: i18n("Font family used for glassosd text.")
+                                            kind: "text"
+                                            placeholder: "Noto Sans"
+                                        }
+
+                                        StyleField {
+                                            Layout.fillWidth: true
+                                            styleKey: "font.size"
+                                            title: i18n("Font size")
+                                            detail: i18n("Base font size in points (1–512). An Appearance FontSize value overrides this when set.")
+                                            kind: "number"
+                                            minimum: 1
+                                            maximum: 512
+                                            unit: i18n("pt")
+                                            placeholder: "11"
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: i18n("Press Enter to save. Colours accept #rgb, #rrggbb, #rrggbbaa, rgba(r, g, b, a) or an @reference. Numbers accept 0–512.")
                                         color: Style.foregroundDim
                                         font.family: Style.fontFamily
                                         font.pointSize: Style.fontSize - 4
