@@ -5,6 +5,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 # Sandboxed apps and the portal
 
+[简体中文](zh-CN/portal-routing.md)
+
 Flatpaks and other sandboxed apps cannot talk to `org.freedesktop.Notifications`
 — the name is outside their sandbox. They go through `xdg-desktop-portal`,
 which validates the request and hands it to a *backend*.
@@ -96,7 +98,7 @@ portal backend is live, whether the app's sandbox blocks the bus, and whether
 anything actually arrives while you trigger it:
 
 ```bash
-verify-routing.sh me.proton.Mail
+tools/verify-routing.sh me.proton.Mail
 ```
 
 ## Stopping glassosd
@@ -135,11 +137,14 @@ log to say why.
 
 `glassosd-setup` warns when it finds more than one of either, and names which
 is in use and which is shadowed. `glassosd-setup --undo` offers to remove the
-copies under your home directory. To look yourself:
+copies under your home directory when it has no state file to work from. To
+look yourself:
 
 ```bash
-ls /usr/share /usr/local/share ~/.local/share \
-   -d */xdg-desktop-portal/portals/glassosd.portal 2>/dev/null
+for d in "${XDG_DATA_HOME:-$HOME/.local/share}" /usr/local/share /usr/share; do
+  ls "$d"/xdg-desktop-portal/portals/glassosd.portal \
+     "$d"/dbus-1/services/org.freedesktop.impl.portal.desktop.glassosd.service 2>/dev/null
+done
 ```
 
 The stale `Exec=` line inside a shadowing service file is *not* the problem —

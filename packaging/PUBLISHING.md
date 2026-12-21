@@ -11,15 +11,18 @@ RPMs without further intervention.
 gh repo create glassosd --public --source=. --remote=origin \
    --description "Glass notification daemon, OSD and notification centre for Wayland"
 git push -u origin main
-git tag -a v0.1.0 -m "glassosd 0.1.0"
-git push origin v0.1.0
+git tag -a v0.3.5 -m "glassosd 0.3.5"
+git push origin v0.3.5
 ```
 
-The tag matters: the spec's `Source0` points at
-`https://github.com/<you>/glassosd/archive/v%{version}/glassosd-%{version}.tar.gz`,
-which GitHub generates automatically for any tag. Tag `v0.1.0` and that URL
-exists; do not tag it and anyone running `rpmbuild` from the spec alone gets a
-404.
+The tag matters: the spec's `Source0` expands `%{url}` to GitHub's archive
+URL, which GitHub generates automatically for any tag. The spec's `URL` still
+points at the upstream repository (`SmallTardigrade/glassosd`), so before
+publishing from this fork set it to your own repository; for `ziogn/glassosd`
+that makes the archive URL
+`https://github.com/ziogn/glassosd/archive/v%{version}/glassosd-%{version}.tar.gz`.
+Tag `v0.3.5` and that URL exists; do not tag it and anyone running `rpmbuild`
+from the spec alone gets a 404.
 
 Set these on the repo so people can find it:
 
@@ -47,6 +50,10 @@ for someone to test never needs a release.
 COPR is Fedora's build service. It is free, it builds for every current Fedora
 release, and users install from it with two commands.
 
+The existing `smalltardigrade/glassosd` COPR is the upstream project's package
+and does not include this fork's changes; publish under your own Fedora
+account namespace.
+
 ### One-time setup
 
 1. Create a Fedora account at <https://accounts.fedoraproject.org>.
@@ -63,7 +70,7 @@ copr-cli create glassosd \
   --chroot fedora-44-x86_64 \
   --chroot fedora-rawhide-x86_64 \
   --description "Glass notification daemon, OSD and notification centre for Wayland" \
-  --instructions "sudo dnf copr enable smalltardigrade/glassosd && sudo dnf install glassosd"
+  --instructions "sudo dnf copr enable <your-copr-username>/glassosd && sudo dnf install glassosd"
 ```
 
 Add `--chroot fedora-44-aarch64` if you want ARM. There is nothing
@@ -74,7 +81,7 @@ architecture-specific in the code.
 ```bash
 copr-cli add-package-scm glassosd \
   --name glassosd \
-  --clone-url https://github.com/SmallTardigrade/glassosd.git \
+  --clone-url https://github.com/ziogn/glassosd.git \
   --commit main \
   --spec packaging/glassosd.spec \
   --type git \
@@ -108,14 +115,13 @@ copr-cli watch-build <BUILD_ID>
 ### What users then run
 
 ```bash
-sudo dnf copr enable smalltardigrade/glassosd
+sudo dnf copr enable <your-copr-username>/glassosd
 sudo dnf install glassosd
 ```
 
-Note the COPR username is lower-case (`smalltardigrade`) even though the
-GitHub one is not (`SmallTardigrade`). COPR derives it from the Fedora
-account, and `dnf copr enable` is case-sensitive — the mixed-case form
-returns a 404.
+Note the COPR username comes from your Fedora account, not your GitHub
+account, and `dnf copr enable` is case-sensitive — use the lower-case form
+COPR shows for the project.
 
 ---
 
@@ -158,7 +164,7 @@ git clone ssh://aur@aur.archlinux.org/glassosd.git aur-glassosd
 cd aur-glassosd
 # add PKGBUILD
 makepkg --printsrcinfo > .SRCINFO
-git add PKGBUILD .SRCINFO && git commit -m "glassosd 0.1.0" && git push
+git add PKGBUILD .SRCINFO && git commit -m "glassosd 0.3.5" && git push
 ```
 
 You need an AUR account with an SSH key uploaded. Use `glassosd` for a tagged

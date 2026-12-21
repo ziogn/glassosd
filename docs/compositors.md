@@ -5,6 +5,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 # Per-compositor setup
 
+[简体中文](zh-CN/compositors.md)
+
 glassosd needs `wlr-layer-shell-unstable-v1`. Plasma integration is detected
 at runtime and never required at build time; where a feature has no portable
 equivalent there is a CLI way in. See the table in the
