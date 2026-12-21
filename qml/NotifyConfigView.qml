@@ -863,11 +863,13 @@ Item {
             }
 
             PanelButton {
+                Layout.alignment: Qt.AlignTop
                 label: i18n("Test")
                 onActivated: NotifyConfig.sendTestNotification()
             }
 
             PanelButton {
+                Layout.alignment: Qt.AlignTop
                 label: view.restarting ? i18n("Restarting…") : i18n("Restart")
                 enabled: !view.restarting
                 onActivated: {
@@ -883,6 +885,7 @@ Item {
             }
 
             PanelButton {
+                Layout.alignment: Qt.AlignTop
                 label: i18n("Back")
                 onActivated: view.backRequested()
             }
