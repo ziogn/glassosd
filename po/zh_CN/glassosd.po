@@ -580,6 +580,18 @@ msgstr "zh_CN · 简体中文"
 msgid "Restart"
 msgstr "重启"
 
+msgid "Test"
+msgstr "测试"
+
+msgid "Test notification"
+msgstr "测试通知"
+
+msgid "This is a test notification from the notification settings."
+msgstr "这是一条来自通知设置的测试通知。"
+
+msgid "Could not send test notification"
+msgstr "无法发送测试通知"
+
 msgid "Restarting…"
 msgstr "正在重启…"
 

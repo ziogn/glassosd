@@ -8,6 +8,9 @@
 #include <KConfigGroup>
 #include <KLocalizedString>
 
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
 #include <QProcess>
 
 #include <cmath>
@@ -300,6 +303,32 @@ bool NotifyConfig::restartDaemon()
         setError(i18n("Could not restart glassosd"));
         return false;
     }
+    setError(QString());
+    return true;
+}
+
+bool NotifyConfig::sendTestNotification()
+{
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected()) {
+        setError(i18n("Could not send test notification"));
+        return false;
+    }
+    QDBusMessage notice = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.Notifications"),
+        QStringLiteral("/org/freedesktop/Notifications"),
+        QStringLiteral("org.freedesktop.Notifications"),
+        QStringLiteral("Notify"));
+    notice.setArguments({QStringLiteral("glassosd"), 0u, QStringLiteral("dialog-information"),
+                         i18n("Test notification"),
+                         i18n("This is a test notification from the notification settings."),
+                         QStringList(), QVariantMap(), -1});
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(notice), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this](QDBusPendingCallWatcher *call) {
+                call->deleteLater();
+                setError(call->isError() ? i18n("Could not send test notification") : QString());
+            });
     setError(QString());
     return true;
 }

@@ -868,6 +868,11 @@ Item {
             }
 
             PanelButton {
+                label: i18n("Test")
+                onActivated: NotifyConfig.sendTestNotification()
+            }
+
+            PanelButton {
                 label: view.restarting ? i18n("Restarting…") : i18n("Restart")
                 enabled: !view.restarting
                 onActivated: {

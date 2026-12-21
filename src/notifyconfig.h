@@ -55,6 +55,11 @@ public:
        command could not be started. */
     Q_INVOKABLE bool restartDaemon();
 
+    /* Send one notification through org.freedesktop.Notifications so the
+       current popup settings can be previewed. Returns false and sets error()
+       when the session bus is unavailable or the call fails. */
+    Q_INVOKABLE bool sendTestNotification();
+
     /* The default and validation rules for a setting key. Shared with the
        per-app settings panel so an application value is accepted, clamped and
        rejected exactly like the corresponding global value. */

@@ -582,6 +582,18 @@ msgstr "zh_CN · Simplified Chinese"
 msgid "Restart"
 msgstr "Restart"
 
+msgid "Test"
+msgstr "Test"
+
+msgid "Test notification"
+msgstr "Test notification"
+
+msgid "This is a test notification from the notification settings."
+msgstr "This is a test notification from the notification settings."
+
+msgid "Could not send test notification"
+msgstr "Could not send test notification"
+
 msgid "Restarting…"
 msgstr "Restarting…"
 
