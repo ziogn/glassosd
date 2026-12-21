@@ -839,11 +839,6 @@ Item {
             Layout.fillWidth: true
             spacing: Style.px(8)
 
-            PanelButton {
-                label: i18n("Back")
-                onActivated: view.backRequested()
-            }
-
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 0
@@ -885,6 +880,11 @@ Item {
                     }
                     restartReset.restart()
                 }
+            }
+
+            PanelButton {
+                label: i18n("Back")
+                onActivated: view.backRequested()
             }
         }
 
