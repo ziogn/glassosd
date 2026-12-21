@@ -15,7 +15,10 @@ Rectangle {
     signal activated()
 
     implicitWidth: text.implicitWidth + 18
-    implicitHeight: text.implicitHeight + 9
+    /* Match the 24px height of the round CardButton and the Toggle so the
+       history header, notification settings header and notification card
+       header all present the same control height. */
+    implicitHeight: text.implicitHeight + 7
     radius: height / 2
     opacity: enabled ? 1 : 0.4   // Item.enabled, inherited
     color: accented ? Style.chipAccent

@@ -193,12 +193,14 @@ Window {
                 }
 
                 PanelButton {
+                    Layout.alignment: Qt.AlignTop
                     visible: HistoryModel.groupFilter !== ""
                     label: i18n("Show all")
                     onActivated: HistoryModel.clearFilter()
                 }
 
                 PanelButton {
+                    Layout.alignment: Qt.AlignTop
                     label: i18n("Configure")
                     onActivated: {
                         win.configOpen = true
@@ -208,6 +210,7 @@ Window {
                 }
 
                 PanelButton {
+                    Layout.alignment: Qt.AlignTop
                     label: i18n("Clear")
                     enabled: HistoryModel.total > 0
                     onActivated: HistoryModel.clearAll()
