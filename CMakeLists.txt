@@ -43,6 +43,7 @@ qt_add_executable(glassosd
     src/lockwatcher.cpp
     src/rules.cpp
     src/appsettings.cpp
+    src/appcatalog.cpp
     src/appearance.cpp
     src/mpriscontroller.cpp
     src/trayicon.cpp
@@ -116,6 +117,7 @@ qt_add_qml_module(glassosd
         src/notificationmodel.h
         src/historymodel.h
         src/appsettings.h
+        src/appcatalog.h
         src/appearance.h
         src/mpriscontroller.h
         src/theme.h

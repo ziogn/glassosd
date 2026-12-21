@@ -55,6 +55,13 @@ public:
        command could not be started. */
     Q_INVOKABLE bool restartDaemon();
 
+    /* The default and validation rules for a setting key. Shared with the
+       per-app settings panel so an application value is accepted, clamped and
+       rejected exactly like the corresponding global value. */
+    static QVariant defaultValueFor(const QString &key);
+    static bool normaliseValue(const QString &key, const QVariant &value,
+                               QVariant *out, QString *error);
+
 Q_SIGNALS:
     void valuesChanged();
     void errorChanged();

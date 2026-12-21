@@ -338,7 +338,9 @@ void Surface::applyOutputNow(QQuickWindow *window, const QString &preference)
         /* Follow the active screen — dunst's follow=mouse equivalent and the
            sane default. Resets any screen set below. (screenConfiguration is
            deprecated since 6.6.) */
-        layerWindow->setWantsToBeOnActiveScreen(true);
+        /* layer-shell-qt 6.6 added setWantsToBeOnActiveScreen(); on older
+           releases let the compositor pick the active output. */
+        layerWindow->setScreenConfiguration(LayerShellQt::Window::ScreenFromCompositor);
         return;
     }
 
@@ -359,7 +361,7 @@ void Surface::applyOutputNow(QQuickWindow *window, const QString &preference)
            than leaving the surface on no screen at all. */
         qWarning("glassosd: output '%s' not found; following the active screen",
                  qPrintable(preference));
-        layerWindow->setWantsToBeOnActiveScreen(true);
+        layerWindow->setScreenConfiguration(LayerShellQt::Window::ScreenFromCompositor);
         return;
     }
 
@@ -379,7 +381,9 @@ void Surface::applyOutputNow(QQuickWindow *window, const QString &preference)
        ratio come from the QWindow's screen, and a mismatch would render at
        the wrong density on a mixed-DPI setup. */
     window->setScreen(target);
-    layerWindow->setScreen(target);
+    /* layer-shell-qt 6.6 added setScreen(QScreen*); older releases follow
+       QWindow::screen() when ScreenFromQWindow is selected. */
+    layerWindow->setScreenConfiguration(LayerShellQt::Window::ScreenFromQWindow);
     qInfo("glassosd: %s pinned to output %s", qPrintable(layerWindow->scope()),
           qPrintable(target->name()));
 }

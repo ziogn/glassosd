@@ -11,12 +11,15 @@ import org.glassosd.ui
     The built-in notification settings view. It lives inside the notification
     centre so Configure never needs a browser or a separately installed UI.
 
-    Left is one of five categories; right shows that category's controls,
+    Left is one of six categories; right shows that category's controls,
     key names and explanations. The first four write through NotifyConfig
     (the popup position and margins live in [Appearance]) and the theme
     category through ThemeConfig; NotifyConfig touches only its own keys in
     ~/.config/glassosdrc, ThemeConfig edits the selected custom theme file or
-    AccentColor, and both read the file again before writing.
+    AccentColor, and both read the file again before writing. Application
+    management lists applications and services from AppCatalog and edits each
+    app's [Rule app-<id>] group through AppSettings, with the same controls
+    and validation as the global rows.
 */
 Item {
     id: view
@@ -24,6 +27,9 @@ Item {
     signal backRequested()
 
     property int categoryIndex: 0
+    /* Application management drill-down: empty selectedApp shows the list. */
+    property string selectedApp: ""
+    property string selectedAppDetail: ""
     /* True between clicking the restart button and the daemon going away.
        The reset timer covers a systemctl that fails without taking glassosd
        down, so the button does not stay disabled forever. */
@@ -103,10 +109,16 @@ Item {
             label: i18n("Theme"),
             theme: true,
             items: []
+        },
+        {
+            label: i18n("Application management"),
+            apps: true,
+            items: []
         }
     ]
     readonly property var currentItems: categories[categoryIndex].items
     readonly property bool themeCategory: categories[categoryIndex].theme === true
+    readonly property bool appsCategory: categories[categoryIndex].apps === true
 
     readonly property var accentPresets: [
         "#3daee9", "#2ecc71", "#f1c40f", "#e67e22",
@@ -119,7 +131,36 @@ Item {
             parts.push(NotifyConfig.error)
         if (ThemeConfig.error !== "")
             parts.push(ThemeConfig.error)
+        if (AppSettings.error !== "")
+            parts.push(AppSettings.error)
         return parts.join("\n")
+    }
+
+    /* Per-app rows mirror the global settings where a rule-engine equivalent
+       exists. The binding reads AppSettings.revision so rows re-read the rule
+       group after every save. */
+    readonly property var appItems: {
+        const revision = AppSettings.revision
+        const ignored = view.selectedApp !== ""
+            && AppSettings.value(view.selectedApp, "Ignored") === true
+        return [
+            { key: "Enabled", title: i18n("Enable notification popups"), kind: "bool",
+              locked: ignored,
+              detail: ignored ? i18n("Held off while this app is ignored")
+                              : i18n("Whether notifications from this app pop up on screen. When disabled, they still go to the notification centre.") },
+            { key: "Ignored", title: i18n("Ignore this app"), kind: "bool",
+              detail: i18n("Dropped entirely — no popup and no record in history.") },
+            { key: "AlwaysCollapsed", title: i18n("Always collapsed"), kind: "bool",
+              detail: i18n("This app's group opens folded in the notification centre.") },
+            { key: "Timeout", title: i18n("Normal popup duration"), kind: "int", minimum: 0, unit: i18n("ms"),
+              detail: i18n("How long a normal notification popup from this app stays on screen; 0 keeps it visible until dismissed manually.") },
+            { key: "TimeoutLow", title: i18n("Low priority duration"), kind: "int", minimum: 0, unit: i18n("ms"),
+              detail: i18n("How long a low-priority notification popup from this app stays on screen; 0 keeps it visible until dismissed manually.") },
+            { key: "TimeoutCritical", title: i18n("Critical popup duration"), kind: "int", minimum: 0, unit: i18n("ms"),
+              detail: i18n("How long a critical notification popup from this app stays on screen; 0 keeps it visible until dismissed manually.") },
+            { key: "SnoozeMinutes", title: i18n("Snooze duration"), kind: "int", minimum: 0, unit: i18n("min"),
+              detail: i18n("How many minutes to wait before showing a notification from this app again after clicking snooze.") }
+        ]
     }
 
     /* Built-in defaults first, then the files found in the search path. A
@@ -258,10 +299,21 @@ Item {
     component SettingRow: Rectangle {
         id: row
         property var setting: ({ key: "", title: "", detail: "", kind: "bool", minimum: 0, maximum: 2147483647, unit: "", choices: [], restart: false })
+        /* Non-empty switches the row from the global NotifyConfig keys to
+           that application's AppSettings rule group. */
+        property string appName: ""
+        property bool locked: false
         property string errorText: ""
 
         readonly property string fieldKey: setting.key
-        readonly property var current: NotifyConfig.values[fieldKey]
+        readonly property bool perApp: appName !== ""
+        readonly property var current: {
+            if (perApp) {
+                const revision = AppSettings.revision
+                return AppSettings.value(appName, fieldKey)
+            }
+            return NotifyConfig.values[fieldKey]
+        }
 
         implicitHeight: rowContent.implicitHeight + Style.px(20)
         radius: Style.px(10)
@@ -274,7 +326,14 @@ Item {
                error property; values is replaced only after the read-back
                succeeds, so controls keep the old value on a failed write. */
             errorText = ""
-            const saved = NotifyConfig.setValue(fieldKey, next)
+            let saved = false
+            if (perApp) {
+                saved = AppSettings.setAppValue(appName, fieldKey, next)
+                if (!saved)
+                    errorText = AppSettings.error
+            } else {
+                saved = NotifyConfig.setValue(fieldKey, next)
+            }
             if (saved && (fieldKey === "NotifyPosition" || fieldKey === "NotifyMarginX" || fieldKey === "NotifyMarginY"))
                 Appearance.reload()
             return saved
@@ -371,8 +430,9 @@ Item {
 
                 Toggle {
                     visible: row.setting.kind === "bool"
+                    enabled: !row.locked
                     Layout.alignment: Qt.AlignTop | Qt.AlignRight
-                    checked: row.setting.kind === "bool" && row.current === true
+                    checked: row.setting.kind === "bool" && row.locked ? false : (row.setting.kind === "bool" && row.current === true)
                     onToggled: row.commitValue(!checked)
                 }
 
@@ -765,6 +825,10 @@ Item {
         flick.contentY = 0
         if (categories[index].theme === true)
             ThemeConfig.reload()
+        if (categories[index].apps === true) {
+            selectedApp = ""
+            AppCatalog.reload()
+        }
     }
 
     ColumnLayout {
@@ -936,6 +1000,38 @@ Item {
                         contentHeight: settingsColumn.implicitHeight
                         boundsBehavior: Flickable.StopAtBounds
                         flickableDirection: Flickable.VerticalFlick
+                        /* Touchpad flicks glide closer to native desktop scrolling. */
+                        flickDeceleration: 900
+                        maximumFlickVelocity: 6000
+
+                        /* Flickable's built-in wheel handling turns each notch
+                           into a short flick and replaces it when the next notch
+                           arrives, so spinning the wheel barely moves the page.
+                           Accumulate onto an animation instead; touchpads keep
+                           using Flickable's direct pixel-delta tracking. */
+                        WheelHandler {
+                            id: wheel
+                            target: null
+                            acceptedDevices: PointerDevice.Mouse
+                            property real notch: 180   // px per detent
+
+                            onWheel: (event) => {
+                                const maxY = Math.max(0, flick.contentHeight - flick.height)
+                                if (maxY <= 0)
+                                    return
+                                const from = scrollAnim.running ? scrollAnim.to : flick.contentY
+                                const delta = event.angleDelta.y / 120 * wheel.notch
+                                scrollAnim.to = Math.max(0, Math.min(maxY, from - delta))
+                                scrollAnim.restart()
+                            }
+                        }
+                        NumberAnimation {
+                            id: scrollAnim
+                            target: flick
+                            property: "contentY"
+                            duration: 220
+                            easing.type: Easing.OutCubic
+                        }
 
                         Column {
                             id: settingsColumn
@@ -1535,6 +1631,252 @@ Item {
                                         font.family: Style.fontFamily
                                         font.pointSize: Style.fontSize - 4
                                         wrapMode: Text.WordWrap
+                                    }
+                                }
+                            }
+
+                            /* ---- Application management --------------------- */
+                            Column {
+                                visible: view.appsCategory
+                                width: settingsColumn.width
+                                spacing: Style.px(8)
+
+                                /* List: system services first, then applications. */
+                                Column {
+                                    visible: view.selectedApp === ""
+                                    width: parent.width
+                                    spacing: Style.px(8)
+
+                                    RowLayout {
+                                        width: parent.width
+                                        spacing: Style.px(8)
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: AppCatalog.refreshing
+                                                ? i18n("Refreshing the application list…")
+                                                : i18n("Choose an application or system service to configure its notifications.")
+                                            color: Style.foregroundDim
+                                            font.family: Style.fontFamily
+                                            font.pointSize: Style.fontSize - 3
+                                            wrapMode: Text.WordWrap
+                                        }
+
+                                        PanelButton {
+                                            label: i18n("Refresh")
+                                            onActivated: AppCatalog.reload()
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: i18n("System services")
+                                        color: Style.foreground
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 1
+                                        font.bold: true
+                                    }
+
+                                    Text {
+                                        visible: AppCatalog.services.length === 0
+                                        width: parent.width
+                                        text: i18n("No system services found.")
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Repeater {
+                                        model: AppCatalog.services
+                                        delegate: Rectangle {
+                                            id: serviceRow
+                                            required property var modelData
+                                            readonly property bool hovered: serviceHover.containsMouse
+
+                                            width: parent.width
+                                            implicitHeight: serviceContent.implicitHeight + Style.px(16)
+                                            radius: Style.px(10)
+                                            color: hovered ? Style.controlFillHover : Style.entryCard
+                                            border.color: Style.entryCardEdge
+                                            border.width: 1
+
+                                            ColumnLayout {
+                                                id: serviceContent
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.margins: Style.px(8)
+                                                spacing: Style.px(2)
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: serviceRow.modelData.name
+                                                    color: Style.foreground
+                                                    font.family: Style.fontFamily
+                                                    font.pointSize: Style.fontSize - 1
+                                                    font.bold: true
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: serviceRow.modelData.detail
+                                                    color: Style.foregroundDim
+                                                    font.family: Style.fontFamily
+                                                    font.pointSize: Style.fontSize - 3
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: serviceHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    view.selectedApp = serviceRow.modelData.name
+                                                    view.selectedAppDetail = serviceRow.modelData.detail
+                                                    flick.contentY = 0
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: i18n("Applications")
+                                        color: Style.foreground
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 1
+                                        font.bold: true
+                                    }
+
+                                    Text {
+                                        visible: AppCatalog.applications.length === 0
+                                        width: parent.width
+                                        text: i18n("No applications found.")
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Repeater {
+                                        model: AppCatalog.applications
+                                        delegate: Rectangle {
+                                            id: appRow
+                                            required property var modelData
+                                            readonly property bool hovered: appHover.containsMouse
+
+                                            width: parent.width
+                                            implicitHeight: appContent.implicitHeight + Style.px(16)
+                                            radius: Style.px(10)
+                                            color: hovered ? Style.controlFillHover : Style.entryCard
+                                            border.color: Style.entryCardEdge
+                                            border.width: 1
+
+                                            ColumnLayout {
+                                                id: appContent
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.margins: Style.px(8)
+                                                spacing: Style.px(2)
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: appRow.modelData.name
+                                                    color: Style.foreground
+                                                    font.family: Style.fontFamily
+                                                    font.pointSize: Style.fontSize - 1
+                                                    font.bold: true
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: appRow.modelData.detail
+                                                    color: Style.foregroundDim
+                                                    font.family: Style.fontFamily
+                                                    font.pointSize: Style.fontSize - 3
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: appHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    view.selectedApp = appRow.modelData.name
+                                                    view.selectedAppDetail = appRow.modelData.detail
+                                                    flick.contentY = 0
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                /* Detail: that application's notification settings. */
+                                Column {
+                                    visible: view.selectedApp !== ""
+                                    width: parent.width
+                                    spacing: Style.px(8)
+
+                                    RowLayout {
+                                        width: parent.width
+                                        spacing: Style.px(8)
+
+                                        PanelButton {
+                                            label: i18n("Back to list")
+                                            onActivated: {
+                                                view.selectedApp = ""
+                                                flick.contentY = 0
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 0
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: view.selectedApp
+                                                color: Style.foreground
+                                                font.family: Style.fontFamily
+                                                font.pointSize: Style.fontSize + 1
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: view.selectedAppDetail
+                                                color: Style.foregroundDim
+                                                font.family: Style.fontFamily
+                                                font.pointSize: Style.fontSize - 3
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: i18n("Saved to this app's [Rule app-…] group in ~/.config/glassosdrc, using the same validation as the global settings.")
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Repeater {
+                                        model: view.appItems
+                                        delegate: SettingRow {
+                                            width: parent.width
+                                            appName: view.selectedApp
+                                            setting: modelData
+                                            locked: modelData.locked === true
+                                        }
                                     }
                                 }
                             }

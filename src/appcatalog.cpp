@@ -1,0 +1,199 @@
+/*
+    SPDX-FileCopyrightText: 2026 glassosd contributors
+
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+#include "appcatalog.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QHash>
+#include <QProcess>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTimer>
+
+#include <algorithm>
+
+namespace
+{
+QVariantMap entry(const QString &name, const QString &id, const QString &detail)
+{
+    QVariantMap map;
+    map.insert(QStringLiteral("name"), name);
+    map.insert(QStringLiteral("id"), id);
+    map.insert(QStringLiteral("detail"), detail);
+    return map;
+}
+
+void sortByName(QVariantList &list)
+{
+    std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value(QStringLiteral("name")).toString().compare(
+                   b.toMap().value(QStringLiteral("name")).toString(),
+                   Qt::CaseInsensitive) < 0;
+    });
+}
+} // namespace
+
+AppCatalog::AppCatalog(QObject *parent)
+    : QObject(parent)
+{
+}
+
+void AppCatalog::setRefreshing(bool refreshing)
+{
+    if (m_refreshing == refreshing) {
+        return;
+    }
+    m_refreshing = refreshing;
+    Q_EMIT refreshingChanged();
+}
+
+void AppCatalog::reload()
+{
+    QStringList dirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
+    Lists lists = scanDesktopDirs(dirs);
+    m_applications = lists.applications;
+    m_desktopServices = lists.services;
+    m_services = m_desktopServices;
+    Q_EMIT changed();
+
+    if (m_systemctl) {
+        m_systemctl->deleteLater();
+        m_systemctl = nullptr;
+    }
+
+    m_systemctl = new QProcess(this);
+    m_systemctl->setProgram(QStringLiteral("systemctl"));
+    m_systemctl->setArguments({QStringLiteral("--user"), QStringLiteral("list-units"),
+                               QStringLiteral("--type=service"), QStringLiteral("--state=running"),
+                               QStringLiteral("--no-legend"), QStringLiteral("--plain")});
+    connect(m_systemctl, &QProcess::finished, this, [this](int, QProcess::ExitStatus) {
+        finishSystemdScan();
+    });
+    connect(m_systemctl, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
+        finishSystemdScan();
+    });
+    setRefreshing(true);
+    m_systemctl->start();
+    /* Do not let a missing or wedged systemctl keep the page spinner alive. */
+    QTimer::singleShot(2000, this, [this]() {
+        if (m_systemctl && m_refreshing) {
+            m_systemctl->kill();
+        }
+    });
+}
+
+void AppCatalog::finishSystemdScan()
+{
+    if (!m_systemctl) {
+        return;
+    }
+    const QString output = QString::fromLocal8Bit(m_systemctl->readAllStandardOutput());
+    QVariantList services = m_desktopServices;
+    const QVariantList units = parseSystemctlUnits(output);
+    for (const QVariant &v : units) {
+        const QVariantMap unit = v.toMap();
+        const QString unitName = unit.value(QStringLiteral("id")).toString();
+        /* A running service that already has a NoDisplay desktop entry is one
+           component, not two rows: skip the unit when its id matches. */
+        bool duplicate = false;
+        for (const QVariant &existing : m_desktopServices) {
+            if (existing.toMap().value(QStringLiteral("id")).toString() == unitName) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) {
+            services.append(unit);
+        }
+    }
+    sortByName(services);
+    m_services = services;
+    m_systemctl->deleteLater();
+    m_systemctl = nullptr;
+    setRefreshing(false);
+    Q_EMIT changed();
+}
+
+AppCatalog::Lists AppCatalog::scanDesktopDirs(const QStringList &dirs)
+{
+    Lists result;
+    QHash<QString, bool> seen;
+
+    for (const QString &dirPath : dirs) {
+        QDir dir(dirPath);
+        if (!dir.exists()) {
+            continue;
+        }
+        const QStringList files =
+            dir.entryList({QStringLiteral("*.desktop")}, QDir::Files, QDir::Name);
+        for (const QString &file : files) {
+            QString id = file;
+            id.chop(8);
+            if (seen.contains(id)) {
+                continue;
+            }
+            seen.insert(id, true);
+
+            QSettings df(dir.absoluteFilePath(file), QSettings::IniFormat);
+            df.beginGroup(QStringLiteral("Desktop Entry"));
+            if (df.value(QStringLiteral("Type")).toString() != QLatin1String("Application")) {
+                continue;
+            }
+            if (df.value(QStringLiteral("Hidden"), false).toBool()) {
+                continue;
+            }
+            const QString name = df.value(QStringLiteral("Name")).toString().trimmed();
+            if (name.isEmpty()) {
+                continue;
+            }
+            const bool noDisplay = df.value(QStringLiteral("NoDisplay"), false).toBool();
+            if (noDisplay) {
+                result.services.append(entry(name, id, id));
+            } else {
+                result.applications.append(entry(name, id, id));
+            }
+        }
+    }
+
+    sortByName(result.applications);
+    sortByName(result.services);
+    return result;
+}
+
+QVariantList AppCatalog::parseSystemctlUnits(const QString &output)
+{
+    QVariantList services;
+    const QStringList lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &raw : lines) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty()) {
+            continue;
+        }
+        const QStringList fields = line.simplified().split(QLatin1Char(' '));
+        if (fields.size() < 4) {
+            continue;
+        }
+        const QString unit = fields.first();
+        if (!unit.endsWith(QLatin1String(".service"))) {
+            continue;
+        }
+        /* app-*.service units are transient scopes created by applications and
+           glassosd.service is the notification daemon itself; neither is a
+           per-app target the user would configure here. */
+        if (unit == QLatin1String("glassosd.service") || unit.startsWith(QLatin1String("app-"))) {
+            continue;
+        }
+        const QString unitId = unit.chopped(8);
+        QString description = fields.mid(4).join(QLatin1Char(' '));
+        if (description.isEmpty()) {
+            description = unitId;
+        }
+        const QString name = description;
+        services.append(entry(name, unitId, unit));
+    }
+    sortByName(services);
+    return services;
+}

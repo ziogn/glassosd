@@ -768,3 +768,66 @@ msgstr "top-left · 左上"
 
 msgid "top-right · Top right"
 msgstr "top-right · 右上"
+
+msgid "Unknown per-app setting: %1"
+msgstr "未知的应用设置：%1"
+
+msgid "Turn off Ignore before enabling popups for this app"
+msgstr "请先关闭“忽略此应用”，再为此应用启用通知弹窗"
+
+msgid "Application management"
+msgstr "应用管理"
+
+msgid "Held off while this app is ignored"
+msgstr "此应用被忽略期间暂不生效"
+
+msgid "Whether notifications from this app pop up on screen. When disabled, they still go to the notification centre."
+msgstr "此应用的通知是否在屏幕上弹出。关闭后，通知仍会进入通知中心。"
+
+msgid "Ignore this app"
+msgstr "忽略此应用"
+
+msgid "Dropped entirely — no popup and no record in history."
+msgstr "完全丢弃——不弹窗，也不记入历史。"
+
+msgid "This app's group opens folded in the notification centre."
+msgstr "此应用的通知组在通知中心中默认折叠显示。"
+
+msgid "How long a normal notification popup from this app stays on screen; 0 keeps it visible until dismissed manually."
+msgstr "此应用的普通通知弹窗在屏幕上停留的时长；0 表示保持显示直到手动关闭。"
+
+msgid "How long a low-priority notification popup from this app stays on screen; 0 keeps it visible until dismissed manually."
+msgstr "此应用的低优先级通知弹窗在屏幕上停留的时长；0 表示保持显示直到手动关闭。"
+
+msgid "How long a critical notification popup from this app stays on screen; 0 keeps it visible until dismissed manually."
+msgstr "此应用的紧急通知弹窗在屏幕上停留的时长；0 表示保持显示直到手动关闭。"
+
+msgid "How many minutes to wait before showing a notification from this app again after clicking snooze."
+msgstr "点击稍后提醒后，等待多少分钟再显示此应用的下一条通知。"
+
+msgid "Refreshing the application list…"
+msgstr "正在刷新应用列表…"
+
+msgid "Choose an application or system service to configure its notifications."
+msgstr "选择一个应用或系统服务以配置其通知。"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "System services"
+msgstr "系统服务"
+
+msgid "No system services found."
+msgstr "未找到系统服务。"
+
+msgid "Applications"
+msgstr "应用程序"
+
+msgid "No applications found."
+msgstr "未找到应用程序。"
+
+msgid "Back to list"
+msgstr "返回列表"
+
+msgid "Saved to this app's [Rule app-…] group in ~/.config/glassosdrc, using the same validation as the global settings."
+msgstr "保存到此应用的 [Rule app-…] 配置组（~/.config/glassosdrc），校验规则与全局设置相同。"
