@@ -26,9 +26,32 @@ glassosdctl theme-file material-dark   # or nord, frosted, rose, glass-dark
 > A stronger blur samples a wider area, so over a bright window it pulls that
 > brightness in — the surface gets lighter as well as hazier.
 
+## About this fork
+
+This repository is an independent fork based on
+[SmallTardigrade/glassosd][upstream] **v0.3.5** (commit `1a08839`,
+2026-11-15). It does not track upstream releases, does not merge upstream
+changes, and does not submit changes back upstream. The notification daemon,
+on-screen display and control centre originate from that version; this fork
+builds on them with:
+
+- a built-in **Configure** view in the notification centre, with live editing
+  of settings, themes, component styles and per-app rules — no browser or
+  separately installed settings application;
+- **Simplified Chinese and English** translations, with a `Language` setting
+  (`system`, `en` or `zh_CN`) for the daemon and the notification centre;
+- **Application management**, listing desktop applications and system
+  services and editing each application's rule group;
+- a **Debian extension package** (`glassosd-notify-config`) that ships the
+  documented `[Notifications]` defaults as `/etc/xdg/glassosdrc`;
+- build compatibility with KF6 6.13 and layer-shell-qt 6.3.
+
+Everything in this repository is maintained as part of this fork.
+
 ---
 ## Contents
 
+- [About this fork](#about-this-fork)
 - [What it does](#what-it-does)
 - [How it compares](#how-it-compares)
 - [Install](#install)
@@ -81,6 +104,32 @@ adjusting, at the level you settled on, rather than stuttering on every step.
 Notification history grouped by app, plus optional widgets: an MPRIS media
 player, volume and brightness sliders, a Do Not Disturb toggle, and a
 configurable quick-action button grid.
+
+### Configuration UI and languages
+
+The notification centre includes a native **Configure** view (the button sits
+immediately left of **Clear**). It edits `~/.config/glassosdrc` and the
+selected theme file directly and saves every control as soon as it changes.
+The left sidebar has six categories:
+
+| Category | What it changes |
+|---|---|
+| **Basic display** | language, popup on/off, popup limit, history length, newest-first order, the "+N more" hint |
+| **Popups & timeouts** | popup position and margins, normal/low/critical timeouts, hover pause, snooze duration |
+| **Grouping & idle** | merge threshold and window, auto-collapse size, idle threshold, hold-while-busy |
+| **Privacy & integration** | file-operation and taskbar progress cards, lock-screen privacy, portal handling |
+| **Theme** | dark/light palette, theme file, accent colour and component styles in a writable custom theme |
+| **Application management** | per-application and system-service rule groups: popups, ignore, always collapsed, timeouts and snooze |
+
+The header has **Test** to fire a notification through the current popup
+settings and **Restart** to restart the user service. `JobProgress`,
+`AppProgress`, `Portal` and — on KF6 older than 6.8 — `Language` take effect
+after a restart; the view marks those rows accordingly.
+
+The interface is available in English and Simplified Chinese. `Language =
+system` follows the desktop locale, while `en` and `zh_CN` force a language;
+with KF6 6.8 or newer the switch is applied live, otherwise it is read at
+startup.
 
 ### What that looks like
 
@@ -147,14 +196,36 @@ Built for Fedora 43, 44 and Rawhide (x86_64). `glassosd --help` and
 `glassosdctl --help` both work without a session, so you can check what you
 got before logging in to a desktop.
 
+This COPR repository is the upstream package and does not include this fork's
+Configure view, translations or application-management additions. Build from
+source to get those.
+
 ### Arch
 
 Every dependency is in `extra`. A PKGBUILD sketch is in
 [packaging/DEPENDENCIES.md](packaging/DEPENDENCIES.md).
 
+### Debian package preset
+
+The `extensions/notify-config` directory builds the `glassosd-notify-config`
+.deb, which installs `/etc/xdg/glassosdrc` with every `[Notifications]` key at
+its documented default. A user's `~/.config/glassosdrc` still overrides it.
+
+```bash
+cd extensions/notify-config
+sudo ./install.sh
+```
+
+The configure view itself is built into glassosd; this package only supplies
+the system-wide preset. See
+[extensions/notify-config/README.md](extensions/notify-config/README.md) for
+the full key list and package details.
+
 ### From source
 
-See [Building](#building).
+See [Building](#building). Live language switching additionally uses the KI18n
+QML context from KF6 6.8+; older KF6 releases still build and apply `Language`
+at startup.
 
 ---
 
@@ -310,12 +381,17 @@ Saving the file re-themes the running daemon. `material-dark.json` and
 `nord.json` in [`themes/`](themes/) are worked examples of turning the glass
 off entirely.
 
-The notification centre's **Configure** view can change the popup position
-and margins live under 弹窗与超时. Its 主题 category switches the theme file,
-dark/light palette and accent colour live, without restarting the daemon, and
-edits component styles (such as `card.background` or `radius.card`) in the
+The notification centre's **Configure** view provides the same controls in the
+GUI. Under **Popups & timeouts** it changes the popup position and margins
+live. Its **Theme** category switches the theme file, dark/light palette and
+accent colour without restarting the daemon, and edits component styles (such
+as `card.background`, `radius.card`, `font.family` or `font.size`) in the
 selected custom theme JSON file with an immediate reload. The built-in default
-has no file to edit.
+has no file to edit, and no other theme file is changed. **Application
+management** writes per-app entries to the same `[Rule app-…]` groups that
+`glassosdctl rule-set` uses, so the GUI and a hand-edited file cannot
+disagree. Settings that the rules engine cannot express are offered only in
+the global categories.
 
 **The full reference is `man glassosdrc`** — every setting, the rules engine,
 focus modes, sounds, widgets, the button grid and all the theme keys.
@@ -334,6 +410,7 @@ focus modes, sounds, widgets, the button grid and all the theme keys.
 | [docs/compositors.md](docs/compositors.md) | Hyprland and sway setup |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | building from source |
 | [packaging/DEPENDENCIES.md](packaging/DEPENDENCIES.md) | package names per distribution |
+| [extensions/notify-config/README.md](extensions/notify-config/README.md) | Debian preset package and its `[Notifications]` keys |
 
 Everything `glassosdctl` does goes through `org.glassosd.Control` on the session
 bus, so it works identically on every compositor:
@@ -365,8 +442,7 @@ sends:
 dbus-monitor --session "interface='org.freedesktop.Notifications'"
 ```
 
-Feature ideas and questions are better in [Discussions][discussions] than the
-issue tracker.
+Feature ideas and questions belong in this repository's [issue tracker][issues].
 
 ---
 
@@ -432,4 +508,5 @@ is covered by `REUSE.toml`.
 [spec]: https://specifications.freedesktop.org/notification-spec/latest/
 [pw]: https://invent.kde.org/plasma/plasma-workspace
 [reuse]: https://reuse.software/
-[issues]: https://github.com/SmallTardigrade/glassosd/issues
+[issues]: https://github.com/ziogn/glassosd/issues
+[upstream]: https://github.com/SmallTardigrade/glassosd
