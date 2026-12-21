@@ -15,14 +15,12 @@ git tag -a v0.3.5 -m "glassosd 0.3.5"
 git push origin v0.3.5
 ```
 
-The tag matters: the spec's `Source0` expands `%{url}` to GitHub's archive
-URL, which GitHub generates automatically for any tag. The spec's `URL` still
-points at the upstream repository (`SmallTardigrade/glassosd`), so before
-publishing from this fork set it to your own repository; for `ziogn/glassosd`
-that makes the archive URL
-`https://github.com/ziogn/glassosd/archive/v%{version}/glassosd-%{version}.tar.gz`.
-Tag `v0.3.5` and that URL exists; do not tag it and anyone running `rpmbuild`
-from the spec alone gets a 404.
+The tag matters: the spec's `URL` points at this fork, so `Source0` expands
+`%{url}` to
+`https://github.com/ziogn/glassosd/archive/v%{version}/glassosd-%{version}.tar.gz`,
+which GitHub generates automatically for any tag. Tag `v0.3.5` and that URL
+exists; do not tag it and anyone running `rpmbuild` from the spec alone gets a
+404.
 
 Set these on the repo so people can find it:
 

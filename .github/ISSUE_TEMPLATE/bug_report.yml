@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Before filing: if notifications from **one particular app** never
-        arrive, check the [portal problem](https://github.com/SmallTardigrade/glassosd#sandboxed-apps-the-portal-problem)
+        arrive, check the [portal problem](https://github.com/ziogn/glassosd#sandboxed-apps)
         first. It accounts for most "app X is ignored" reports and is not a
         glassosd bug.
 
