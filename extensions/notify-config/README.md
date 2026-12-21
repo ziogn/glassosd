@@ -5,10 +5,12 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 # glassosd-notify-config (Debian package)
 
+**English** | [简体中文](README.zh-CN.md)
+
 A standalone Debian packaging directory that builds one .deb:
 `glassosd-notify-config`. It installs a system-wide glassosdrc with a
-complete `[Notifications]` group at the documented defaults, so the
-notification keys are visible in one file instead of being implicit.
+`[Notifications]` preset of the documented defaults, so the notification keys
+are visible in one file instead of being implicit.
 
 ## Build
 
@@ -54,60 +56,68 @@ notification centre and click **Configure**, immediately left of **Clear**,
 to edit the 20 `[Notifications]` keys of `~/.config/glassosdrc` directly,
 plus `NotifyPosition`, `NotifyMarginX` and `NotifyMarginY` in `[Appearance]`.
 Changes are saved as soon as a control changes and take effect in glassosd,
-except `JobProgress`, `AppProgress` and `Portal`, which are read at startup.
+except `JobProgress`, `AppProgress` and `Portal`, which are read at startup,
+and `Language`, which is read at startup on KF6 older than 6.8 and applied
+live on KF6 6.8 or newer.
 
-The left sidebar switches between five categories: 基础显示, 弹窗与超时,
-分组与空闲, 隐私与集成 and 主题. 弹窗与超时 includes the popup position
-(`top-left`, `top-centre`, `top-right`, `bottom-left`, `bottom-centre` or
-`bottom-right`) and the horizontal and vertical margins (0 to 2000 pixels).
-The right panel edits one key at a time; other groups and keys in
-`~/.config/glassosdrc` are preserved, and missing keys show the defaults
-documented in `man/glassosdrc.5`.
+The left sidebar switches between six categories: **Basic display**,
+**Popups & timeouts**, **Grouping & idle**, **Privacy & integration**,
+**Theme** and **Application management**. **Popups & timeouts** includes the
+popup position (`top-left`, `top-centre`, `top-right`, `bottom-left`,
+`bottom-centre` or `bottom-right`) and the horizontal and vertical margins
+(0 to 2000 pixels). The right panel edits one key at a time; other groups and
+keys in `~/.config/glassosdrc` are preserved, and missing keys show the
+defaults documented in `man/glassosdrc.5`.
 
-The 主题 category manages the three `[Appearance]` keys that pick the theme:
-配色模式 (`Theme`, dark/light), 主题文件 (`ThemeFile`, built-in defaults or a
-JSON file found in the theme search path) and 强调色 (`AccentColor`, a preset,
-a `#rgb`/`#rrggbb` value, or 「跟随主题」 to clear the override). Selecting a
-theme or colour applies immediately without restarting glassosd; saving a
-theme file on disk is picked up by the running daemon as well. When a custom
-theme file is selected, the Component styles section of the 主题 category can
-edit `card.background`, `panel.background`, `osd.background`, `accent`,
+The **Theme** category manages the three `[Appearance]` keys that pick the
+theme: **Colour scheme** (`Theme`, dark/light), **Theme file** (`ThemeFile`,
+built-in defaults or a JSON file found in the theme search path) and **Accent
+colour** (`AccentColor`, a preset, a `#rgb`/`#rrggbb` value, or **Follow
+theme** to clear the override). Selecting a theme or colour applies
+immediately without restarting glassosd; saving a theme file on disk is picked
+up by the running daemon as well. When a custom theme file is selected, the
+Component styles section of the **Theme** category can edit
+`card.background`, `panel.background`, `osd.background`, `accent`,
 `text.primary`, `radius.card`, `font.family` and `font.size` in that JSON
 file, then reloads the theme immediately. The built-in default has no file to
 edit and the editor is disabled; no other theme file is changed. Custom theme
 files can still be edited with `glassosdctl edit-theme` in a terminal.
 
+**Application management** edits each application's rule group: popups
+(`Enabled`), ignore (`Ignored`), always collapsed (`AlwaysCollapsed`),
+timeouts (`Timeout`, `TimeoutLow`, `TimeoutCritical`) and snooze
+(`SnoozeMinutes`).
+
 ## Contents
 
-Every key comes from `man/glassosdrc.5` (THE NOTIFICATIONS GROUP,
-lines 19-139) and is set to the default stated there:
+Every key in the installed preset comes from `man/glassosdrc.5` (THE
+NOTIFICATIONS GROUP, lines 19-150) and is set to the default stated there:
 
 | key | value | man line |
 |---|---|---|
 | Enabled | true | 22 |
-| Language | system | 24 |
-| Limit | 4 | 25 |
-| HistoryLength | 200 | 28 |
-| Timeout | 6000 | 33 |
-| TimeoutLow | 4000 | 33 |
-| TimeoutCritical | 0 | 33 |
-| HoverPause | true | 37 |
-| IndicateHidden | true | 45 |
-| CoalesceThreshold | 3 | 49 |
-| CoalesceWindowMs | 20000 | 49 |
-| AutoCollapseOver | 3 | 52 |
-| IdleThresholdMs | 120000 | 55 |
-| NewestFirst | false | 58 |
-| SnoozeMinutes | 10 | 63 |
-| QuietWhileBusy | false | 67 |
-| JobProgress | true | 74 |
-| AppProgress | true | 85 |
-| LockscreenPrivacy | show | 93 |
-| Portal | true | 118 |
+| Limit | 4 | 36 |
+| HistoryLength | 200 | 39 |
+| Timeout | 6000 | 44 |
+| TimeoutLow | 4000 | 44 |
+| TimeoutCritical | 0 | 44 |
+| HoverPause | true | 48 |
+| IndicateHidden | true | 56 |
+| CoalesceThreshold | 3 | 60 |
+| CoalesceWindowMs | 20000 | 60 |
+| AutoCollapseOver | 3 | 63 |
+| IdleThresholdMs | 120000 | 66 |
+| NewestFirst | false | 69 |
+| SnoozeMinutes | 10 | 74 |
+| QuietWhileBusy | false | 78 |
+| JobProgress | true | 85 |
+| AppProgress | true | 96 |
+| LockscreenPrivacy | show | 104 |
+| Portal | true | 129 |
 
-`DoNotDisturb` is deliberately left out: the manual documents the key
-but no default value. Set it with `glassosdctl` or in
-`~/.config/glassosdrc`.
+`Language` is not set by the preset; the daemon's built-in default is
+`system`. `DoNotDisturb` is also absent: the manual documents the key but no
+default value. Set either with `glassosdctl` or in `~/.config/glassosdrc`.
 
 ## Uninstall
 

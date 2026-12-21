@@ -1,5 +1,7 @@
 # glassosd
 
+**English** | [简体中文](README.zh-CN.md)
+
 **A themeable notification daemon, on-screen display and control centre for Wayland.**
 
 Most desktops split these across three programs that look nothing like each
@@ -13,7 +15,7 @@ gets busy.
 It ships with a glass look because that is what it was built for. It is not
 locked to it — every colour, radius, shadow and font comes from a JSON theme
 file, and the repository includes Material, Nord and flat themes with no
-translucency at all. See [Theming](#theming).
+translucency at all. See [Theming](#configuring-it).
 
 ```bash
 glassosdctl theme-file material-dark   # or nord, frosted, rose, glass-dark
@@ -208,8 +210,8 @@ Every dependency is in `extra`. A PKGBUILD sketch is in
 ### Debian package preset
 
 The `extensions/notify-config` directory builds the `glassosd-notify-config`
-.deb, which installs `/etc/xdg/glassosdrc` with every `[Notifications]` key at
-its documented default. A user's `~/.config/glassosdrc` still overrides it.
+.deb, which installs `/etc/xdg/glassosdrc` with a `[Notifications]` preset of
+the documented defaults. A user's `~/.config/glassosdrc` still overrides it.
 
 ```bash
 cd extensions/notify-config
@@ -354,8 +356,10 @@ bindings for Hyprland and sway — is in
 
 ## Configuring it
 
-Everything lives in `~/.config/glassosdrc`, and every key has a `glassosdctl`
-equivalent that applies live, with no restart.
+Everything lives in `~/.config/glassosdrc`, and nearly every key has a
+`glassosdctl` equivalent that applies live, with no restart. `Modules`,
+`Blur`, `JobProgress`, `AppProgress` and `Portal` are read at startup, as is
+`Language` on KF6 older than 6.8; change them and restart the service.
 
 ```bash
 glassosdctl status               # what is running, and every current setting

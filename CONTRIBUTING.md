@@ -5,6 +5,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 # Contributing
 
+**English** | [简体中文](CONTRIBUTING.zh-CN.md)
+
 ## Themes
 
 The easiest contribution, and the most useful. A theme is one JSON file —
@@ -57,9 +59,12 @@ ctest --test-dir build --output-on-failure
 ```
 
 The suite covers the logic that needs no compositor: the popup queue, history,
-the rules engine, and sound selection. It runs offscreen against a temporary
-XDG tree, so it neither needs a session nor touches your own history. CI runs
-it on every push and `%check` runs it on every RPM build.
+the rules engine, sound selection, the notification server and portal relay,
+file and taskbar progress cards, snooze storage, configuration/theme/app
+settings and the CLI's key list. It runs offscreen against a temporary XDG
+tree, so it neither needs a session nor touches your own history. CI runs it
+on pushes to `main` and on pull requests, and `%check` runs it on every RPM
+build.
 
 Almost every case in it is a bug that reached a user first — a tagged
 notification whose repeats reset the dwell clock and produced a card that

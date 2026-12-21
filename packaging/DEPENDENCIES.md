@@ -7,6 +7,7 @@ transitively by these and does not need naming.
 
 ```
 qt6-qtbase qt6-qtbase-gui qt6-qtdeclarative
+qt6-qtwayland
 kf6-kconfig kf6-kguiaddons kf6-ki18n kf6-kwindowsystem
 kf6-kglobalaccel kf6-kstatusnotifieritem kf6-kidletime
 layer-shell-qt
@@ -20,8 +21,11 @@ qt6-qtsvg              # REQUIRED — without it every icon renders blank
 breeze-icons           # or any icon theme; for names we do not draw ourselves
 plasma-integration     # on Plasma: KDE's icon engine, see below
 papirus-icon-theme     # third-party app icons; Breeze does not cover them
-libkscreen             # kscreen-doctor, for the Meta+P switcher (Phase 5)
 ```
+
+Optional: `libkscreen` (`kscreen-doctor`) lets `glassosdctl output` list the
+connected outputs on KDE; without it `glassosdctl` falls back to `hyprctl` or
+`wlr-randr` (`tools/glassosdctl`).
 
 ### The two that packagers miss
 
@@ -73,7 +77,8 @@ in a container: `-s` wants sudo to install dependencies, which a container
 user does not have.
 
 Note `Papirus-Dark` on Fedora inherits `breeze-dark`, **not** `Papirus`, so
-plain `papirus-icon-theme` is the one that matters — see the Phase 2 notes.
+plain `papirus-icon-theme` is the one that matters — glassosd names `Papirus`
+as its icon fallback theme for this reason (`src/main.cpp`).
 
 ## Build-only
 
@@ -168,6 +173,7 @@ Binary is ~2.2 MB in Release. Three sensible routes:
 3. **Static/AppImage.** Not worth it. The Qt and KF6 libraries dwarf our 2.2 MB
    and the daemon is inherently tied to this desktop.
 
-The reinstall bootstrap script only needs: the two `dnf install` lines, a
-build-and-install step, the three config edits (`plasmarc [OSD] Enabled=false`,
-Meta+P rebind, systemd unit), and the D-Bus activation override.
+First-run setup is handled by `glassosd-setup`: it offers to stop a conflicting
+notification daemon, route the notification portal to glassosd, turn off
+Plasma's own OSD (`plasmarc [OSD] Enabled=false`), and enable and start
+`glassosd.service`; `glassosd-setup --undo` reverts what it changed.

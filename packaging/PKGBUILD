@@ -19,7 +19,7 @@ pkgdesc="Themeable notification daemon, on-screen display and control centre for
 # Compiles C++, so not 'any'. Nothing here is x86-specific; other
 # architectures are simply untested, and belong here once someone has.
 arch=('x86_64')
-url="https://github.com/SmallTardigrade/glassosd"
+url="https://github.com/ziogn/glassosd"
 # The OSD event translation in src/osdmodel.cpp derives from plasma-workspace,
 # which forces GPL-2.0-or-later on the binary. The icon set is CC0-1.0.
 license=('GPL-2.0-or-later' 'CC0-1.0')

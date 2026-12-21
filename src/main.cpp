@@ -85,7 +85,7 @@ int main(int argc, char *argv[])
                    "\n"
                    "Config:  ~/.config/glassosdrc\n"
                    "Themes:  ~/.config/glassosd/themes, /usr/share/glassosd/themes\n"
-                   "Docs:    https://github.com/SmallTardigrade/glassosd\n",
+                   "Docs:    https://github.com/ziogn/glassosd\n",
                    GLASSOSD_VERSION);
             return 0;
         }

@@ -4,6 +4,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 -->
 # Troubleshooting
 
+[简体中文](zh-CN/troubleshooting.md)
+
 **Nothing appears at all.**
 
 ```bash
