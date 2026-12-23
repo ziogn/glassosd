@@ -1673,7 +1673,7 @@ Item {
                                 width: settingsColumn.width
                                 spacing: Style.px(8)
 
-                                /* List: system services first, then applications. */
+                                /* List: applications first, then system services. */
                                 Column {
                                     visible: view.selectedApp === ""
                                     width: parent.width
@@ -1697,80 +1697,6 @@ Item {
                                         PanelButton {
                                             label: i18n("Refresh")
                                             onActivated: AppCatalog.reload()
-                                        }
-                                    }
-
-                                    Text {
-                                        width: parent.width
-                                        text: i18n("System services")
-                                        color: Style.foreground
-                                        font.family: Style.fontFamily
-                                        font.pointSize: Style.fontSize - 1
-                                        font.bold: true
-                                    }
-
-                                    Text {
-                                        visible: AppCatalog.services.length === 0
-                                        width: parent.width
-                                        text: i18n("No system services found.")
-                                        color: Style.foregroundDim
-                                        font.family: Style.fontFamily
-                                        font.pointSize: Style.fontSize - 3
-                                        wrapMode: Text.WordWrap
-                                    }
-
-                                    Repeater {
-                                        model: AppCatalog.services
-                                        delegate: Rectangle {
-                                            id: serviceRow
-                                            required property var modelData
-                                            readonly property bool hovered: serviceHover.containsMouse
-
-                                            width: parent.width
-                                            implicitHeight: serviceContent.implicitHeight + Style.px(16)
-                                            radius: Style.px(10)
-                                            color: hovered ? Style.controlFillHover : Style.entryCard
-                                            border.color: Style.entryCardEdge
-                                            border.width: 1
-
-                                            ColumnLayout {
-                                                id: serviceContent
-                                                anchors.left: parent.left
-                                                anchors.right: parent.right
-                                                anchors.top: parent.top
-                                                anchors.margins: Style.px(8)
-                                                spacing: Style.px(2)
-
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    text: serviceRow.modelData.name
-                                                    color: Style.foreground
-                                                    font.family: Style.fontFamily
-                                                    font.pointSize: Style.fontSize - 1
-                                                    font.bold: true
-                                                    elide: Text.ElideRight
-                                                }
-
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    text: serviceRow.modelData.detail
-                                                    color: Style.foregroundDim
-                                                    font.family: Style.fontFamily
-                                                    font.pointSize: Style.fontSize - 3
-                                                    elide: Text.ElideRight
-                                                }
-                                            }
-
-                                            MouseArea {
-                                                id: serviceHover
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                onClicked: {
-                                                    view.selectedApp = serviceRow.modelData.name
-                                                    view.selectedAppDetail = serviceRow.modelData.detail
-                                                    flick.contentY = 0
-                                                }
-                                            }
                                         }
                                     }
 
@@ -1863,6 +1789,80 @@ Item {
                                                 onClicked: {
                                                     view.selectedApp = appRow.modelData.name
                                                     view.selectedAppDetail = appRow.modelData.detail
+                                                    flick.contentY = 0
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: i18n("System services")
+                                        color: Style.foreground
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 1
+                                        font.bold: true
+                                    }
+
+                                    Text {
+                                        visible: AppCatalog.services.length === 0
+                                        width: parent.width
+                                        text: i18n("No system services found.")
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Repeater {
+                                        model: AppCatalog.services
+                                        delegate: Rectangle {
+                                            id: serviceRow
+                                            required property var modelData
+                                            readonly property bool hovered: serviceHover.containsMouse
+
+                                            width: parent.width
+                                            implicitHeight: serviceContent.implicitHeight + Style.px(16)
+                                            radius: Style.px(10)
+                                            color: hovered ? Style.controlFillHover : Style.entryCard
+                                            border.color: Style.entryCardEdge
+                                            border.width: 1
+
+                                            ColumnLayout {
+                                                id: serviceContent
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.margins: Style.px(8)
+                                                spacing: Style.px(2)
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: serviceRow.modelData.name
+                                                    color: Style.foreground
+                                                    font.family: Style.fontFamily
+                                                    font.pointSize: Style.fontSize - 1
+                                                    font.bold: true
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: serviceRow.modelData.detail
+                                                    color: Style.foregroundDim
+                                                    font.family: Style.fontFamily
+                                                    font.pointSize: Style.fontSize - 3
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: serviceHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    view.selectedApp = serviceRow.modelData.name
+                                                    view.selectedAppDetail = serviceRow.modelData.detail
                                                     flick.contentY = 0
                                                 }
                                             }
