@@ -10,17 +10,49 @@
 
 #include <KConfigGroup>
 
-#include <QDebug>
 #include <QDBusConnection>
 #include <QDBusInterface>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
+#include <QDBusPendingCallWatcher>
+#include <QDBusVariant>
+#include <QDebug>
 #include <QProcess>
+#include <QTimer>
+#include <QVariant>
 
+#include <algorithm>
 #include <memory>
+
+namespace
+{
+constexpr const char *kPowerProfilesNames[] = {"net.hadess.PowerProfiles",
+                                               "org.freedesktop.UPower.PowerProfiles"};
+constexpr const char *kPowerProfilesPaths[] = {"/net/hadess/PowerProfiles",
+                                               "/org/freedesktop/UPower/PowerProfiles"};
+constexpr int kQueryTimeoutMs = 400;
+constexpr int kRefreshIntervalMs = 3000;
+} // namespace
 
 ButtonsModel::ButtonsModel(QObject *parent)
     : QAbstractListModel(parent)
     , m_config(KSharedConfig::openConfig(QStringLiteral("glassosdrc")))
 {
+    m_refreshTimer = new QTimer(this);
+    m_refreshTimer->setInterval(kRefreshIntervalMs);
+    connect(m_refreshTimer, &QTimer::timeout, this, &ButtonsModel::requestRefresh);
+
+    /* The profile daemon publishes its active profile as a D-Bus property;
+       follow the change directly instead of waiting for the next poll. */
+    QDBusConnection systemBus = QDBusConnection::systemBus();
+    for (int i = 0; i < 2; ++i) {
+        systemBus.connect(QString(),
+                          QString::fromLatin1(kPowerProfilesPaths[i]),
+                          QStringLiteral("org.freedesktop.DBus.Properties"),
+                          QStringLiteral("PropertiesChanged"), this,
+                          SLOT(onPowerProfilesPropertiesChanged(QString,QVariantMap,QStringList)));
+    }
+
     load();
 }
 
@@ -82,8 +114,30 @@ void ButtonsModel::load()
                          return a.order < b.order;
                      });
 
+    m_needWifi = false;
+    m_needBluetooth = false;
+    m_needPowerProfile = false;
+    for (const QuickButton &b : m_buttons) {
+        if (b.action == QLatin1String("toggle-wifi")) {
+            m_needWifi = true;
+        } else if (b.action == QLatin1String("toggle-bluetooth")) {
+            m_needBluetooth = true;
+        } else if (b.action == QLatin1String("toggle-power-saver")) {
+            m_needPowerProfile = true;
+        }
+    }
+
     endResetModel();
     Q_EMIT changed();
+
+    if (m_needWifi || m_needBluetooth || m_needPowerProfile) {
+        if (!m_refreshTimer->isActive()) {
+            m_refreshTimer->start();
+        }
+        requestRefresh();
+    } else {
+        m_refreshTimer->stop();
+    }
 }
 
 QHash<int, QByteArray> ButtonsModel::roleNames() const
@@ -118,22 +172,129 @@ QVariant ButtonsModel::data(const QModelIndex &index, int role) const
             || b.action == QLatin1String("toggle-bluetooth")
             || b.action == QLatin1String("toggle-power-saver");
     case ActiveRole:
+        /* Never touch nmcli, rfkill or D-Bus from here: QML re-evaluates
+           bindings often, and a radio query that hangs must not freeze the
+           panel. The background refresh keeps these members current. */
         if (b.action == QLatin1String("toggle-dnd") && m_notifications) {
             return m_notifications->doNotDisturb();
         }
         if (b.action == QLatin1String("toggle-wifi")) {
-            return wifiOn();
+            return m_wifiOn;
         }
         if (b.action == QLatin1String("toggle-bluetooth")) {
-            return bluetoothOn();
+            return m_btOn;
         }
         if (b.action == QLatin1String("toggle-power-saver")) {
-            return powerProfile() == QLatin1String("power-saver");
+            return m_powerProfile == QLatin1String("power-saver");
         }
         return false;
     default:
         return {};
     }
+}
+
+void ButtonsModel::emitActiveChanged()
+{
+    if (!m_buttons.empty()) {
+        Q_EMIT dataChanged(index(0), index(int(m_buttons.size()) - 1), {ActiveRole});
+    }
+}
+
+void ButtonsModel::requestRefresh()
+{
+    if (m_needWifi) {
+        refreshWifi();
+    }
+    if (m_needBluetooth) {
+        refreshBluetooth();
+    }
+    if (m_needPowerProfile) {
+        refreshPowerProfile();
+    }
+}
+
+void ButtonsModel::refreshWifi()
+{
+    /* One query in flight at a time; a slow nmcli must not queue more. */
+    if (m_wifiProcess) {
+        return;
+    }
+    auto *p = new QProcess(this);
+    m_wifiProcess = p;
+    connect(p, &QProcess::finished, this,
+            [this, p](int exitCode, QProcess::ExitStatus status) {
+                if (m_wifiProcess == p) {
+                    m_wifiProcess = nullptr;
+                }
+                /* A failed or timed-out query keeps the last known state. */
+                if (status == QProcess::NormalExit && exitCode == 0) {
+                    const QString out = QString::fromUtf8(p->readAllStandardOutput()).trimmed();
+                    const bool on = out == QLatin1String("enabled");
+                    if (m_wifiOn != on) {
+                        m_wifiOn = on;
+                        emitActiveChanged();
+                    }
+                }
+                p->deleteLater();
+            });
+    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            if (m_wifiProcess == p) {
+                m_wifiProcess = nullptr;
+            }
+            p->deleteLater();
+        }
+    });
+    QTimer::singleShot(kQueryTimeoutMs, p, [p] {
+        if (p->state() != QProcess::NotRunning) {
+            p->kill();
+        }
+    });
+    p->start(QStringLiteral("nmcli"), {QStringLiteral("radio"), QStringLiteral("wifi")});
+}
+
+void ButtonsModel::refreshBluetooth()
+{
+    if (m_btProcess) {
+        return;
+    }
+    auto *p = new QProcess(this);
+    m_btProcess = p;
+    connect(p, &QProcess::finished, this,
+            [this, p](int exitCode, QProcess::ExitStatus status) {
+                if (m_btProcess == p) {
+                    m_btProcess = nullptr;
+                }
+                if (status == QProcess::NormalExit && exitCode == 0) {
+                    /* "Soft blocked: no" is the state that matters — hard
+                       blocks are a physical switch and nothing we can toggle
+                       back. */
+                    const QString out =
+                        QString::fromUtf8(p->readAllStandardOutput()).trimmed();
+                    const bool on =
+                        !out.isEmpty() && !out.contains(QLatin1String("Soft blocked: yes"));
+                    if (m_btOn != on) {
+                        m_btOn = on;
+                        emitActiveChanged();
+                    }
+                }
+                p->deleteLater();
+            });
+    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            if (m_btProcess == p) {
+                m_btProcess = nullptr;
+            }
+            p->deleteLater();
+        }
+    });
+    QTimer::singleShot(kQueryTimeoutMs, p, [p] {
+        if (p->state() != QProcess::NotRunning) {
+            p->kill();
+        }
+    });
+    p->start(QStringLiteral("rfkill"),
+             {QStringLiteral("list"), QStringLiteral("bluetooth")});
 }
 
 /* power-profiles-daemon's interface, which on Fedora is served by tuned-ppd
@@ -142,66 +303,119 @@ QVariant ButtonsModel::data(const QModelIndex &index, int role) const
    both rather than depending on which one a distribution shipped.
 
    Over D-Bus rather than through powerprofilesctl: the CLI is a separate
-   package and is not installed here, while the interface it drives is. */
-static QDBusInterface *profilesInterface()
+   package and is not installed here, while the interface it drives is.
+
+   The interface is created once and reused; if neither name is on the bus yet
+   it is retried on the next refresh instead of on every data() call. */
+QDBusInterface *ButtonsModel::ensureProfilesInterface()
 {
-    static const char *names[] = {"net.hadess.PowerProfiles",
-                                  "org.freedesktop.UPower.PowerProfiles"};
-    static const char *paths[] = {"/net/hadess/PowerProfiles",
-                                  "/org/freedesktop/UPower/PowerProfiles"};
+    if (m_profiles) {
+        return m_profiles;
+    }
     for (int i = 0; i < 2; ++i) {
-        auto *iface = new QDBusInterface(QString::fromLatin1(names[i]),
-                                         QString::fromLatin1(paths[i]),
-                                         QString::fromLatin1(names[i]),
-                                         QDBusConnection::systemBus());
+        auto *iface = new QDBusInterface(QString::fromLatin1(kPowerProfilesNames[i]),
+                                         QString::fromLatin1(kPowerProfilesPaths[i]),
+                                         QString::fromLatin1(kPowerProfilesNames[i]),
+                                         QDBusConnection::systemBus(), this);
         if (iface->isValid()) {
-            return iface;
+            m_profiles = iface;
+            return m_profiles;
         }
         delete iface;
     }
     return nullptr;
 }
 
-QString ButtonsModel::powerProfile()
+void ButtonsModel::applyPowerProfile(const QString &profile)
 {
-    std::unique_ptr<QDBusInterface> iface(profilesInterface());
-    return iface ? iface->property("ActiveProfile").toString() : QString();
+    if (m_powerProfile == profile) {
+        return;
+    }
+    m_powerProfile = profile;
+    emitActiveChanged();
+}
+
+void ButtonsModel::refreshPowerProfile()
+{
+    QDBusInterface *iface = ensureProfilesInterface();
+    if (!iface) {
+        return;
+    }
+    const quint64 seq = ++m_powerSeq;
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        iface->service(), iface->path(),
+        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    msg << iface->interface() << QStringLiteral("ActiveProfile");
+    const QDBusPendingCall call = QDBusConnection::systemBus().asyncCall(msg, 1000);
+    auto *watcher = new QDBusPendingCallWatcher(call, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, seq](QDBusPendingCallWatcher *w) {
+                const QDBusMessage reply = w->reply();
+                w->deleteLater();
+                if (seq != m_powerSeq) {
+                    return;
+                }
+                if (reply.type() != QDBusMessage::ReplyMessage
+                    || reply.arguments().isEmpty()) {
+                    return;
+                }
+                QVariant v = reply.arguments().first();
+                if (v.canConvert<QDBusVariant>()) {
+                    v = v.value<QDBusVariant>().variant();
+                }
+                applyPowerProfile(v.toString());
+            });
 }
 
 void ButtonsModel::setPowerProfile(const QString &profile)
 {
-    std::unique_ptr<QDBusInterface> iface(profilesInterface());
-    if (iface) {
-        iface->setProperty("ActiveProfile", profile);
+    QDBusInterface *iface = ensureProfilesInterface();
+    if (!iface) {
+        return;
     }
+    const quint64 seq = ++m_powerSeq;
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        iface->service(), iface->path(),
+        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Set"));
+    msg << iface->interface() << QStringLiteral("ActiveProfile")
+        << QVariant::fromValue(QDBusVariant(profile));
+    const QDBusPendingCall call = QDBusConnection::systemBus().asyncCall(msg, 1000);
+    auto *watcher = new QDBusPendingCallWatcher(call, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, seq, profile](QDBusPendingCallWatcher *w) {
+                const QDBusMessage reply = w->reply();
+                w->deleteLater();
+                if (seq != m_powerSeq) {
+                    return;
+                }
+                if (reply.type() != QDBusMessage::ReplyMessage) {
+                    qWarning("glassosd: could not set power profile: %s",
+                             qUtf8Printable(reply.errorMessage()));
+                    return;
+                }
+                applyPowerProfile(profile);
+            });
 }
 
-QString ButtonsModel::readProcess(const QString &program, const QStringList &args)
+void ButtonsModel::onPowerProfilesPropertiesChanged(const QString &interface,
+                                                     const QVariantMap &changed,
+                                                     const QStringList &invalidated)
 {
-    QProcess p;
-    p.start(program, args);
-    /* Bounded: a radio query that hangs must not hang the panel with it. */
-    if (!p.waitForFinished(400)) {
-        p.kill();
-        return {};
+    Q_UNUSED(invalidated);
+    if (interface != QLatin1String(kPowerProfilesNames[0])
+        && interface != QLatin1String(kPowerProfilesNames[1])) {
+        return;
     }
-    return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
-}
-
-bool ButtonsModel::wifiOn()
-{
-    return readProcess(QStringLiteral("nmcli"),
-                       {QStringLiteral("radio"), QStringLiteral("wifi")})
-        == QLatin1String("enabled");
-}
-
-bool ButtonsModel::bluetoothOn()
-{
-    /* "Soft blocked: no" is the state that matters — hard blocks are a
-       physical switch and nothing we can toggle back. */
-    const QString out = readProcess(QStringLiteral("rfkill"),
-                                    {QStringLiteral("list"), QStringLiteral("bluetooth")});
-    return !out.isEmpty() && !out.contains(QLatin1String("Soft blocked: yes"));
+    if (!changed.contains(QStringLiteral("ActiveProfile"))) {
+        return;
+    }
+    /* A newer signal invalidates any Get still in flight. */
+    ++m_powerSeq;
+    QVariant v = changed.value(QStringLiteral("ActiveProfile"));
+    if (v.canConvert<QDBusVariant>()) {
+        v = v.value<QDBusVariant>().variant();
+    }
+    applyPowerProfile(v.toString());
 }
 
 void ButtonsModel::runCommand(const QString &command) const
@@ -228,19 +442,22 @@ void ButtonsModel::activate(int row)
                 m_notifications->setDoNotDisturb(!m_notifications->doNotDisturb());
             }
         } else if (b.action == QLatin1String("toggle-wifi")) {
-            runCommand(wifiOn() ? QStringLiteral("nmcli radio wifi off")
+            runCommand(m_wifiOn ? QStringLiteral("nmcli radio wifi off")
                                 : QStringLiteral("nmcli radio wifi on"));
+            /* The command is detached; pick up its effect on the next poll. */
+            QTimer::singleShot(500, this, &ButtonsModel::requestRefresh);
         } else if (b.action == QLatin1String("toggle-bluetooth")) {
             /* rfkill rather than bluetoothctl: it does not need the adapter to
                be powered to unblock it, and it is what actually gates the
                radio. bluetoothctl power on afterwards for the case where the
                adapter is unblocked but off. */
-            runCommand(bluetoothOn()
+            runCommand(m_btOn
                 ? QStringLiteral("rfkill block bluetooth")
                 : QStringLiteral("rfkill unblock bluetooth && "
                                  "bluetoothctl power on >/dev/null 2>&1 || true"));
+            QTimer::singleShot(500, this, &ButtonsModel::requestRefresh);
         } else if (b.action == QLatin1String("toggle-power-saver")) {
-            const QString now = powerProfile();
+            const QString now = m_powerProfile;
             if (now == QLatin1String("power-saver")) {
                 setPowerProfile(m_profileBeforeSaving.isEmpty()
                                     ? QStringLiteral("balanced")

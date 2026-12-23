@@ -38,8 +38,16 @@
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QThread>
 #include <QProcess>
+
+#ifdef Q_OS_LINUX
+#include <errno.h>
+#include <poll.h>
+#include <sys/inotify.h>
+#include <unistd.h>
+#endif
 #include <QStandardPaths>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -139,6 +147,31 @@ int main(int argc, char *argv[])
             QElapsedTimer waited;
             waited.start();
             bool announced = false;
+            /* Wake on the directory event that creates the socket instead of
+               sleeping a fixed 250ms between checks. The poll timeout is an
+               exponential backoff fallback for filesystems or kernels where
+               inotify is unavailable or misses the event. */
+            int inotifyFd = -1;
+#ifdef Q_OS_LINUX
+            inotifyFd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+            if (inotifyFd >= 0) {
+                const QByteArray dirPath = QFile::encodeName(runtimeDir);
+                if (inotify_add_watch(inotifyFd, dirPath.constData(),
+                                      IN_CREATE | IN_MOVED_TO | IN_ATTRIB) < 0) {
+                    ::close(inotifyFd);
+                    inotifyFd = -1;
+                }
+            }
+#endif
+            auto closeInotify = [&inotifyFd]() {
+#ifdef Q_OS_LINUX
+                if (inotifyFd >= 0) {
+                    ::close(inotifyFd);
+                    inotifyFd = -1;
+                }
+#endif
+            };
+            int pollDelayMs = 50;
             while (true) {
                 const QStringList sockets =
                     QDir(runtimeDir).entryList({QStringLiteral("wayland-*")},
@@ -156,9 +189,12 @@ int main(int argc, char *argv[])
                     qputenv("WAYLAND_DISPLAY", found.toLocal8Bit());
                     qWarning("glassosd: WAYLAND_DISPLAY was not set; using %s found in "
                              "XDG_RUNTIME_DIR", qUtf8Printable(found));
+                    closeInotify();
                     break;
                 }
-                if (waited.hasExpired(10000)) {
+                const qint64 remaining = 10000 - waited.elapsed();
+                if (remaining <= 0) {
+                    closeInotify();
                     break;
                 }
                 if (!announced) {
@@ -166,7 +202,36 @@ int main(int argc, char *argv[])
                              "for the compositor");
                     announced = true;
                 }
-                QThread::msleep(250);
+                const int waitMs = static_cast<int>(
+                    qMin<qint64>(pollDelayMs, remaining));
+                bool wokeOnEvent = false;
+#ifdef Q_OS_LINUX
+                if (inotifyFd >= 0) {
+                    struct pollfd pfd;
+                    pfd.fd = inotifyFd;
+                    pfd.events = POLLIN;
+                    pfd.revents = 0;
+                    const int rc = ::poll(&pfd, 1, waitMs);
+                    if (rc > 0) {
+                        char buf[4096]
+                            __attribute__((aligned(__alignof__(struct inotify_event))));
+                        while (::read(inotifyFd, buf, sizeof(buf)) > 0) {
+                        }
+                        wokeOnEvent = true;
+                    } else if (rc < 0 && errno != EINTR) {
+                        /* inotify stopped working; fall back to polling. */
+                        closeInotify();
+                    }
+                } else
+#endif
+                {
+                    QThread::msleep(static_cast<unsigned long>(waitMs));
+                }
+                if (wokeOnEvent) {
+                    pollDelayMs = 50;
+                } else {
+                    pollDelayMs = qMin(pollDelayMs * 2, 500);
+                }
             }
         }
     }
@@ -381,15 +446,16 @@ int main(int argc, char *argv[])
         sounds->setOsdSound(g.readEntry("OsdSound", QString()).trimmed());
     };
     applySoundSettings();
+    /* Sound settings are cached in SoundPlayer and refreshed only when
+       [Sounds] (or an unknown/empty group) changes, so the play path no longer
+       re-reads KConfig on every notification and OSD. */
     QObject::connect(notifications, &NotificationModel::soundWanted,
-                     sounds, [sounds, applySoundSettings](const QString &name) {
-                         applySoundSettings();
+                     sounds, [sounds](const QString &name) {
                          sounds->playNotification(name);
                      });
 
     QObject::connect(model, &OsdModel::soundWanted,
-                     sounds, [sounds, applySoundSettings](const QString &name) {
-                         applySoundSettings();
+                     sounds, [sounds](const QString &name) {
                          sounds->playOsd(name);
                      });
 
@@ -484,48 +550,67 @@ int main(int argc, char *argv[])
     KConfigWatcher::Ptr watcher = KConfigWatcher::create(cfg);
     QObject::connect(watcher.get(), &KConfigWatcher::configChanged, &app,
                      [=, &engine](const KConfigGroup &group, const QByteArrayList &) mutable {
-                         applySettings();
+                         /* Route by group name before refreshing anything, so a
+                            write to an unrelated group does not re-read every
+                            settings section or reload the theme. Empty or
+                            unrecognised group names still take the full path,
+                            so a caller we have not thought of gets the old
+                            behaviour rather than a stale value. */
+                         const QString changed = group.name();
+                         const bool knownGroup =
+                             changed == QLatin1String("Notifications")
+                             || changed == QLatin1String("Appearance")
+                             || changed == QLatin1String("Sounds")
+                             || changed.startsWith(QLatin1String("Rule "))
+                             || changed.startsWith(QLatin1String("Focus "));
+                         const bool fullRefresh = changed.isEmpty() || !knownGroup;
+                         const bool notificationsChanged =
+                             fullRefresh || changed == QLatin1String("Notifications");
+                         const bool appearanceChanged =
+                             fullRefresh || changed == QLatin1String("Appearance");
+                         const bool soundsChanged =
+                             fullRefresh || changed == QLatin1String("Sounds");
+                         const bool rulesChanged =
+                             fullRefresh || changed == QLatin1String("Notifications")
+                             || changed.startsWith(QLatin1String("Rule "))
+                             || changed.startsWith(QLatin1String("Focus "));
+
+                         /* Reparse once here for the branches that do not go
+                            through applySettings(). */
+                         cfg->reparseConfiguration();
+                         if (notificationsChanged) {
+                             applySettings();
 #ifdef GLASSOSD_LIVE_LANGUAGE_SWITCH
-                         if (applyLanguage(KConfigGroup(cfg, QStringLiteral("Notifications"))
-                                               .readEntry("Language", QStringLiteral("system")))) {
-                             engine.retranslate();
-                         }
+                             if (applyLanguage(KConfigGroup(cfg, QStringLiteral("Notifications"))
+                                                   .readEntry("Language", QStringLiteral("system")))) {
+                                 engine.retranslate();
+                             }
 #endif
-                         history->setNewestFirst(
-                             KConfigGroup(cfg, QStringLiteral("Notifications"))
-                                 .readEntry("NewestFirst", true));
-                         appearance->reload();
+                             history->setNewestFirst(
+                                 KConfigGroup(cfg, QStringLiteral("Notifications"))
+                                     .readEntry("NewestFirst", true));
+                             busy->setEnabled(KConfigGroup(cfg, QStringLiteral("Notifications"))
+                                                  .readEntry("QuietWhileBusy", false));
+                             notifications->setLockPrivacyDefault(
+                                 lockPolicy(KConfigGroup(cfg, QStringLiteral("Notifications"))
+                                                .readEntry("LockscreenPrivacy", QString())));
+                         }
                          /* ThemeFile lives in the same config, and Theme's own
                             file watcher only knows about the file it already
-                            loaded — switching themes has to come through here.
-
-                            Only when the group that changed could contain it,
-                            though. This fired for every write to any group, so
-                            setting an unrelated key re-read and re-parsed the
-                            theme file: measured at 37 theme reloads across 40
-                            commands, none of which touched a theme. Unknown or
-                            empty group names still reload, so a caller we have
-                            not thought of gets the old behaviour rather than a
-                            stale theme. */
-                         const QString changed = group.name();
-                         if (changed.isEmpty()
-                             || changed == QLatin1String("Appearance")) {
+                            loaded — switching themes has to come through here. */
+                         if (appearanceChanged) {
+                             appearance->reload();
                              theme->reload();
                          }
-                         /* Likewise: rules live in their own groups, and the
-                            active mode is Notifications/Focus. */
-                         if (changed.isEmpty()
-                             || changed == QLatin1String("Notifications")
-                             || changed.startsWith(QLatin1String("Rule "))
-                             || changed.startsWith(QLatin1String("Focus "))) {
+                         if (soundsChanged) {
+                             applySoundSettings();
+                         }
+                         /* Rules live in their own groups, and the active mode
+                            is Notifications/Focus. */
+                         if (rulesChanged) {
                              server->loadRules(cfg);
                              history->reloadRules();
                          }
-                         busy->setEnabled(KConfigGroup(cfg, QStringLiteral("Notifications"))
-                                              .readEntry("QuietWhileBusy", false));
-                         notifications->setLockPrivacyDefault(
-                             lockPolicy(KConfigGroup(cfg, QStringLiteral("Notifications"))
-                                            .readEntry("LockscreenPrivacy", QString())));
                      });
     const bool notificationsWanted = modules->notifications() && notifyCfg.readEntry("Enabled", true);
     const bool serving = notificationsWanted && server->start();

@@ -41,7 +41,6 @@ NotificationModel::NotificationModel(QObject *parent)
     connect(this, &QAbstractItemModel::rowsRemoved, this, announceLive);
     connect(this, &QAbstractItemModel::modelReset, this, announceLive);
     connect(this, &QAbstractItemModel::dataChanged, this, announceLive);
-    m_tick.start();
 
     auto *kit = KIdleTime::instance();
     connect(kit, &KIdleTime::timeoutReached, this, [this](int id, int) {
@@ -767,6 +766,19 @@ void NotificationModel::update()
     if (m_waiting.size() != m_lastHiddenCount) {
         m_lastHiddenCount = m_waiting.size();
         Q_EMIT hiddenCountChanged();
+    }
+    syncTickTimer();
+}
+
+void NotificationModel::syncTickTimer()
+{
+    /* Nothing on screen and nothing queued means nothing can expire; keeping
+       the 250ms timer running there only wakes an idle daemon. */
+    const bool wanted = !m_displayed.isEmpty() || !m_waiting.isEmpty();
+    if (wanted && !m_tick.isActive()) {
+        m_tick.start();
+    } else if (!wanted && m_tick.isActive()) {
+        m_tick.stop();
     }
 }
 

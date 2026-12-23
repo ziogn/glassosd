@@ -107,6 +107,7 @@ public:
 
 private:
     bool haveBackend() const;
+    QString resolvePlayerExe() const;
     void playVolumeChange();
     /* Cut off the previous volume sound before the next one starts, so two
        adjustments close together can never overlap. */
@@ -122,4 +123,5 @@ private:
     QTimer m_volumeTrailing;
     QElapsedTimer m_clock;
     qint64 m_volumePid = 0;
+    QString m_playerExe;
 };

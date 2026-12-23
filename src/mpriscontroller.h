@@ -13,9 +13,12 @@
 #pragma once
 
 #include <QDBusServiceWatcher>
+#include <QHash>
 #include <QObject>
 #include <QQmlEngine>
 #include <QString>
+#include <QStringList>
+#include <QVariant>
 
 class QDBusInterface;
 
@@ -50,19 +53,45 @@ Q_SIGNALS:
     void changed();
 
 private Q_SLOTS:
-    /* Connected by name from the PropertiesChanged signal, so it has to be a
-       real slot rather than a plain member. */
+    /* Asks the active player for its current state. Never blocks: every
+       property is fetched with QDBusPendingCallWatcher. */
     void refresh();
+    void onPlayerPropertiesChanged(const QString &service, const QString &interface,
+                                   const QVariantMap &properties,
+                                   const QStringList &invalidated);
 
 private:
-    void findPlayer();
     void call(const QString &method);
+    void requestPlayerList();
+    void addPlayer(const QString &service);
+    void removePlayer(const QString &service);
+    void updateActivePlayer();
+    void queryPlaybackStatus(const QString &service);
+    void requestStatus();
+    void requestMetadata();
+    void requestIdentity();
+    void applyMetadata(const QVariant &raw);
+    void applyPlaybackStatus(const QString &service, const QString &status);
+    void clearState();
 
     QDBusServiceWatcher m_watcher;
     QString m_service;
+    /* Known player names, maintained incrementally from the service watcher
+       plus one asynchronous initial ListNames scan. */
+    QStringList m_players;
+    /* Per-player PropertiesChanged receivers, keyed by service name. */
+    QHash<QString, QObject *> m_propertyWatchers;
+    /* Last seen PlaybackStatus per player, used to prefer a player that is
+       actually playing without asking the bus synchronously. */
+    QHash<QString, QString> m_playback;
+    QHash<QString, quint64> m_playbackSeq;
     QString m_title;
     QString m_artist;
     QString m_artUrl;
     QString m_identity;
     bool m_playing = false;
+    quint64 m_seq = 0;
+    quint64 m_statusSeq = 0;
+    quint64 m_metadataSeq = 0;
+    quint64 m_identitySeq = 0;
 };

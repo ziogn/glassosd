@@ -9,7 +9,9 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QProcess>
+#include <QPointer>
 #include <QSettings>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -39,6 +41,12 @@ void sortByName(QVariantList &list)
 AppCatalog::AppCatalog(QObject *parent)
     : QObject(parent)
 {
+    m_systemctlTimeout.setSingleShot(true);
+    connect(&m_systemctlTimeout, &QTimer::timeout, this, [this] {
+        if (m_systemctl && m_refreshing) {
+            m_systemctl->kill();
+        }
+    });
 }
 
 void AppCatalog::setRefreshing(bool refreshing)
@@ -59,7 +67,12 @@ void AppCatalog::reload()
     m_services = m_desktopServices;
     Q_EMIT changed();
 
+    m_systemctlTimeout.stop();
     if (m_systemctl) {
+        m_systemctl->disconnect(this);
+        if (m_systemctl->state() != QProcess::NotRunning) {
+            m_systemctl->kill();
+        }
         m_systemctl->deleteLater();
         m_systemctl = nullptr;
     }
@@ -69,49 +82,50 @@ void AppCatalog::reload()
     m_systemctl->setArguments({QStringLiteral("--user"), QStringLiteral("list-units"),
                                QStringLiteral("--type=service"), QStringLiteral("--state=running"),
                                QStringLiteral("--no-legend"), QStringLiteral("--plain")});
-    connect(m_systemctl, &QProcess::finished, this, [this](int, QProcess::ExitStatus) {
-        finishSystemdScan();
+    QPointer<QProcess> process(m_systemctl);
+    connect(m_systemctl, &QProcess::finished, this, [this, process](int, QProcess::ExitStatus) {
+        if (process && process == m_systemctl) {
+            finishSystemdScan(process);
+        }
     });
-    connect(m_systemctl, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
-        finishSystemdScan();
+    connect(m_systemctl, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError) {
+        if (process && process == m_systemctl) {
+            finishSystemdScan(process);
+        }
     });
     setRefreshing(true);
     m_systemctl->start();
     /* Do not let a missing or wedged systemctl keep the page spinner alive. */
-    QTimer::singleShot(2000, this, [this]() {
-        if (m_systemctl && m_refreshing) {
-            m_systemctl->kill();
-        }
-    });
+    m_systemctlTimeout.start(2000);
 }
 
-void AppCatalog::finishSystemdScan()
+void AppCatalog::finishSystemdScan(QProcess *process)
 {
-    if (!m_systemctl) {
+    if (!process || process != m_systemctl) {
         return;
     }
-    const QString output = QString::fromLocal8Bit(m_systemctl->readAllStandardOutput());
+    m_systemctlTimeout.stop();
+    const QString output = QString::fromLocal8Bit(process->readAllStandardOutput());
     QVariantList services = m_desktopServices;
+    QSet<QString> seenIds;
+    seenIds.reserve(m_desktopServices.size());
+    for (const QVariant &existing : std::as_const(m_desktopServices)) {
+        seenIds.insert(existing.toMap().value(QStringLiteral("id")).toString());
+    }
     const QVariantList units = parseSystemctlUnits(output);
     for (const QVariant &v : units) {
         const QVariantMap unit = v.toMap();
         const QString unitName = unit.value(QStringLiteral("id")).toString();
         /* A running service that already has a NoDisplay desktop entry is one
            component, not two rows: skip the unit when its id matches. */
-        bool duplicate = false;
-        for (const QVariant &existing : m_desktopServices) {
-            if (existing.toMap().value(QStringLiteral("id")).toString() == unitName) {
-                duplicate = true;
-                break;
-            }
-        }
-        if (!duplicate) {
+        if (!seenIds.contains(unitName)) {
+            seenIds.insert(unitName);
             services.append(unit);
         }
     }
     sortByName(services);
     m_services = services;
-    m_systemctl->deleteLater();
+    process->deleteLater();
     m_systemctl = nullptr;
     setRefreshing(false);
     Q_EMIT changed();

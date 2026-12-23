@@ -1107,7 +1107,7 @@ Item {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: "Theme"
+                                        text: i18n("Theme")
                                         color: Style.foregroundDim
                                         font.family: Style.fontFamily
                                         font.pointSize: Style.fontSize - 3
@@ -1224,7 +1224,7 @@ Item {
 
                                             Text {
                                                 Layout.fillWidth: true
-                                                text: "ThemeFile"
+                                                text: i18n("ThemeFile")
                                                 color: Style.foregroundDim
                                                 font.family: Style.fontFamily
                                                 font.pointSize: Style.fontSize - 3
@@ -1395,7 +1395,7 @@ Item {
 
                                             Text {
                                                 Layout.fillWidth: true
-                                                text: "AccentColor"
+                                                text: i18n("AccentColor")
                                                 color: Style.foregroundDim
                                                 font.family: Style.fontFamily
                                                 font.pointSize: Style.fontSize - 3

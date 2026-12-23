@@ -153,6 +153,11 @@ Q_SIGNALS:
 
 private:
     void rebuild();
+    /* Applies m_search to the visible rows. Called from the debounce timer,
+       or directly when there is no event loop to deliver a timer on. */
+    void applySearch();
+    /* Replaces just one group's rows after a collapse/expand toggle. */
+    void rebuildGroup(const QString &key);
 
     QList<Notification> m_all;      // newest first
     struct Row {
@@ -164,9 +169,15 @@ private:
         bool collapsed = false;
         Notification entry;
     };
+    void appendGroupRows(QList<Row> &rows, const QString &key,
+                         const QList<Notification> &items) const;
     QList<Row> m_rows;
     QString m_filter;
     QString m_search;
+    /* The search the rows were last filtered with. Debouncing lets m_search
+       move ahead of this while the user is still typing. */
+    QString m_appliedSearch;
+    QTimer m_searchTimer;
     int m_matchCount = 0;
     bool matchesSearch(const Notification &n) const;
     QString m_filterLabel;

@@ -14,10 +14,16 @@
 */
 #pragma once
 
+#include <QCache>
 #include <QDir>
+#include <QGuiApplication>
 #include <QIcon>
 #include <QImageReader>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QPixmap>
 #include <QQuickImageProvider>
+#include <QScreen>
 #include <QSet>
 #include <QUrl>
 
@@ -27,10 +33,44 @@ public:
     IconProvider()
         : QQuickImageProvider(QQuickImageProvider::Pixmap)
     {
+        /* History lists and panels ask for the same handful of icons over and
+           over; 200 entries is plenty for a session without letting app icons
+           from a long backlog grow without bound. */
+        m_cache.setMaxCost(200);
     }
 
     QPixmap requestPixmap(const QString &id, QSize *size, const QSize &requested) override
     {
+        /* requestPixmap can be reached from Qt Quick's image reader thread as
+           well as the GUI thread, and the cache is shared between requests. */
+        QMutexLocker locker(&m_mutex);
+
+        /* Theme and scale changes invalidate every rendered icon: the same id
+           can resolve to a different drawing, or to a different raster size.
+           requested is already in device pixels, but folding the primary
+           screen's DPR into the epoch also drops the old rasterisations when
+           the scale changes without a re-request. IconStyle switches what QML
+           asks for (own glyphs bypass this provider; theme names differ), so
+           the id part of the key covers that case. */
+        QScreen *screen = QGuiApplication::primaryScreen();
+        const qreal dpr = screen ? screen->devicePixelRatio() : 1.0;
+        const QString epoch = QIcon::themeName() + QLatin1Char('\x1f')
+            + QIcon::fallbackThemeName() + QLatin1Char('\x1f')
+            + QString::number(dpr, 'f', 2);
+        if (epoch != m_cacheEpoch) {
+            m_cache.clear();
+            m_cacheEpoch = epoch;
+        }
+        const QString cacheKey = id + QLatin1Char('\x1f')
+            + QString::number(requested.width()) + QLatin1Char('x')
+            + QString::number(requested.height());
+        if (const QPixmap *cached = m_cache.object(cacheKey)) {
+            if (size) {
+                *size = cached->size();
+            }
+            return *cached;
+        }
+
         /* Every step of the chain, because each one has been the answer at
            least once and a missing icon is silent otherwise.
 
@@ -115,6 +155,14 @@ public:
         if (size) {
             *size = pm.size();
         }
+        if (!pm.isNull()) {
+            m_cache.insert(cacheKey, new QPixmap(pm));
+        }
         return pm;
     }
+
+private:
+    QCache<QString, QPixmap> m_cache;
+    QString m_cacheEpoch;
+    QMutex m_mutex;
 };

@@ -8,6 +8,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 
 /* Application management's list source: visible .desktop applications,
@@ -84,6 +85,52 @@ private Q_SLOTS:
         QCOMPARE(units.at(1).toMap().value("name").toString(), QStringLiteral("PipeWire Multimedia Service"));
         QCOMPARE(units.at(2).toMap().value("id").toString(), QStringLiteral("user@1000"));
         QCOMPARE(units.at(2).toMap().value("name").toString(), QStringLiteral("User Manager"));
+    }
+
+    /* Reloading while the previous systemctl is still running must not let the
+       old process's finish callback swallow the new process's output. */
+    void reloadIgnoresThePreviousSystemctlProcess()
+    {
+        QTemporaryDir bin;
+        QVERIFY(bin.isValid());
+        const QString counter = bin.path() + QStringLiteral("/count");
+        const QString script = bin.path() + QStringLiteral("/systemctl");
+        QFile f(script);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        const QByteArray body = QByteArrayLiteral(
+            "#!/bin/sh\n"
+            "n=$(cat '" ) + counter.toUtf8() + QByteArrayLiteral("' 2>/dev/null || echo 0)\n"
+            "n=$((n+1))\n"
+            "echo \"$n\" > '") + counter.toUtf8() + QByteArrayLiteral("'\n"
+            "if [ \"$n\" -eq 1 ]; then\n"
+            "  sleep 1\n"
+            "  echo 'first.service loaded active running First'\n"
+            "else\n"
+            "  sleep 0.2\n"
+            "  echo 'second.service loaded active running Second'\n"
+            "fi\n");
+        QCOMPARE(f.write(body), body.size());
+        f.close();
+        QVERIFY(QFile::setPermissions(script, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                                  | QFileDevice::ExeOwner));
+
+        const QByteArray oldPath = qgetenv("PATH");
+        auto restorePath = qScopeGuard([oldPath] { qputenv("PATH", oldPath); });
+        qputenv("PATH", QFile::encodeName(bin.path()) + ':' + oldPath);
+
+        AppCatalog catalog;
+        catalog.reload();
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(counter), 2000);
+        catalog.reload();
+        QVERIFY(catalog.refreshing());
+        QTRY_VERIFY_WITH_TIMEOUT(!catalog.refreshing(), 2000);
+
+        QStringList ids;
+        for (const QVariant &v : catalog.services()) {
+            ids.append(v.toMap().value(QStringLiteral("id")).toString());
+        }
+        QVERIFY2(ids.contains(QStringLiteral("second")), qPrintable(ids.join(QLatin1Char(','))));
+        QVERIFY2(!ids.contains(QStringLiteral("first")), qPrintable(ids.join(QLatin1Char(','))));
     }
 };
 

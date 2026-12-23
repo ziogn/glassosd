@@ -36,6 +36,9 @@
 
 class NotificationModel;
 class HistoryModel;
+class QDBusInterface;
+class QProcess;
+class QTimer;
 
 struct QuickButton {
     QString name;
@@ -93,15 +96,23 @@ Q_SIGNALS:
 
 private:
     void runCommand(const QString &command) const;
-    /* Read straight off nmcli/rfkill each time the grid asks. Cheap enough —
-       the panel is closed almost always, and a cached value would be wrong
-       whenever the state changed anywhere else, which for a radio is most of
-       the time. */
-    static bool wifiOn();
-    static bool bluetoothOn();
-    static QString powerProfile();
-    static void setPowerProfile(const QString &profile);
-    static QString readProcess(const QString &program, const QStringList &args);
+
+    /* data(ActiveRole) only ever reports the cached state below: nmcli and
+       rfkill are queried in the background (QProcess, never waited on), and
+       the power profile is read asynchronously and tracked through its
+       PropertiesChanged signal. A failed query leaves the last known value
+       in place; an unknown state starts out as off. */
+    QDBusInterface *ensureProfilesInterface();
+    void requestRefresh();
+    void refreshWifi();
+    void refreshBluetooth();
+    void refreshPowerProfile();
+    void setPowerProfile(const QString &profile);
+    void applyPowerProfile(const QString &profile);
+    void emitActiveChanged();
+    Q_SLOT void onPowerProfilesPropertiesChanged(const QString &interface,
+                                                 const QVariantMap &changed,
+                                                 const QStringList &invalidated);
 
     KSharedConfig::Ptr m_config;
     std::vector<QuickButton> m_buttons;
@@ -112,6 +123,17 @@ private:
        lifetime only; on a fresh start there is nothing to restore and
        "balanced" is the safe answer. */
     mutable QString m_profileBeforeSaving;
+    QDBusInterface *m_profiles = nullptr;
+    QProcess *m_wifiProcess = nullptr;
+    QProcess *m_btProcess = nullptr;
+    QTimer *m_refreshTimer = nullptr;
+    bool m_wifiOn = false;
+    bool m_btOn = false;
+    QString m_powerProfile;
+    bool m_needWifi = false;
+    bool m_needBluetooth = false;
+    bool m_needPowerProfile = false;
+    quint64 m_powerSeq = 0;
     NotificationModel *m_notifications = nullptr;
     HistoryModel *m_history = nullptr;
 };

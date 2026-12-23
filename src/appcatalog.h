@@ -24,6 +24,7 @@
 #include <QList>
 #include <QObject>
 #include <QQmlEngine>
+#include <QTimer>
 #include <QVariantList>
 
 class QProcess;
@@ -63,11 +64,12 @@ Q_SIGNALS:
 
 private:
     void setRefreshing(bool refreshing);
-    void finishSystemdScan();
+    void finishSystemdScan(QProcess *process);
 
     QVariantList m_applications;
     QVariantList m_services;
     QVariantList m_desktopServices;
     bool m_refreshing = false;
     QProcess *m_systemctl = nullptr;
+    QTimer m_systemctlTimeout;
 };

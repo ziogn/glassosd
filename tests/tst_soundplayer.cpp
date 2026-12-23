@@ -14,6 +14,10 @@
 #include "soundplayer.h"
 #include "testenv.h"
 
+#include <QFile>
+#include <QScopeGuard>
+#include <QTemporaryDir>
+
 class TestSoundPlayer : public QObject
 {
     Q_OBJECT
@@ -225,6 +229,56 @@ private Q_SLOTS:
         SoundPlayer p;
         QVERIFY(p.notificationsEnabled());
         QVERIFY(!p.osdEnabled());
+    }
+
+    /* The player binary is resolved once and reused, so changing PATH after
+       the first sound does not send later sounds to a different executable. */
+    void playerPathIsResolvedOnce()
+    {
+        QTemporaryDir dir1;
+        QTemporaryDir dir2;
+        QTemporaryDir logDir;
+        QVERIFY(dir1.isValid() && dir2.isValid() && logDir.isValid());
+        const QString log = logDir.path() + QStringLiteral("/calls");
+
+        auto writePlayer = [&](const QString &dir, const QByteArray &marker) {
+            const QString path = dir + QStringLiteral("/canberra-gtk-play");
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                return false;
+            }
+            const QByteArray script = QByteArrayLiteral("#!/bin/sh\necho '") + marker
+                + QByteArrayLiteral("' >> '") + log.toUtf8() + QByteArrayLiteral("'\n");
+            if (f.write(script) != script.size()) {
+                return false;
+            }
+            f.close();
+            return QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                                   | QFileDevice::ExeOwner);
+        };
+        QVERIFY(writePlayer(dir1.path(), QByteArrayLiteral("first")));
+        QVERIFY(writePlayer(dir2.path(), QByteArrayLiteral("second")));
+
+        const QByteArray oldPath = qgetenv("PATH");
+        auto restorePath = qScopeGuard([oldPath] { qputenv("PATH", oldPath); });
+        qputenv("PATH", QFile::encodeName(dir1.path()) + ':' + oldPath);
+
+        SoundPlayer p;
+        QVERIFY(p.play(QStringLiteral("message")) > 0);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(log), 2000);
+
+        qputenv("PATH", QFile::encodeName(dir2.path()) + ':' + oldPath);
+        QVERIFY(p.play(QStringLiteral("message")) > 0);
+
+        auto readLog = [&] {
+            QFile f(log);
+            if (!f.open(QIODevice::ReadOnly)) {
+                return QByteArray();
+            }
+            return f.readAll();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(readLog().count('\n'), 2, 2000);
+        QCOMPARE(readLog(), QByteArrayLiteral("first\nfirst\n"));
     }
 };
 

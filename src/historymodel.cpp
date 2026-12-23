@@ -18,6 +18,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <QThread>
+
+#include <utility>
 
 HistoryModel::HistoryModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -28,6 +31,14 @@ HistoryModel::HistoryModel(QObject *parent)
     m_saveTimer.setInterval(1500);
     connect(&m_saveTimer, &QTimer::timeout, this, [this] {
         save();
+    });
+
+    /* Typing a search term should filter once the user pauses, not rebuild
+       the whole row list on every keystroke. */
+    m_searchTimer.setSingleShot(true);
+    m_searchTimer.setInterval(150);
+    connect(&m_searchTimer, &QTimer::timeout, this, [this] {
+        applySearch();
     });
 
     /* Capacity before load, and read here rather than waited for.
@@ -312,15 +323,15 @@ ImageData HistoryModel::imageFor(uint id) const
 
 bool HistoryModel::matchesSearch(const Notification &n) const
 {
-    if (m_search.isEmpty()) {
+    if (m_appliedSearch.isEmpty()) {
         return true;
     }
     /* App, summary and body — the three things somebody actually remembers
        about a notification they are trying to find again. Case-insensitive
        because nobody recalls the capitalisation of a subject line. */
-    return n.appName.contains(m_search, Qt::CaseInsensitive)
-        || n.summary.contains(m_search, Qt::CaseInsensitive)
-        || n.body.contains(m_search, Qt::CaseInsensitive);
+    return n.appName.contains(m_appliedSearch, Qt::CaseInsensitive)
+        || n.summary.contains(m_appliedSearch, Qt::CaseInsensitive)
+        || n.body.contains(m_appliedSearch, Qt::CaseInsensitive);
 }
 
 void HistoryModel::setSearch(const QString &text)
@@ -336,6 +347,21 @@ void HistoryModel::setSearch(const QString &text)
     if (!m_search.isEmpty()) {
         m_filter.clear();
     }
+    /* Debounce only while an event loop is running. Without one a timer could
+       never fire, so synchronous callers (unit tests, one-shot tools) get the
+       result immediately instead of being left with stale rows. */
+    if (QThread::currentThread()->loopLevel() == 0) {
+        m_searchTimer.stop();
+        applySearch();
+    } else {
+        m_searchTimer.start();
+    }
+}
+
+void HistoryModel::applySearch()
+{
+    m_searchTimer.stop();
+    m_appliedSearch = m_search;
     rebuild();
 }
 
@@ -385,9 +411,16 @@ void HistoryModel::setPanelOpen(bool open)
         /* Reopening should show everything, not silently still be filtered to
            whichever app was drilled into last time, and not still showing a
            settings panel opened three drill-ins ago. */
-        setGroupFilter({});
+        m_searchTimer.stop();
+        const bool hadAppliedSearch = !m_appliedSearch.isEmpty();
         m_search.clear();
+        m_appliedSearch.clear();
         m_appSettingsVisible = false;
+        if (!m_filter.isEmpty()) {
+            setGroupFilter({});
+        } else if (hadAppliedSearch) {
+            rebuild();
+        }
 
         /* "Always collapsed" has to mean every time the panel opens, not just
            the first. Expanding one of these groups is a look inside, not a
@@ -414,19 +447,86 @@ void HistoryModel::setNewestFirst(bool on)
     rebuild();
 }
 
+void HistoryModel::appendGroupRows(QList<Row> &rows, const QString &key,
+                                   const QList<Notification> &items) const
+{
+    const bool collapsed = isCollapsed(key, items.first().appName, items.size());
+
+    /* The newest member of the group. items are in display order, which
+       is oldest-first when the newest is being shown at the bottom. */
+    const Notification &newest = m_newestFirst ? items.first() : items.last();
+
+    /* Occurrences, not rows. Since identical repeats collapse onto one
+       entry, a group can be a single row that stands for 156 arrivals, and
+       the two numbers stopped meaning the same thing. */
+    int occurrences = 0;
+    for (const Notification &it : items) {
+        occurrences += qMax(1, it.repeatCount);
+    }
+
+    /* A group of one gets no header. The header exists to say "these N
+       belong together and here is how to collapse them"; with a single
+       entry it says nothing the entry does not already say, and a column
+       of one-item headers is most of the panel's vertical space spent on
+       repeating each app's name directly above itself. The entry still
+       carries the app icon, so nothing is lost.
+
+       One arrival, though, not one row. A deduplicated row is a group of
+       one by row count while standing for many notifications, and dropping
+       its header left it looking like a member of whatever group happened
+       to be above it — a x156 battery warning reading as part of the app
+       listed overhead. If it represents more than one arrival it keeps its
+       header and its own name. */
+    if (items.size() == 1 && occurrences == 1) {
+        Row row;
+        row.groupKey = key;
+        row.entry = items.first();
+        rows.append(row);
+        return;
+    }
+
+    Row header;
+    header.header = true;
+    header.groupKey = key;
+    header.appName = newest.appName;          // same app throughout the group
+    header.icon = newest.appIcon;             // so a collapsed group is scannable
+    /* The number of notifications, which is what the user counts — not
+       the number of rows we chose to draw them in. */
+    header.count = occurrences;
+    header.collapsed = collapsed;
+    rows.append(header);
+
+    /* A collapsed group still shows its newest entry rather than nothing.
+       Hiding every entry turned the centre into a list of app names with
+       no content — a table of contents, not history. Showing the latest
+       one keeps a busy day readable without making a quiet one look
+       collapsed at all, which is what macOS does with a notification
+       stack. The header's count and chevron still reveal the rest. */
+    if (collapsed) {
+        Row row;
+        row.groupKey = key;
+        row.entry = newest;
+        rows.append(row);
+        return;
+    }
+    for (const Notification &n : items) {
+        Row row;
+        row.groupKey = key;
+        row.entry = n;
+        rows.append(row);
+    }
+}
+
 void HistoryModel::rebuild()
 {
-    beginResetModel();
-    m_rows.clear();
-
     /* Resolved here rather than when the filter is set: a filter can be
        applied before any matching notification exists, and the label would
        then stay empty forever. */
-    m_filterLabel.clear();
+    QString filterLabel;
     if (!m_filter.isEmpty()) {
         for (const Notification &n : std::as_const(m_all)) {
             if (n.groupKey() == m_filter) {
-                m_filterLabel = n.appName;
+                filterLabel = n.appName;
                 break;
             }
         }
@@ -434,10 +534,11 @@ void HistoryModel::rebuild()
 
     /* Groups are ordered by their most recent member, and members keep their
        own order, so the newest thing is always at the top whichever group it
-       belongs to. */
+       belongs to. Filtering happens once here, before the model reset, so
+       every notification is matched exactly once per rebuild. */
     QStringList order;
     QHash<QString, QList<Notification>> byGroup;
-    m_matchCount = 0;
+    int matchCount = 0;
     for (const Notification &n : std::as_const(m_all)) {
         if (!m_filter.isEmpty() && n.groupKey() != m_filter) {
             continue;
@@ -445,7 +546,7 @@ void HistoryModel::rebuild()
         if (!matchesSearch(n)) {
             continue;
         }
-        ++m_matchCount;
+        ++matchCount;
         const QString key = n.groupKey();
         if (!byGroup.contains(key)) {
             order.append(key);
@@ -465,75 +566,15 @@ void HistoryModel::rebuild()
         }
     }
 
+    QList<Row> rows;
     for (const QString &key : std::as_const(order)) {
-        const QList<Notification> &items = byGroup.value(key);
-        const bool collapsed = isCollapsed(key, items.first().appName, items.size());
-
-        /* The newest member of the group. items are in display order, which
-           is oldest-first when the newest is being shown at the bottom. */
-        const Notification &newest = m_newestFirst ? items.first() : items.last();
-
-        /* Occurrences, not rows. Since identical repeats collapse onto one
-           entry, a group can be a single row that stands for 156 arrivals, and
-           the two numbers stopped meaning the same thing. */
-        int occurrences = 0;
-        for (const Notification &it : items) {
-            occurrences += qMax(1, it.repeatCount);
-        }
-
-        /* A group of one gets no header. The header exists to say "these N
-           belong together and here is how to collapse them"; with a single
-           entry it says nothing the entry does not already say, and a column
-           of one-item headers is most of the panel's vertical space spent on
-           repeating each app's name directly above itself. The entry still
-           carries the app icon, so nothing is lost.
-
-           One arrival, though, not one row. A deduplicated row is a group of
-           one by row count while standing for many notifications, and dropping
-           its header left it looking like a member of whatever group happened
-           to be above it — a x156 battery warning reading as part of the app
-           listed overhead. If it represents more than one arrival it keeps its
-           header and its own name. */
-        if (items.size() == 1 && occurrences == 1) {
-            Row row;
-            row.groupKey = key;
-            row.entry = items.first();
-            m_rows.append(row);
-            continue;
-        }
-
-        Row header;
-        header.header = true;
-        header.groupKey = key;
-        header.appName = newest.appName;          // same app throughout the group
-        header.icon = newest.appIcon;             // so a collapsed group is scannable
-        /* The number of notifications, which is what the user counts — not
-           the number of rows we chose to draw them in. */
-        header.count = occurrences;
-        header.collapsed = collapsed;
-        m_rows.append(header);
-
-        /* A collapsed group still shows its newest entry rather than nothing.
-           Hiding every entry turned the centre into a list of app names with
-           no content — a table of contents, not history. Showing the latest
-           one keeps a busy day readable without making a quiet one look
-           collapsed at all, which is what macOS does with a notification
-           stack. The header's count and chevron still reveal the rest. */
-        if (collapsed) {
-            Row row;
-            row.groupKey = key;
-            row.entry = newest;
-            m_rows.append(row);
-            continue;
-        }
-        for (const Notification &n : items) {
-            Row row;
-            row.groupKey = key;
-            row.entry = n;
-            m_rows.append(row);
-        }
+        appendGroupRows(rows, key, byGroup.value(key));
     }
 
+    beginResetModel();
+    m_filterLabel = filterLabel;
+    m_matchCount = matchCount;
+    m_rows = std::move(rows);
     endResetModel();
     Q_EMIT changed();
     m_saveTimer.start();
@@ -624,7 +665,86 @@ void HistoryModel::toggleGroup(const QString &key)
         m_collapsed.insert(key);
         m_expanded.remove(key);
     }
-    rebuild();
+    /* Only this group's visible rows change, so keep the rest of the model
+       (and its delegates) in place instead of resetting everything. */
+    rebuildGroup(key);
+    Q_EMIT changed();
+    m_saveTimer.start();
+}
+
+void HistoryModel::rebuildGroup(const QString &key)
+{
+    int headerRow = -1;
+    for (int i = 0; i < m_rows.size(); ++i) {
+        if (m_rows.at(i).header && m_rows.at(i).groupKey == key) {
+            headerRow = i;
+            break;
+        }
+    }
+    /* A group of one has no header to toggle and its single row is the same
+       either way. */
+    if (headerRow < 0) {
+        return;
+    }
+
+    int end = headerRow + 1;
+    while (end < m_rows.size() && m_rows.at(end).groupKey == key) {
+        ++end;
+    }
+
+    QList<Notification> items;
+    for (const Notification &n : std::as_const(m_all)) {
+        if (!m_filter.isEmpty() && n.groupKey() != m_filter) {
+            continue;
+        }
+        if (!matchesSearch(n) || n.groupKey() != key) {
+            continue;
+        }
+        items.append(n);
+    }
+    if (items.isEmpty()) {
+        rebuild();
+        return;
+    }
+    if (!m_newestFirst) {
+        std::reverse(items.begin(), items.end());
+    }
+
+    QList<Row> groupRows;
+    appendGroupRows(groupRows, key, items);
+    if (groupRows.isEmpty() || !groupRows.first().header) {
+        rebuild();
+        return;
+    }
+
+    const Row newHeader = groupRows.first();
+    const QList<Row> newEntries = groupRows.mid(1);
+    const int oldEntryCount = end - headerRow - 1;
+    const int newEntryCount = newEntries.size();
+    const int prefix = qMin(oldEntryCount, newEntryCount);
+
+    m_rows[headerRow] = newHeader;
+    for (int i = 0; i < prefix; ++i) {
+        m_rows[headerRow + 1 + i] = newEntries.at(i);
+    }
+    Q_EMIT dataChanged(index(headerRow), index(headerRow));
+    if (prefix > 0) {
+        Q_EMIT dataChanged(index(headerRow + 1), index(headerRow + prefix));
+    }
+
+    if (newEntryCount > oldEntryCount) {
+        const int firstNew = headerRow + 1 + oldEntryCount;
+        beginInsertRows(QModelIndex(), firstNew, headerRow + newEntryCount);
+        for (int i = oldEntryCount; i < newEntryCount; ++i) {
+            m_rows.insert(headerRow + 1 + i, newEntries.at(i));
+        }
+        endInsertRows();
+    } else if (newEntryCount < oldEntryCount) {
+        const int firstGone = headerRow + 1 + newEntryCount;
+        beginRemoveRows(QModelIndex(), firstGone, end - 1);
+        m_rows.erase(m_rows.begin() + firstGone, m_rows.begin() + end);
+        endRemoveRows();
+    }
 }
 
 void HistoryModel::clearGroup(const QString &key)

@@ -184,6 +184,7 @@ Q_SIGNALS:
 private:
     void update();
     void expireTick();
+    void syncTickTimer();
     void finishClose(uint id);
     int indexOfDisplayed(uint id) const;
 

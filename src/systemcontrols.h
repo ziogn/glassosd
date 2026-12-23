@@ -20,7 +20,10 @@
 
 #include <QObject>
 #include <QQmlEngine>
+#include <QSet>
 #include <QTimer>
+
+#include <functional>
 
 class QProcess;
 
@@ -60,9 +63,15 @@ Q_SIGNALS:
     void changed();
 
 private:
-    QString run(const QString &cmd) const;
     void detect();
     void startSubscription();
+    void refreshVolume();
+    void refreshBrightness();
+    void queryBrightnessCurrent();
+    void runQuery(const QString &cmd, int timeoutMs,
+                  std::function<void(const QString &output, bool ok)> cb,
+                  bool cancelOnClose = true);
+    void cancelQueries();
 
     /* `pactl subscribe` streams a line whenever a sink or source changes, so
        the slider can follow a volume key instantly instead of waiting for the
@@ -71,6 +80,7 @@ private:
        to feel instant would mean spawning subprocesses several times a
        second for as long as the centre is open. */
     QProcess *m_subscription = nullptr;
+    QSet<QProcess *> m_queries;
 
     QTimer m_poll;
     QTimer m_debounce;
@@ -81,4 +91,12 @@ private:
     bool m_muted = false;
     bool m_volumeAvailable = false;
     bool m_brightnessAvailable = false;
+    bool m_polling = false;
+    bool m_volumeInFlight = false;
+    bool m_volumeDirty = false;
+    bool m_brightnessInFlight = false;
+    bool m_brightnessDirty = false;
+    /* `brightnessctl -m m` is a fixed hardware maximum: query it once and
+       cache it instead of spawning an extra process on every refresh. */
+    double m_brightnessMax = -1.0;
 };

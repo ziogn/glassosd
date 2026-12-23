@@ -29,7 +29,7 @@
 
 #include <QObject>
 
-class QDBusInterface;
+class QDBusError;
 
 class BusyWatcher : public QObject
 {
@@ -51,8 +51,11 @@ private Q_SLOTS:
 
 private:
     void setBusy(bool busy);
+    void logFailureLimited(const QDBusError &error);
 
-    QDBusInterface *m_iface = nullptr;
+    quint64 m_refreshSeq = 0;
+    qint64 m_lastFailureLogMs = 0;
+    int m_suppressedFailures = 0;
     bool m_busy = false;
     bool m_enabled = false;
 };

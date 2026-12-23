@@ -63,11 +63,20 @@ SoundPlayer::SoundPlayer(QObject *parent)
 
 bool SoundPlayer::haveBackend() const
 {
-    static const bool have =
-        !QStandardPaths::findExecutable(QStringLiteral("canberra-gtk-play")).isEmpty()
-        || !QStandardPaths::findExecutable(QStringLiteral("paplay")).isEmpty()
-        || !QStandardPaths::findExecutable(QStringLiteral("pw-play")).isEmpty();
-    return have;
+    return !m_playerExe.isEmpty();
+}
+
+QString SoundPlayer::resolvePlayerExe() const
+{
+    for (const QString &tool : {QStringLiteral("canberra-gtk-play"),
+                                QStringLiteral("paplay"),
+                                QStringLiteral("pw-play")}) {
+        const QString exe = QStandardPaths::findExecutable(tool);
+        if (!exe.isEmpty()) {
+            return exe;
+        }
+    }
+    return {};
 }
 
 QStringList SoundPlayer::playerArgs(const QString &tool, const QString &name, const QString &file)
@@ -100,7 +109,15 @@ QStringList SoundPlayer::playerArgs(const QString &tool, const QString &name, co
 
 qint64 SoundPlayer::play(const QString &name)
 {
-    if (name.isEmpty() || !haveBackend()) {
+    if (name.isEmpty()) {
+        return 0;
+    }
+    /* Resolved once and cached; an empty cache is retried so installing a
+       player while the daemon runs can still take effect. */
+    if (!haveBackend()) {
+        m_playerExe = resolvePlayerExe();
+    }
+    if (!haveBackend()) {
         return 0;
     }
 
@@ -114,9 +131,7 @@ qint64 SoundPlayer::play(const QString &name)
         file = QDir::homePath() + name.mid(1);
     }
 
-    const QString canberra =
-        QStandardPaths::findExecutable(QStringLiteral("canberra-gtk-play"));
-    if (!canberra.isEmpty()) {
+    if (m_playerExe.endsWith(QLatin1String("canberra-gtk-play"))) {
         if (!file.isEmpty()) {
             if (!QFileInfo::exists(file)) {
                 qWarning("glassosd: sound file not found: %s", qUtf8Printable(file));
@@ -124,7 +139,7 @@ qint64 SoundPlayer::play(const QString &name)
             }
         }
         qint64 pid = 0;
-        QProcess::startDetached(canberra, playerArgs(canberra, name, file), QString(), &pid);
+        QProcess::startDetached(m_playerExe, playerArgs(m_playerExe, name, file), QString(), &pid);
         return pid;
     }
 
@@ -138,15 +153,9 @@ qint64 SoundPlayer::play(const QString &name)
     if (!QFileInfo::exists(file)) {
         return 0;
     }
-    for (const QString &tool : {QStringLiteral("paplay"), QStringLiteral("pw-play")}) {
-        const QString exe = QStandardPaths::findExecutable(tool);
-        if (!exe.isEmpty()) {
-            qint64 pid = 0;
-            QProcess::startDetached(exe, playerArgs(exe, name, file), QString(), &pid);
-            return pid;
-        }
-    }
-    return 0;
+    qint64 pid = 0;
+    QProcess::startDetached(m_playerExe, playerArgs(m_playerExe, name, file), QString(), &pid);
+    return pid;
 }
 
 void SoundPlayer::playNotification(const QString &name)
