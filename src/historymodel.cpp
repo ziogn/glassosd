@@ -74,10 +74,15 @@ QString HistoryModel::storePath() const
 void HistoryModel::setCapacity(int n)
 {
     m_capacity = qMax(1, n);
+    bool trimmed = false;
     while (m_all.size() > m_capacity) {
         m_all.removeLast();
+        trimmed = true;
     }
     rebuild();
+    if (trimmed) {
+        scheduleSave();
+    }
 }
 
 void HistoryModel::load()
@@ -268,6 +273,7 @@ void HistoryModel::record(const Notification &n)
         if (m_all.at(i).id == n.id && m_all.at(i).appName == n.appName) {
             m_all[i] = n;
             rebuild();
+            scheduleSave();
             return;
         }
     }
@@ -300,6 +306,7 @@ void HistoryModel::record(const Notification &n)
             m_all.removeAt(i);
             m_all.prepend(merged);
             rebuild();
+            scheduleSave();
             return;
         }
     }
@@ -309,6 +316,7 @@ void HistoryModel::record(const Notification &n)
         m_all.removeLast();
     }
     rebuild();
+    scheduleSave();
 }
 
 ImageData HistoryModel::imageFor(uint id) const
@@ -416,23 +424,28 @@ void HistoryModel::setPanelOpen(bool open)
         m_search.clear();
         m_appliedSearch.clear();
         m_appSettingsVisible = false;
-        if (!m_filter.isEmpty()) {
-            setGroupFilter({});
-        } else if (hadAppliedSearch) {
-            rebuild();
-        }
 
         /* "Always collapsed" has to mean every time the panel opens, not just
            the first. Expanding one of these groups is a look inside, not a
            change of setting, so the expand is dropped on close. Groups without
            the rule keep their expand — there the user is overriding an
            automatic guess, and re-folding it each time would be a nuisance. */
+        bool expandedChanged = false;
         if (!m_alwaysCollapsed.isEmpty()) {
             for (const Notification &n : std::as_const(m_all)) {
                 if (m_alwaysCollapsed.contains(n.appName)) {
-                    m_expanded.remove(n.groupKey());
+                    expandedChanged |= m_expanded.remove(n.groupKey());
                 }
             }
+        }
+        /* Done before the rebuild below so the rows are built with the
+           dropped expands already gone; a panel with no filter or search
+           would otherwise skip the rebuild entirely and keep showing a group
+           that isCollapsed() now reports as collapsed. */
+        if (!m_filter.isEmpty()) {
+            setGroupFilter({});
+        } else if (hadAppliedSearch || expandedChanged) {
+            rebuild();
         }
     }
     Q_EMIT panelOpenChanged();
@@ -577,6 +590,10 @@ void HistoryModel::rebuild()
     m_rows = std::move(rows);
     endResetModel();
     Q_EMIT changed();
+}
+
+void HistoryModel::scheduleSave()
+{
     m_saveTimer.start();
 }
 
@@ -669,7 +686,6 @@ void HistoryModel::toggleGroup(const QString &key)
        (and its delegates) in place instead of resetting everything. */
     rebuildGroup(key);
     Q_EMIT changed();
-    m_saveTimer.start();
 }
 
 void HistoryModel::rebuildGroup(const QString &key)
@@ -749,12 +765,16 @@ void HistoryModel::rebuildGroup(const QString &key)
 
 void HistoryModel::clearGroup(const QString &key)
 {
+    const qsizetype before = m_all.size();
     m_all.removeIf([&key](const Notification &n) {
         return n.groupKey() == key;
     });
     m_collapsed.remove(key);
     m_expanded.remove(key);
     rebuild();
+    if (m_all.size() != before) {
+        scheduleSave();
+    }
 }
 
 void HistoryModel::removeAt(int row)
@@ -763,14 +783,19 @@ void HistoryModel::removeAt(int row)
         return;
     }
     const uint id = m_rows.at(row).entry.id;
+    const qsizetype before = m_all.size();
     m_all.removeIf([id](const Notification &n) {
         return n.id == id;
     });
     rebuild();
+    if (m_all.size() != before) {
+        scheduleSave();
+    }
 }
 
 void HistoryModel::clearAll()
 {
+    const qsizetype before = m_all.size();
     /* Clears what is on screen. With a filter active that means only the
        filtered app, which is what the button appears to promise. */
     if (m_filter.isEmpty()) {
@@ -781,4 +806,7 @@ void HistoryModel::clearAll()
         });
     }
     rebuild();
+    if (m_all.size() != before) {
+        scheduleSave();
+    }
 }

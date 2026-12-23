@@ -36,7 +36,6 @@
 
 class NotificationModel;
 class HistoryModel;
-class QDBusInterface;
 class QProcess;
 class QTimer;
 
@@ -91,6 +90,11 @@ public:
 
     void load();
 
+    /* Polling is driven by the notification centre's visibility: nmcli,
+       rfkill and the power-profile property query only run while someone is
+       looking at the grid. Opening the panel refreshes immediately. */
+    Q_INVOKABLE void setPolling(bool polling);
+
 Q_SIGNALS:
     void changed();
 
@@ -102,12 +106,15 @@ private:
        the power profile is read asynchronously and tracked through its
        PropertiesChanged signal. A failed query leaves the last known value
        in place; an unknown state starts out as off. */
-    QDBusInterface *ensureProfilesInterface();
     void requestRefresh();
     void refreshWifi();
     void refreshBluetooth();
     void refreshPowerProfile();
+    void issuePowerGet(int serviceIndex, bool triedOther);
+    void finishPowerGet();
     void setPowerProfile(const QString &profile);
+    void issuePowerSet(const QString &profile, quint64 seq, int serviceIndex,
+                       bool triedOther);
     void applyPowerProfile(const QString &profile);
     void emitActiveChanged();
     Q_SLOT void onPowerProfilesPropertiesChanged(const QString &interface,
@@ -123,17 +130,28 @@ private:
        lifetime only; on a fresh start there is nothing to restore and
        "balanced" is the safe answer. */
     mutable QString m_profileBeforeSaving;
-    QDBusInterface *m_profiles = nullptr;
     QProcess *m_wifiProcess = nullptr;
     QProcess *m_btProcess = nullptr;
     QTimer *m_refreshTimer = nullptr;
+    bool m_polling = false;
     bool m_wifiOn = false;
     bool m_btOn = false;
     QString m_powerProfile;
     bool m_needWifi = false;
     bool m_needBluetooth = false;
     bool m_needPowerProfile = false;
-    quint64 m_powerSeq = 0;
+    bool m_wifiDirty = false;
+    bool m_btDirty = false;
+    bool m_powerGetInFlight = false;
+    bool m_powerGetDirty = false;
+    /* Which of the two power-profile service names answered last; the other
+       is tried when a request against this one fails. */
+    int m_profilesServiceIndex = 0;
+    /* Get and Set have independent sequence numbers so a poll cannot
+       invalidate the reply of a user-initiated Set. */
+    quint64 m_powerGetSeq = 0;
+    quint64 m_powerSetSeq = 0;
     NotificationModel *m_notifications = nullptr;
     HistoryModel *m_history = nullptr;
+    QMetaObject::Connection m_dndConnection;
 };

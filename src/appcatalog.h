@@ -65,10 +65,17 @@ Q_SIGNALS:
 private:
     void setRefreshing(bool refreshing);
     void finishSystemdScan(QProcess *process);
+    void applyDesktopLists(const Lists &lists);
+    void rebuildServices();
 
     QVariantList m_applications;
     QVariantList m_services;
     QVariantList m_desktopServices;
+    QVariantList m_systemdUnits;
+    /* Incremented by each reload(); a desktop scan result is applied only when
+       it belongs to the newest reload, so a slow earlier scan cannot overwrite
+       a later one. */
+    quint64 m_scanSeq = 0;
     bool m_refreshing = false;
     QProcess *m_systemctl = nullptr;
     QTimer m_systemctlTimeout;

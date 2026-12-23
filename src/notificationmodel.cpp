@@ -50,6 +50,7 @@ NotificationModel::NotificationModel(QObject *parent)
         m_userIdle = true;
         qWarning("glassosd: session went idle (threshold %d ms) - holding expiry", m_idleThresholdMs);
         KIdleTime::instance()->catchNextResumeEvent();
+        syncTickTimer();
     });
     connect(kit, &KIdleTime::resumingFromIdle, this, [this] {
         if (!m_userIdle) {
@@ -63,6 +64,7 @@ NotificationModel::NotificationModel(QObject *parent)
         for (Notification &n : m_displayed) {
             n.displayedAt = now;
         }
+        syncTickTimer();
     });
 }
 
@@ -333,6 +335,19 @@ bool NotificationModel::coalesce(const Notification &n)
     const QString key = n.groupKey();
     const QDateTime now = QDateTime::currentDateTimeUtc();
 
+    /* The tick timer cleans this map while it runs, but it is now stopped
+       whenever nothing can expire. Sweep here too so quiet groups do not
+       accumulate keys for the whole session when only non-expiring cards are
+       on screen. */
+    if (m_recentByGroup.size() > 64) {
+        for (auto it = m_recentByGroup.begin(); it != m_recentByGroup.end();) {
+            it.value().removeIf([&](const QDateTime &t) {
+                return t.msecsTo(now) > m_coalesceWindowMs;
+            });
+            it = it.value().isEmpty() ? m_recentByGroup.erase(it) : std::next(it);
+        }
+    }
+
     QList<QDateTime> &times = m_recentByGroup[key];
     times.removeIf([&](const QDateTime &t) {
         return t.msecsTo(now) > m_coalesceWindowMs;
@@ -510,6 +525,7 @@ bool NotificationModel::closeId(uint id, uint reason)
         const QModelIndex ix = index(row, 0);
         Q_EMIT dataChanged(ix, ix, {ClosingRole});
         QTimer::singleShot(m_exitMs, this, [this, id] { finishClose(id); });
+        syncTickTimer();
         return true;
     }
     for (int i = 0; i < m_waiting.size(); ++i) {
@@ -578,6 +594,7 @@ void NotificationModel::setHoverPause(bool on)
         }
         m_hovered.clear();
     }
+    syncTickTimer();
 }
 
 void NotificationModel::setHovered(uint id, bool hovered)
@@ -588,7 +605,9 @@ void NotificationModel::setHovered(uint id, bool hovered)
     /* Logged once per transition: this is the only way to confirm from
        outside that pointer events are reaching the card at all, which
        depends on the layer surface's input region being right. */
+#ifdef QT_DEBUG
     qDebug("glassosd: notification %u hover=%s", id, hovered ? "in" : "out");
+#endif
     if (hovered) {
         m_hovered.insert(id);
     } else {
@@ -601,6 +620,7 @@ void NotificationModel::setHovered(uint id, bool hovered)
             }
         }
     }
+    syncTickTimer();
 }
 
 void NotificationModel::snooze(uint id)
@@ -772,9 +792,20 @@ void NotificationModel::update()
 
 void NotificationModel::syncTickTimer()
 {
-    /* Nothing on screen and nothing queued means nothing can expire; keeping
-       the 250ms timer running there only wakes an idle daemon. */
-    const bool wanted = !m_displayed.isEmpty() || !m_waiting.isEmpty();
+    /* Only wake for something that can actually change on a tick: a visible
+       notification that is allowed to expire right now (not closing, not
+       held by hover, session not idle), or a queued notification that may be
+       promoted once a slot frees. A critical timeout=0 card on its own, a
+       hovered stack or an idle session must not keep the 250ms timer spinning. */
+    bool wanted = !m_waiting.isEmpty();
+    if (!wanted && !m_userIdle) {
+        for (const Notification &n : std::as_const(m_displayed)) {
+            if (!n.closing && n.timeoutMs > 0 && !m_hovered.contains(n.id)) {
+                wanted = true;
+                break;
+            }
+        }
+    }
     if (wanted && !m_tick.isActive()) {
         m_tick.start();
     } else if (!wanted && m_tick.isActive()) {
@@ -861,6 +892,7 @@ void NotificationModel::setIdleThresholdMs(int ms)
     if (ms > 0) {
         m_idleTimeoutId = kit->addIdleTimeout(ms);
     }
+    syncTickTimer();
 }
 
 void NotificationModel::setInhibited(bool inhibited)

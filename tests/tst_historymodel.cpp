@@ -377,6 +377,66 @@ private Q_SLOTS:
         QCOMPARE(h.matchCount(), 2);
     }
 
+    /* View-only operations used to start the debounced save timer through
+       rebuild()/toggleGroup(), rewriting the whole history file on search,
+       filter or collapse. Only real data changes may schedule a write. */
+    void viewOperationsDoNotRewriteStore()
+    {
+        clearStore();
+        writeStore(QJsonArray{entry(QStringLiteral("App"), QStringLiteral("hello"), {}, 1)});
+        HistoryModel h;
+        h.load();
+
+        /* Overwrite the file behind the model; any save scheduled by the view
+           operations below would replace this sentinel. */
+        writeStore(QJsonArray{entry(QStringLiteral("Sentinel"), QStringLiteral("sentinel"), {}, 2)});
+        h.setSearch(QStringLiteral("hello"));
+        h.toggleGroup(QStringLiteral("App"));
+        h.setGroupFilter(QStringLiteral("App"));
+        h.setGroupFilter(QString());
+        QTest::qWait(1700);
+
+        QFile f(storePath());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonArray arr = QJsonDocument::fromJson(f.readAll()).array();
+        QCOMPARE(arr.size(), 1);
+        QCOMPARE(arr.first().toObject().value(QStringLiteral("app")).toString(),
+                 QStringLiteral("Sentinel"));
+    }
+
+    /* Closing the centre has to drop an always_collapsed group's temporary
+       expand and rebuild the rows, not only update internal state. */
+    void closingCentreFoldsAlwaysCollapsedGroup()
+    {
+        clearStore();
+        auto config = KSharedConfig::openConfig(QStringLiteral("glassosdrc"));
+        KConfigGroup rule(config, QStringLiteral("Rule TestAlwaysCollapsed"));
+        rule.writeEntry("appname", QStringLiteral("AlwaysCollapsedApp"));
+        rule.writeEntry("always_collapsed", true);
+        config->sync();
+        config->reparseConfiguration();
+
+        writeStore(QJsonArray{
+            entry(QStringLiteral("AlwaysCollapsedApp"), QStringLiteral("one"), {}, 1),
+            entry(QStringLiteral("AlwaysCollapsedApp"), QStringLiteral("two"), {}, 2),
+        });
+        HistoryModel h;
+        h.load();
+        h.reloadRules();
+        /* Collapsed still shows the header and its newest entry. */
+        QCOMPARE(h.rowCount(), 2);
+
+        h.setPanelOpen(true);
+        h.toggleGroup(QStringLiteral("AlwaysCollapsedApp"));
+        QCOMPARE(h.rowCount(), 3);
+
+        h.setPanelOpen(false);
+        QCOMPARE(h.rowCount(), 2);
+
+        KConfigGroup(config, QStringLiteral("Rule TestAlwaysCollapsed")).deleteGroup();
+        config->sync();
+    }
+
     void clearAllEmptiesEverything()
     {
         clearStore();

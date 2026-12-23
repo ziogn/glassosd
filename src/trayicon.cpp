@@ -56,6 +56,37 @@ TrayIcon::TrayIcon(NotificationModel *notifications, HistoryModel *history, QObj
 
     connect(m_notifications, &NotificationModel::doNotDisturbChanged, this, &TrayIcon::refresh);
     connect(m_history, &HistoryModel::changed, this, &TrayIcon::refresh);
+
+    /* TrayBadge is the only config value the tray needs, so it is read once
+       here and cached; refresh() runs on every history change and must not
+       reparse the config. KConfigWatcher reloads the config before emitting,
+       so no extra reparse is needed here either. */
+    m_badge = readTrayBadge();
+    m_watcher = KConfigWatcher::create(m_config);
+    connect(m_watcher.get(), &KConfigWatcher::configChanged, this,
+            [this](const KConfigGroup &group, const QByteArrayList &) {
+                const QString changed = group.name();
+                if (changed.isEmpty() || changed == QLatin1String("Appearance")) {
+                    reloadAppearance();
+                }
+            });
+    refresh();
+}
+
+bool TrayIcon::readTrayBadge() const
+{
+    return KConfigGroup(m_config, QStringLiteral("Appearance"))
+               .readEntry("TrayBadge", QStringLiteral("on")).trimmed().toLower()
+           != QLatin1String("off");
+}
+
+void TrayIcon::reloadAppearance()
+{
+    const bool badge = readTrayBadge();
+    if (badge == m_badge) {
+        return;
+    }
+    m_badge = badge;
     refresh();
 }
 
@@ -63,10 +94,7 @@ void TrayIcon::refresh()
 {
     const bool dnd = m_notifications->doNotDisturb();
 
-    m_config->reparseConfiguration();
-    const bool badge = KConfigGroup(m_config, QStringLiteral("Appearance"))
-                           .readEntry("TrayBadge", QStringLiteral("on")).trimmed().toLower()
-                       != QLatin1String("off");
+    const bool badge = m_badge;
 
     const int unread = dnd ? 0 : m_history->unread();
 

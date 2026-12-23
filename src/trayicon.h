@@ -15,6 +15,7 @@
 #include "historymodel.h"
 #include "notificationmodel.h"
 
+#include <KConfigWatcher>
 #include <KSharedConfig>
 
 #include <QObject>
@@ -27,10 +28,18 @@ class TrayIcon : public QObject
 public:
     TrayIcon(NotificationModel *notifications, HistoryModel *history, QObject *parent = nullptr);
 
+    /* Re-read the cached TrayBadge setting and refresh the tray if it changed.
+       Called by our own KConfigWatcher; main.cpp may also call it after it has
+       reparsed the config. */
+    void reloadAppearance();
+
 private:
     void refresh();
+    bool readTrayBadge() const;
 
     KSharedConfig::Ptr m_config;
+    KConfigWatcher::Ptr m_watcher;
+    bool m_badge = true;
 
     KStatusNotifierItem *m_item = nullptr;
     NotificationModel *m_notifications;

@@ -39,6 +39,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QTimer>
 #include <QThread>
 #include <QProcess>
 
@@ -384,8 +385,11 @@ int main(int argc, char *argv[])
     /* Applied on start and again whenever glassosdrc changes on disk, so
        `kwriteconfig6` (or glassosdctl) takes effect immediately instead of
        needing a restart. */
+    /* The caller is responsible for making sure cfg has been reparsed
+       (startup: freshly opened; KConfigWatcher: reparsed before branching;
+       reloadRequested: reloadAllFromConfig). Reparsing here would read the
+       file twice for every change. */
     auto applySettings = [=]() mutable {
-        cfg->reparseConfiguration();
         KConfigGroup g(cfg, QStringLiteral("Notifications"));
         notifications->setLimit(g.readEntry("Limit", 4));
         notifications->setIndicateHidden(g.readEntry("IndicateHidden", true));
@@ -535,7 +539,18 @@ int main(int argc, char *argv[])
 
     auto *appSettings = engine.singletonInstance<AppSettings *>(
         QStringLiteral("org.glassosd.ui"), QStringLiteral("AppSettings"));
-    QObject::connect(appSettings, &AppSettings::rulesChanged, &app, [=]() mutable {
+    /* KConfigWatcher fires asynchronously for the same write that AppSettings
+       just synced, which would load the rules a second time. Remember our own
+       write so the watcher can skip that one notification; the flag is cleared
+       either when the watcher consumes it or shortly afterwards, so a later
+       external edit is never swallowed. */
+    bool suppressOwnRuleWatch = false;
+    QObject::connect(appSettings, &AppSettings::rulesChanged, &app,
+                     [=, &suppressOwnRuleWatch, &app]() mutable {
+        suppressOwnRuleWatch = true;
+        QTimer::singleShot(500, &app, [&suppressOwnRuleWatch] {
+            suppressOwnRuleWatch = false;
+        });
         server->loadRules(cfg);
         /* always_collapsed is a display property of a group rather than of an
            incoming notification, so the rules engine never sees it and the
@@ -543,6 +558,42 @@ int main(int argc, char *argv[])
         history->reloadRules();
     });
     history->reloadRules();
+
+    /* Shared full-reload steps. KConfigWatcher routes by group and calls only
+       the affected steps; Controller::reloadRequested calls all of them. Both
+       reparse exactly once before reading anything. */
+    auto reloadNotificationSettings = [=, &engine]() mutable {
+        applySettings();
+#ifdef GLASSOSD_LIVE_LANGUAGE_SWITCH
+        if (applyLanguage(KConfigGroup(cfg, QStringLiteral("Notifications"))
+                              .readEntry("Language", QStringLiteral("system")))) {
+            engine.retranslate();
+        }
+#endif
+        const KConfigGroup g(cfg, QStringLiteral("Notifications"));
+        history->setNewestFirst(g.readEntry("NewestFirst", true));
+        busy->setEnabled(g.readEntry("QuietWhileBusy", false));
+        notifications->setLockPrivacyDefault(
+            lockPolicy(g.readEntry("LockscreenPrivacy", QString())));
+    };
+    auto reloadAppearanceSettings = [=]() {
+        appearance->reload();
+        theme->reload();
+    };
+    auto reloadSoundSettings = [=]() {
+        applySoundSettings();
+    };
+    auto reloadRuleSettings = [=]() {
+        server->loadRules(cfg);
+        history->reloadRules();
+    };
+    auto reloadAllFromConfig = [=]() mutable {
+        cfg->reparseConfiguration();
+        reloadNotificationSettings();
+        reloadAppearanceSettings();
+        reloadSoundSettings();
+        reloadRuleSettings();
+    };
 
     /* Hold the Ptr. KConfigWatcher::create() returns a shared pointer; taking
        .get() off the temporary let it be destroyed at the end of the statement
@@ -575,41 +626,30 @@ int main(int argc, char *argv[])
                              || changed.startsWith(QLatin1String("Rule "))
                              || changed.startsWith(QLatin1String("Focus "));
 
-                         /* Reparse once here for the branches that do not go
-                            through applySettings(). */
+                         /* Reparse once here, before any branch reads the
+                            config; applySettings() and the other reload steps
+                            deliberately do not reparse on their own. */
                          cfg->reparseConfiguration();
                          if (notificationsChanged) {
-                             applySettings();
-#ifdef GLASSOSD_LIVE_LANGUAGE_SWITCH
-                             if (applyLanguage(KConfigGroup(cfg, QStringLiteral("Notifications"))
-                                                   .readEntry("Language", QStringLiteral("system")))) {
-                                 engine.retranslate();
-                             }
-#endif
-                             history->setNewestFirst(
-                                 KConfigGroup(cfg, QStringLiteral("Notifications"))
-                                     .readEntry("NewestFirst", true));
-                             busy->setEnabled(KConfigGroup(cfg, QStringLiteral("Notifications"))
-                                                  .readEntry("QuietWhileBusy", false));
-                             notifications->setLockPrivacyDefault(
-                                 lockPolicy(KConfigGroup(cfg, QStringLiteral("Notifications"))
-                                                .readEntry("LockscreenPrivacy", QString())));
+                             reloadNotificationSettings();
                          }
                          /* ThemeFile lives in the same config, and Theme's own
                             file watcher only knows about the file it already
                             loaded — switching themes has to come through here. */
                          if (appearanceChanged) {
-                             appearance->reload();
-                             theme->reload();
+                             reloadAppearanceSettings();
                          }
                          if (soundsChanged) {
-                             applySoundSettings();
+                             reloadSoundSettings();
                          }
                          /* Rules live in their own groups, and the active mode
                             is Notifications/Focus. */
                          if (rulesChanged) {
-                             server->loadRules(cfg);
-                             history->reloadRules();
+                             if (suppressOwnRuleWatch) {
+                                 suppressOwnRuleWatch = false;
+                             } else {
+                                 reloadRuleSettings();
+                             }
                          }
                      });
     const bool notificationsWanted = modules->notifications() && notifyCfg.readEntry("Enabled", true);
@@ -706,12 +746,7 @@ int main(int argc, char *argv[])
     auto *control = new Controller(model, notifications, history, &app);
     control->start();
     QObject::connect(control, &Controller::reloadRequested, &app, [=]() mutable {
-        applySettings();
-        history->setNewestFirst(
-            KConfigGroup(cfg, QStringLiteral("Notifications")).readEntry("NewestFirst", true));
-        appearance->reload();
-        theme->reload();
-        server->loadRules(cfg);
+        reloadAllFromConfig();
     });
 
     /* KGlobalAccel is Plasma-only. Registering against a bus name that is not

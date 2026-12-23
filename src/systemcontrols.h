@@ -21,6 +21,7 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QSet>
+#include <QStringList>
 #include <QTimer>
 
 #include <functional>
@@ -42,6 +43,7 @@ class SystemControls : public QObject
 
 public:
     explicit SystemControls(QObject *parent = nullptr);
+    ~SystemControls() override;
 
     qreal volume() const { return m_volume; }
     bool muted() const { return m_muted; }
@@ -67,11 +69,13 @@ private:
     void startSubscription();
     void refreshVolume();
     void refreshBrightness();
-    void queryBrightnessCurrent();
-    void runQuery(const QString &cmd, int timeoutMs,
+    void queryBrightnessCurrent(quint64 seq);
+    void runQuery(const QString &program, const QStringList &args, int timeoutMs,
                   std::function<void(const QString &output, bool ok)> cb,
                   bool cancelOnClose = true);
     void cancelQueries();
+    void applyPendingVolumeSet();
+    void applyPendingBrightnessSet();
 
     /* `pactl subscribe` streams a line whenever a sink or source changes, so
        the slider can follow a volume key instantly instead of waiting for the
@@ -84,6 +88,10 @@ private:
 
     QTimer m_poll;
     QTimer m_debounce;
+    /* Slider drags emit a set on every pointer event. Coalescing to the
+       trailing edge means one process per drag, not one per event. */
+    QTimer m_volumeSetTimer;
+    QTimer m_brightnessSetTimer;
     QString m_volumeTool;      // "wpctl", "pactl" or empty
     QString m_brightnessTool;  // "brightnessctl" or empty
     qreal m_volume = 0;
@@ -96,6 +104,16 @@ private:
     bool m_volumeDirty = false;
     bool m_brightnessInFlight = false;
     bool m_brightnessDirty = false;
+    bool m_volumeSetPending = false;
+    bool m_volumeSetInFlight = false;
+    int m_pendingVolumePct = 0;
+    bool m_brightnessSetPending = false;
+    bool m_brightnessSetInFlight = false;
+    int m_pendingBrightnessPct = 0;
+    /* Bumped on every optimistic set: any reading that was already in flight
+       belongs to the old generation and must not undo the user's change. */
+    quint64 m_volumeSeq = 0;
+    quint64 m_brightnessSeq = 0;
     /* `brightnessctl -m m` is a fixed hardware maximum: query it once and
        cache it instead of spawning an extra process on every refresh. */
     double m_brightnessMax = -1.0;

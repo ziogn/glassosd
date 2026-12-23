@@ -16,6 +16,7 @@
 
 #include <QCache>
 #include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImageReader>
@@ -43,8 +44,6 @@ public:
     {
         /* requestPixmap can be reached from Qt Quick's image reader thread as
            well as the GUI thread, and the cache is shared between requests. */
-        QMutexLocker locker(&m_mutex);
-
         /* Theme and scale changes invalidate every rendered icon: the same id
            can resolve to a different drawing, or to a different raster size.
            requested is already in device pixels, but folding the primary
@@ -57,18 +56,62 @@ public:
         const QString epoch = QIcon::themeName() + QLatin1Char('\x1f')
             + QIcon::fallbackThemeName() + QLatin1Char('\x1f')
             + QString::number(dpr, 'f', 2);
-        if (epoch != m_cacheEpoch) {
-            m_cache.clear();
-            m_cacheEpoch = epoch;
-        }
-        const QString cacheKey = id + QLatin1Char('\x1f')
+        /* A path is a file to load, not a name to look up: QIcon::fromTheme
+           only knows names, and given a path Qt's own loader finds nothing.
+           Notifications carry paths through app_icon and image-path. A file
+           that will not load falls through to the theme, and so to the
+           fallback icon, like any other missing icon. Path results are cached
+           too, keyed on the file's mtime and size so an edited file is picked
+           up without waiting for the theme epoch to change. */
+        const QString path = id.startsWith(QLatin1String("file:")) ? QUrl(id).toLocalFile() : id;
+        const bool isPath = QDir::isAbsolutePath(path);
+        QString cacheKey = id + QLatin1Char('\x1f')
             + QString::number(requested.width()) + QLatin1Char('x')
             + QString::number(requested.height());
-        if (const QPixmap *cached = m_cache.object(cacheKey)) {
-            if (size) {
-                *size = cached->size();
+        if (isPath) {
+            const QFileInfo info(path);
+            cacheKey += QLatin1Char('\x1f');
+            cacheKey += QString::number(info.lastModified().toMSecsSinceEpoch());
+            cacheKey += QLatin1Char('\x1f');
+            cacheKey += QString::number(info.size());
+        }
+        {
+            /* Lookups are cheap and must hold the lock; rendering is not, so
+               release it before touching the disk or the icon theme. */
+            QMutexLocker locker(&m_mutex);
+            if (epoch != m_cacheEpoch) {
+                m_cache.clear();
+                m_cacheEpoch = epoch;
             }
-            return *cached;
+            if (const QPixmap *cached = m_cache.object(cacheKey)) {
+                if (size) {
+                    *size = cached->size();
+                }
+                return *cached;
+            }
+        }
+
+        if (isPath) {
+            QImageReader reader(path);
+            const int asked = qMax(requested.width(), requested.height());
+            const QSize full = reader.size();
+            if (asked > 0 && full.isValid() && (full.width() > asked || full.height() > asked)) {
+                reader.setScaledSize(full.scaled(asked, asked, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
+            }
+            const QImage img = reader.read();
+            if (!img.isNull()) {
+                if (size) {
+                    *size = img.size();
+                }
+                const QPixmap pm = QPixmap::fromImage(img);
+                if (!pm.isNull()) {
+                    QMutexLocker locker(&m_mutex);
+                    if (epoch == m_cacheEpoch) {
+                        m_cache.insert(cacheKey, new QPixmap(pm));
+                    }
+                }
+                return pm;
+            }
         }
 
         /* Every step of the chain, because each one has been the answer at
@@ -81,28 +124,6 @@ public:
            -symbolic name tried — so this line does nothing when the engine is
            present. Qt's built-in loader does no such thing, and that is
            exactly the configuration where icons were reported broken. */
-        /* A path is a file to load, not a name to look up: QIcon::fromTheme
-           only knows names, and given a path Qt's own loader finds nothing.
-           Notifications carry paths through app_icon and image-path. A file
-           that will not load falls through to the theme, and so to the
-           fallback icon, like any other missing icon. */
-        const QString path = id.startsWith(QLatin1String("file:")) ? QUrl(id).toLocalFile() : id;
-        if (QDir::isAbsolutePath(path)) {
-            QImageReader reader(path);
-            const int asked = qMax(requested.width(), requested.height());
-            const QSize full = reader.size();
-            if (asked > 0 && full.isValid() && (full.width() > asked || full.height() > asked)) {
-                reader.setScaledSize(full.scaled(asked, asked, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
-            }
-            const QImage img = reader.read();
-            if (!img.isNull()) {
-                if (size) {
-                    *size = img.size();
-                }
-                return QPixmap::fromImage(img);
-            }
-        }
-
         QIcon icon = QIcon::fromTheme(id);
         if (icon.isNull() && id.endsWith(QLatin1String("-symbolic"))) {
             icon = QIcon::fromTheme(id.chopped(9));
@@ -116,8 +137,16 @@ public:
                once per name: a notification storm must not become a log
                storm, and the first line is the one that explains it. */
             static QSet<QString> reported;
-            if (!reported.contains(id)) {
-                reported.insert(id);
+            static QMutex reportMutex;
+            bool shouldReport = false;
+            {
+                QMutexLocker locker(&reportMutex);
+                if (!reported.contains(id)) {
+                    reported.insert(id);
+                    shouldReport = true;
+                }
+            }
+            if (shouldReport) {
                 qWarning("glassosd: no icon for '%s' and no dialog-information either — "
                          "icon theme '%s' is not resolving. Is an icon theme installed?",
                          qPrintable(id), qPrintable(QIcon::themeName()));
@@ -156,7 +185,10 @@ public:
             *size = pm.size();
         }
         if (!pm.isNull()) {
-            m_cache.insert(cacheKey, new QPixmap(pm));
+            QMutexLocker locker(&m_mutex);
+            if (epoch == m_cacheEpoch) {
+                m_cache.insert(cacheKey, new QPixmap(pm));
+            }
         }
         return pm;
     }

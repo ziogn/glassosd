@@ -79,6 +79,22 @@ QString SoundPlayer::resolvePlayerExe() const
     return {};
 }
 
+QString SoundPlayer::resolveSoundFile(const QString &name)
+{
+    const auto cached = m_soundFiles.constFind(name);
+    if (cached != m_soundFiles.constEnd()) {
+        return cached.value();
+    }
+    /* Search the XDG data directories (XDG_DATA_HOME then XDG_DATA_DIRS,
+       which includes /usr/share) rather than hardcoding /usr/share, and keep
+       the answer so play() never stats the file tree again. */
+    const QString resolved = QStandardPaths::locate(
+        QStandardPaths::GenericDataLocation,
+        QStringLiteral("sounds/freedesktop/stereo/%1.oga").arg(name));
+    m_soundFiles.insert(name, resolved);
+    return resolved;
+}
+
 QStringList SoundPlayer::playerArgs(const QString &tool, const QString &name, const QString &file)
 {
     /* Leave the graph as it is. A player asks PipeWire for a latency — 170 ms
@@ -148,9 +164,11 @@ qint64 SoundPlayer::play(const QString &name)
        daemon that makes the standard sound is better than one that makes
        none. */
     if (file.isEmpty()) {
-        file = QStringLiteral("/usr/share/sounds/freedesktop/stereo/%1.oga").arg(name);
-    }
-    if (!QFileInfo::exists(file)) {
+        file = resolveSoundFile(name);
+        if (file.isEmpty()) {
+            return 0;
+        }
+    } else if (!QFileInfo::exists(file)) {
         return 0;
     }
     qint64 pid = 0;

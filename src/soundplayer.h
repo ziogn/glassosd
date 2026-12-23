@@ -24,6 +24,7 @@
 
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 #include <QStringList>
 #include <QString>
@@ -108,6 +109,7 @@ public:
 private:
     bool haveBackend() const;
     QString resolvePlayerExe() const;
+    QString resolveSoundFile(const QString &name);
     void playVolumeChange();
     /* Cut off the previous volume sound before the next one starts, so two
        adjustments close together can never overlap. */
@@ -124,4 +126,7 @@ private:
     QElapsedTimer m_clock;
     qint64 m_volumePid = 0;
     QString m_playerExe;
+    /* Freedesktop sound files resolved through the XDG data directories,
+       keyed by theme sound name; an empty value records a miss. */
+    QHash<QString, QString> m_soundFiles;
 };

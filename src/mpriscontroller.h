@@ -20,8 +20,6 @@
 #include <QStringList>
 #include <QVariant>
 
-class QDBusInterface;
-
 class MprisController : public QObject
 {
     Q_OBJECT
@@ -63,6 +61,10 @@ private Q_SLOTS:
 private:
     void call(const QString &method);
     void requestPlayerList();
+    /* Verifies the bus still has an owner for the name before adding it, so
+       a player that exited while ListNames was in flight cannot be added
+       back after NameOwnerChanged already removed it. */
+    void addPlayerIfOwned(const QString &service);
     void addPlayer(const QString &service);
     void removePlayer(const QString &service);
     void updateActivePlayer();

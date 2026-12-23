@@ -48,6 +48,8 @@ Q_SIGNALS:
 
 private Q_SLOTS:
     void refresh();
+    void onNameOwnerChanged(const QString &name, const QString &oldOwner,
+                            const QString &newOwner);
 
 private:
     void setBusy(bool busy);
