@@ -22,6 +22,20 @@ Window {
        closes so the next open starts on notifications. */
     property bool configOpen: false
 
+    /* Local width while a border is being dragged; -1 means use the shared
+       Style.historyWidth. Only the release writes the config file. */
+    property real dragWidth: -1
+    readonly property real panelWidth: dragWidth > 0 ? dragWidth : Style.historyWidth
+
+    function commitPanelWidth(configWidth) {
+        if (!NotifyConfig.setValue("NotifyWidth", configWidth)) {
+            dragWidth = -1
+            return
+        }
+        Appearance.reload()
+        dragWidth = -1
+    }
+
     flags: Qt.FramelessWindowHint
     color: "transparent"
     visible: Modules.notificationCentre && HistoryModel.panelOpen
@@ -147,7 +161,7 @@ Window {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.margins: Style.notifyMargin
-        width: Style.historyWidth
+        width: win.panelWidth
         radius: Style.cardRadius + 4
         surfaceColor: Style.panelGlass
         glass: true
@@ -1086,6 +1100,20 @@ Window {
             anchors.margins: Style.padding
             visible: win.configOpen
             onBackRequested: win.configOpen = false
+        }
+
+        /* The surface spans the screen; the panel's inner edge is the one
+           facing the middle of it. */
+        PanelResizeHandle {
+            edge: Appearance.centreSide === 8 ? "left" : "right"
+            panelWidth: win.panelWidth
+            x: edge === "left" ? 0 : panel.width - width
+            y: 0
+            height: panel.height
+            z: 100
+            onWidthMoved: (w) => win.dragWidth = w
+            onWidthCommitted: (configWidth) => win.commitPanelWidth(configWidth)
+            onWidthCanceled: win.dragWidth = -1
         }
     }
 }

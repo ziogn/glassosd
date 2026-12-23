@@ -80,6 +80,7 @@ qt_add_qml_module(glassosd
         qml/HistoryPanel.qml
         qml/NotifyConfigView.qml
         qml/PanelButton.qml
+        qml/PanelResizeHandle.qml
         qml/Toggle.qml
         qml/CardButton.qml
         qml/SliderRow.qml

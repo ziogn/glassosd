@@ -11,8 +11,8 @@ import org.glassosd.ui
     The built-in notification settings view. It lives inside the notification
     centre so Configure never needs a browser or a separately installed UI.
 
-    Left is one of six categories; right shows that category's controls,
-    key names and explanations. The first four write through NotifyConfig
+    Left is one of seven categories; right shows that category's controls,
+    key names and explanations. The first five write through NotifyConfig
     (the popup position and margins live in [Appearance]) and the theme
     category through ThemeConfig; NotifyConfig touches only its own keys in
     ~/.config/glassosdrc, ThemeConfig edits the selected custom theme file or
@@ -52,6 +52,13 @@ Item {
                   detail: i18n("When on, the newest notifications appear at the top; when off, they appear at the bottom like a message thread.") },
                 { key: "IndicateHidden", title: i18n("Show the \"N more\" hint"), kind: "bool",
                   detail: i18n("When the popup limit is reached, show +N to indicate how many notifications are hidden.") }
+            ]
+        },
+        {
+            label: i18n("Panel configuration"),
+            items: [
+                { key: "NotifyWidth", title: i18n("Panel width"), kind: "int", minimum: 240, maximum: 900, unit: i18n("px"), reset: true,
+                  detail: i18n("Shared width of the notification popups and the notification centre, in pixels (240-900). Drag an inner panel border to resize, or use Reset to restore the default 380.") }
             ]
         },
         {
@@ -334,7 +341,8 @@ Item {
             } else {
                 saved = NotifyConfig.setValue(fieldKey, next)
             }
-            if (saved && (fieldKey === "NotifyPosition" || fieldKey === "NotifyMarginX" || fieldKey === "NotifyMarginY"))
+            if (saved && (fieldKey === "NotifyPosition" || fieldKey === "NotifyMarginX"
+                          || fieldKey === "NotifyMarginY" || fieldKey === "NotifyWidth"))
                 Appearance.reload()
             return saved
         }
@@ -460,6 +468,22 @@ Item {
                 font.family: Style.fontFamily
                 font.pointSize: Style.fontSize - 3
                 wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                visible: row.setting.kind === "int" && row.setting.reset === true && !row.perApp
+                Layout.fillWidth: true
+                spacing: Style.px(6)
+
+                Item { Layout.fillWidth: true }
+
+                PanelButton {
+                    label: i18n("Reset")
+                    onActivated: {
+                        if (row.commitValue(NotifyConfig.defaultValue(row.fieldKey)))
+                            numberField.resetText()
+                    }
+                }
             }
 
             ColumnLayout {

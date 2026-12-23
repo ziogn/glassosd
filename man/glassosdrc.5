@@ -172,7 +172,14 @@ Base point size. Wins over the theme's
 .BR font.size .
 .TP
 .B NotifyWidth
-Popup width in logical pixels, 240 to 900.
+Shared width of notification popups and the notification centre (including its
+built-in Configure view) in logical pixels, 240 to 900. Default 380. The
+Configure view's
+.I Panel configuration
+category sets the same key and has a
+.I Reset
+button returning it to 380; dragging an inner panel border resizes live and
+saves on release.
 .TP
 .B Solidity
 Pushes every glass surface toward opaque, 0.0 to 1.0. 0 keeps the tuned glass.
@@ -1004,7 +1011,8 @@ icon size. Default 21.
 notification icon size. Default 30.
 .TP
 .B size.centreWidth
-control centre width. Default 400.
+no longer used; the notification centre follows NotifyWidth in the Appearance
+group.
 .TP
 .B level.segments
 blocks in the segmented indicator. Default 16.

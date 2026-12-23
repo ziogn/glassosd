@@ -843,3 +843,15 @@ msgstr "返回列表"
 
 msgid "Saved to this app's [Rule app-…] group in ~/.config/glassosdrc, using the same validation as the global settings."
 msgstr "保存到此应用的 [Rule app-…] 配置组（~/.config/glassosdrc），校验规则与全局设置相同。"
+
+msgid "Panel configuration"
+msgstr "面板配置"
+
+msgid "Panel width"
+msgstr "面板宽度"
+
+msgid "Shared width of the notification popups and the notification centre, in pixels (240-900). Drag an inner panel border to resize, or use Reset to restore the default 380."
+msgstr "通知弹窗与通知中心共用的宽度，单位为像素（240-900）。可拖拽面板内侧边框调整宽度，或点击重置恢复默认值 380。"
+
+msgid "Reset"
+msgstr "重置"
