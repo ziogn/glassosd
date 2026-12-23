@@ -1807,31 +1807,52 @@ Item {
                                             border.color: Style.entryCardEdge
                                             border.width: 1
 
-                                            ColumnLayout {
+                                            RowLayout {
                                                 id: appContent
                                                 anchors.left: parent.left
                                                 anchors.right: parent.right
                                                 anchors.top: parent.top
                                                 anchors.margins: Style.px(8)
-                                                spacing: Style.px(2)
+                                                spacing: Style.px(8)
 
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    text: appRow.modelData.name
-                                                    color: Style.foreground
-                                                    font.family: Style.fontFamily
-                                                    font.pointSize: Style.fontSize - 1
-                                                    font.bold: true
-                                                    elide: Text.ElideRight
+                                                Image {
+                                                    id: appIcon
+                                                    readonly property string sourceIcon:
+                                                        appRow.modelData.iconSource
+                                                            ? appRow.modelData.iconSource : ""
+                                                    visible: sourceIcon !== ""
+                                                    Layout.preferredWidth: Style.px(24)
+                                                    Layout.preferredHeight: Style.px(24)
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    source: sourceIcon
+                                                    sourceSize.width: Style.px(24)
+                                                    sourceSize.height: Style.px(24)
+                                                    fillMode: Image.PreserveAspectFit
+                                                    smooth: true
                                                 }
 
-                                                Text {
+                                                ColumnLayout {
                                                     Layout.fillWidth: true
-                                                    text: appRow.modelData.detail
-                                                    color: Style.foregroundDim
-                                                    font.family: Style.fontFamily
-                                                    font.pointSize: Style.fontSize - 3
-                                                    elide: Text.ElideRight
+                                                    spacing: Style.px(2)
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: appRow.modelData.name
+                                                        color: Style.foreground
+                                                        font.family: Style.fontFamily
+                                                        font.pointSize: Style.fontSize - 1
+                                                        font.bold: true
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: appRow.modelData.detail
+                                                        color: Style.foregroundDim
+                                                        font.family: Style.fontFamily
+                                                        font.pointSize: Style.fontSize - 3
+                                                        elide: Text.ElideRight
+                                                    }
                                                 }
                                             }
 

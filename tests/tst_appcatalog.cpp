@@ -8,7 +8,10 @@
 
 #include <QDir>
 #include <QFile>
+#include <QHash>
+#include <QImage>
 #include <QScopeGuard>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 
 /* Application management's list source: visible .desktop applications,
@@ -85,6 +88,65 @@ private Q_SLOTS:
         QCOMPARE(units.at(1).toMap().value("name").toString(), QStringLiteral("PipeWire Multimedia Service"));
         QCOMPARE(units.at(2).toMap().value("id").toString(), QStringLiteral("user@1000"));
         QCOMPARE(units.at(2).toMap().value("name").toString(), QStringLiteral("User Manager"));
+    }
+
+    void desktopEntriesCarryTheIconField()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString dir = tmp.path() + QStringLiteral("/applications");
+        writeDesktop(dir, QStringLiteral("named.desktop"),
+                     "[Desktop Entry]\nType=Application\nName=Named\n"
+                     "Icon=org.example.Named\n");
+        writeDesktop(dir, QStringLiteral("pathed.desktop"),
+                     "[Desktop Entry]\nType=Application\nName=Pathed\n"
+                     "Icon=/usr/share/icons/pathed.png\n");
+        writeDesktop(dir, QStringLiteral("plain.desktop"),
+                     "[Desktop Entry]\nType=Application\nName=Plain\n");
+
+        const AppCatalog::Lists lists = AppCatalog::scanDesktopDirs({dir});
+        QCOMPARE(lists.applications.size(), 3);
+        QCOMPARE(lists.applications.at(0).toMap().value("icon").toString(),
+                 QStringLiteral("org.example.Named"));
+        QCOMPARE(lists.applications.at(1).toMap().value("icon").toString(),
+                 QStringLiteral("/usr/share/icons/pathed.png"));
+        QCOMPARE(lists.applications.at(2).toMap().value("icon").toString(), QString());
+    }
+
+    void iconSourceIsEmptyWhenTheIconCannotBeResolved()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString iconPath = tmp.path() + QStringLiteral("/app-icon.png");
+        QImage image(16, 16, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(iconPath));
+
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
+        QVERIFY(QDir().mkpath(dir));
+        writeDesktop(dir, QStringLiteral("glassosd-test-valid.desktop"),
+                     QByteArray("[Desktop Entry]\nType=Application\nName=GlassOSD Test Valid\nIcon=") + iconPath.toUtf8() + '\n');
+        writeDesktop(dir, QStringLiteral("glassosd-test-missing.desktop"),
+                     "[Desktop Entry]\nType=Application\nName=GlassOSD Test Missing\n"
+                     "Icon=glassosd-no-such-icon-for-tests\n");
+        writeDesktop(dir, QStringLiteral("glassosd-test-plain.desktop"),
+                     "[Desktop Entry]\nType=Application\nName=GlassOSD Test Plain\n");
+
+        AppCatalog catalog;
+        catalog.reload();
+        QTRY_VERIFY_WITH_TIMEOUT(catalog.applications().size() >= 3, 3000);
+
+        QHash<QString, QVariantMap> byId;
+        for (const QVariant &v : catalog.applications()) {
+            const QVariantMap map = v.toMap();
+            byId.insert(map.value("id").toString(), map);
+        }
+        QCOMPARE(byId.value("glassosd-test-valid").value("iconSource").toString(),
+                 QStringLiteral("image://icon/") + iconPath);
+        QVERIFY(byId.value("glassosd-test-missing").value("iconSource").toString().isEmpty());
+        QCOMPARE(byId.value("glassosd-test-missing").value("icon").toString(),
+                 QStringLiteral("glassosd-no-such-icon-for-tests"));
+        QVERIFY(byId.value("glassosd-test-plain").value("iconSource").toString().isEmpty());
     }
 
     /* Reloading while the previous systemctl is still running must not let the
