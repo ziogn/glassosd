@@ -11,7 +11,6 @@
 #include <KConfigGroup>
 
 #include <QDBusConnection>
-#include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
@@ -32,6 +31,7 @@ constexpr const char *kPowerProfilesPaths[] = {"/net/hadess/PowerProfiles",
                                                "/org/freedesktop/UPower/PowerProfiles"};
 constexpr int kQueryTimeoutMs = 400;
 constexpr int kRefreshIntervalMs = 3000;
+constexpr int kPowerProfilesTimeoutMs = 1000;
 } // namespace
 
 ButtonsModel::ButtonsModel(QObject *parent)
@@ -58,16 +58,47 @@ ButtonsModel::ButtonsModel(QObject *parent)
 
 void ButtonsModel::setTargets(NotificationModel *notifications, HistoryModel *history)
 {
+    /* setTargets() is called again when the config is reloaded; the old
+       connection must not pile up or DND changes would be reported once per
+       call. */
+    if (m_dndConnection) {
+        QObject::disconnect(m_dndConnection);
+        m_dndConnection = QMetaObject::Connection();
+    }
     m_notifications = notifications;
     m_history = history;
     if (m_notifications) {
         /* A DND toggle that does not track DND changed elsewhere is worse
            than no toggle: it shows the opposite of the truth. */
-        connect(m_notifications, &NotificationModel::doNotDisturbChanged, this, [this] {
+        m_dndConnection = connect(m_notifications,
+                                  &NotificationModel::doNotDisturbChanged, this, [this] {
             if (!m_buttons.empty()) {
                 Q_EMIT dataChanged(index(0), index(int(m_buttons.size()) - 1), {ActiveRole});
             }
         });
+    }
+}
+
+void ButtonsModel::setPolling(bool polling)
+{
+    if (m_polling == polling) {
+        return;
+    }
+    m_polling = polling;
+    const bool needed = m_needWifi || m_needBluetooth || m_needPowerProfile;
+    if (m_polling && needed) {
+        if (!m_refreshTimer->isActive()) {
+            m_refreshTimer->start();
+        }
+        /* Opening the panel shows the cached state immediately instead of
+           waiting for the first 3s tick. */
+        requestRefresh();
+    } else if (!m_polling) {
+        m_refreshTimer->stop();
+        /* Do not schedule follow-up queries for a panel that just closed. */
+        m_wifiDirty = false;
+        m_btDirty = false;
+        m_powerGetDirty = false;
     }
 }
 
@@ -130,7 +161,7 @@ void ButtonsModel::load()
     endResetModel();
     Q_EMIT changed();
 
-    if (m_needWifi || m_needBluetooth || m_needPowerProfile) {
+    if (m_polling && (m_needWifi || m_needBluetooth || m_needPowerProfile)) {
         if (!m_refreshTimer->isActive()) {
             m_refreshTimer->start();
         }
@@ -217,13 +248,18 @@ void ButtonsModel::refreshWifi()
 {
     /* One query in flight at a time; a slow nmcli must not queue more. */
     if (m_wifiProcess) {
+        /* A refresh requested while one is in flight (a toggle's 500ms
+           follow-up, or a rapid second click) must not be swallowed: run it
+           once the in-flight query completes. */
+        m_wifiDirty = true;
         return;
     }
     auto *p = new QProcess(this);
     m_wifiProcess = p;
     connect(p, &QProcess::finished, this,
             [this, p](int exitCode, QProcess::ExitStatus status) {
-                if (m_wifiProcess == p) {
+                const bool wasCurrent = (m_wifiProcess == p);
+                if (wasCurrent) {
                     m_wifiProcess = nullptr;
                 }
                 /* A failed or timed-out query keeps the last known state. */
@@ -236,13 +272,22 @@ void ButtonsModel::refreshWifi()
                     }
                 }
                 p->deleteLater();
+                if (wasCurrent && m_wifiDirty) {
+                    m_wifiDirty = false;
+                    refreshWifi();
+                }
             });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
-            if (m_wifiProcess == p) {
-                m_wifiProcess = nullptr;
+            if (m_wifiProcess != p) {
+                return;
             }
+            m_wifiProcess = nullptr;
             p->deleteLater();
+            if (m_wifiDirty) {
+                m_wifiDirty = false;
+                refreshWifi();
+            }
         }
     });
     QTimer::singleShot(kQueryTimeoutMs, p, [p] {
@@ -256,13 +301,15 @@ void ButtonsModel::refreshWifi()
 void ButtonsModel::refreshBluetooth()
 {
     if (m_btProcess) {
+        m_btDirty = true;
         return;
     }
     auto *p = new QProcess(this);
     m_btProcess = p;
     connect(p, &QProcess::finished, this,
             [this, p](int exitCode, QProcess::ExitStatus status) {
-                if (m_btProcess == p) {
+                const bool wasCurrent = (m_btProcess == p);
+                if (wasCurrent) {
                     m_btProcess = nullptr;
                 }
                 if (status == QProcess::NormalExit && exitCode == 0) {
@@ -279,13 +326,22 @@ void ButtonsModel::refreshBluetooth()
                     }
                 }
                 p->deleteLater();
+                if (wasCurrent && m_btDirty) {
+                    m_btDirty = false;
+                    refreshBluetooth();
+                }
             });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
-            if (m_btProcess == p) {
-                m_btProcess = nullptr;
+            if (m_btProcess != p) {
+                return;
             }
+            m_btProcess = nullptr;
             p->deleteLater();
+            if (m_btDirty) {
+                m_btDirty = false;
+                refreshBluetooth();
+            }
         }
     });
     QTimer::singleShot(kQueryTimeoutMs, p, [p] {
@@ -305,26 +361,12 @@ void ButtonsModel::refreshBluetooth()
    Over D-Bus rather than through powerprofilesctl: the CLI is a separate
    package and is not installed here, while the interface it drives is.
 
-   The interface is created once and reused; if neither name is on the bus yet
-   it is retried on the next refresh instead of on every data() call. */
-QDBusInterface *ButtonsModel::ensureProfilesInterface()
-{
-    if (m_profiles) {
-        return m_profiles;
-    }
-    for (int i = 0; i < 2; ++i) {
-        auto *iface = new QDBusInterface(QString::fromLatin1(kPowerProfilesNames[i]),
-                                         QString::fromLatin1(kPowerProfilesPaths[i]),
-                                         QString::fromLatin1(kPowerProfilesNames[i]),
-                                         QDBusConnection::systemBus(), this);
-        if (iface->isValid()) {
-            m_profiles = iface;
-            return m_profiles;
-        }
-        delete iface;
-    }
-    return nullptr;
-}
+   Requests go straight out with QDBusMessage::createMethodCall/asyncCall:
+   constructing a QDBusInterface would Introspect synchronously on the UI
+   thread, and a hung daemon would freeze the panel. The known service,
+   path and interface constants are enough for property Get/Set. If the
+   preferred name is not on the bus the other one is tried, and failure is
+   retried on the next refresh instead of on every data() call. */
 
 void ButtonsModel::applyPowerProfile(const QString &profile)
 {
@@ -337,62 +379,104 @@ void ButtonsModel::applyPowerProfile(const QString &profile)
 
 void ButtonsModel::refreshPowerProfile()
 {
-    QDBusInterface *iface = ensureProfilesInterface();
-    if (!iface) {
+    if (m_powerGetInFlight) {
+        /* A refresh arriving while a Get is in flight is merged into one
+           follow-up query when that reply lands. */
+        m_powerGetDirty = true;
         return;
     }
-    const quint64 seq = ++m_powerSeq;
+    m_powerGetInFlight = true;
+    issuePowerGet(m_profilesServiceIndex, false);
+}
+
+void ButtonsModel::issuePowerGet(int serviceIndex, bool triedOther)
+{
+    const quint64 seq = ++m_powerGetSeq;
+    const QString service = QString::fromLatin1(kPowerProfilesNames[serviceIndex]);
     QDBusMessage msg = QDBusMessage::createMethodCall(
-        iface->service(), iface->path(),
+        service, QString::fromLatin1(kPowerProfilesPaths[serviceIndex]),
         QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
-    msg << iface->interface() << QStringLiteral("ActiveProfile");
-    const QDBusPendingCall call = QDBusConnection::systemBus().asyncCall(msg, 1000);
+    msg << service << QStringLiteral("ActiveProfile");
+    const QDBusPendingCall call =
+        QDBusConnection::systemBus().asyncCall(msg, kPowerProfilesTimeoutMs);
     auto *watcher = new QDBusPendingCallWatcher(call, this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this, seq](QDBusPendingCallWatcher *w) {
+            [this, seq, serviceIndex, triedOther](QDBusPendingCallWatcher *w) {
                 const QDBusMessage reply = w->reply();
                 w->deleteLater();
-                if (seq != m_powerSeq) {
+                const bool stale = (seq != m_powerGetSeq);
+                if (!stale && reply.type() == QDBusMessage::ReplyMessage
+                    && !reply.arguments().isEmpty()) {
+                    m_profilesServiceIndex = serviceIndex;
+                    QVariant v = reply.arguments().first();
+                    if (v.canConvert<QDBusVariant>()) {
+                        v = v.value<QDBusVariant>().variant();
+                    }
+                    applyPowerProfile(v.toString());
+                    finishPowerGet();
                     return;
                 }
-                if (reply.type() != QDBusMessage::ReplyMessage
-                    || reply.arguments().isEmpty()) {
+                if (!stale && !triedOther) {
+                    issuePowerGet(serviceIndex == 0 ? 1 : 0, true);
                     return;
                 }
-                QVariant v = reply.arguments().first();
-                if (v.canConvert<QDBusVariant>()) {
-                    v = v.value<QDBusVariant>().variant();
-                }
-                applyPowerProfile(v.toString());
+                finishPowerGet();
             });
+}
+
+void ButtonsModel::finishPowerGet()
+{
+    m_powerGetInFlight = false;
+    if (m_powerGetDirty) {
+        m_powerGetDirty = false;
+        refreshPowerProfile();
+    }
 }
 
 void ButtonsModel::setPowerProfile(const QString &profile)
 {
-    QDBusInterface *iface = ensureProfilesInterface();
-    if (!iface) {
-        return;
-    }
-    const quint64 seq = ++m_powerSeq;
+    /* Set has its own sequence number: polling bumps m_powerGetSeq, never
+       m_powerSetSeq, so a Set reply is not discarded by a refresh that
+       happened while it was in flight. */
+    const quint64 seq = ++m_powerSetSeq;
+    issuePowerSet(profile, seq, m_profilesServiceIndex, false);
+}
+
+void ButtonsModel::issuePowerSet(const QString &profile, quint64 seq,
+                                 int serviceIndex, bool triedOther)
+{
+    const QString service = QString::fromLatin1(kPowerProfilesNames[serviceIndex]);
     QDBusMessage msg = QDBusMessage::createMethodCall(
-        iface->service(), iface->path(),
+        service, QString::fromLatin1(kPowerProfilesPaths[serviceIndex]),
         QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Set"));
-    msg << iface->interface() << QStringLiteral("ActiveProfile")
+    msg << service << QStringLiteral("ActiveProfile")
         << QVariant::fromValue(QDBusVariant(profile));
-    const QDBusPendingCall call = QDBusConnection::systemBus().asyncCall(msg, 1000);
+    const QDBusPendingCall call =
+        QDBusConnection::systemBus().asyncCall(msg, kPowerProfilesTimeoutMs);
     auto *watcher = new QDBusPendingCallWatcher(call, this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this, seq, profile](QDBusPendingCallWatcher *w) {
+            [this, seq, profile, serviceIndex, triedOther](QDBusPendingCallWatcher *w) {
                 const QDBusMessage reply = w->reply();
                 w->deleteLater();
-                if (seq != m_powerSeq) {
-                    return;
-                }
+                const bool stale = (seq != m_powerSetSeq);
                 if (reply.type() != QDBusMessage::ReplyMessage) {
-                    qWarning("glassosd: could not set power profile: %s",
+                    /* Only the current request falls back to the other
+                       service name; a newer Set owns that attempt. */
+                    if (!stale && !triedOther) {
+                        issuePowerSet(profile, seq, serviceIndex == 0 ? 1 : 0, true);
+                        return;
+                    }
+                    /* Failure is always logged, even if a poll or a newer
+                       toggle happened while the reply was in flight. */
+                    qWarning("glassosd: could not set power profile to '%s': %s",
+                             qUtf8Printable(profile),
                              qUtf8Printable(reply.errorMessage()));
                     return;
                 }
+                if (stale) {
+                    return;
+                }
+                m_profilesServiceIndex = serviceIndex;
                 applyPowerProfile(profile);
             });
 }
@@ -410,7 +494,7 @@ void ButtonsModel::onPowerProfilesPropertiesChanged(const QString &interface,
         return;
     }
     /* A newer signal invalidates any Get still in flight. */
-    ++m_powerSeq;
+    ++m_powerGetSeq;
     QVariant v = changed.value(QStringLiteral("ActiveProfile"));
     if (v.canConvert<QDBusVariant>()) {
         v = v.value<QDBusVariant>().variant();

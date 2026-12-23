@@ -532,6 +532,12 @@ msgstr "浅色 · light"
 msgid "Theme file"
 msgstr "主题文件"
 
+msgid "ThemeFile"
+msgstr "主题文件"
+
+msgid "AccentColor"
+msgstr "点缀色"
+
 msgid "Reload"
 msgstr "刷新"
 

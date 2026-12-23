@@ -153,6 +153,10 @@ Q_SIGNALS:
 
 private:
     void rebuild();
+    /* Starts the debounced write-back. Only data-changing paths call this;
+       view-only rebuilds (search, filter, collapse, load) must not touch the
+       file. */
+    void scheduleSave();
     /* Applies m_search to the visible rows. Called from the debounce timer,
        or directly when there is no event loop to deliver a timer on. */
     void applySearch();

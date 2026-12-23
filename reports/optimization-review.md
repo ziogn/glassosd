@@ -219,3 +219,23 @@
 - 未执行 SIGSTOP/慢服务/假 PATH 等手测（对应旧 #1–#4 验证方式）；本轮只确认了构建与现有 16 个 ctest 全部通过。
 - 新增的异步/定时器路径没有新增针对性单元测试；现有测试未覆盖 MPRIS、ButtonsModel、SystemControls、TrayIcon、IconProvider、BusyWatcher 的运行时行为。
 - docs/ 与翻译源文件只检查了与本报告相关的行，未通读全部文档。
+
+## 9. 执行记录（2026-12-23）
+
+已在分支 `review/optimization-20261223` 上实现第 3 节全部 20 条建议，并补充回归测试。
+
+- #1/#15 `src/historymodel.{h,cpp}`：视图重建/折叠不再启动保存定时器，数据变更路径显式 `scheduleSave()`；`setPanelOpen(false)` 先清理 always_collapsed 展开态再按需重建。`tests/tst_historymodel.cpp` 新增 `viewOperationsDoNotRewriteStore`、`closingCentreFoldsAlwaysCollapsedGroup`。
+- #2 `src/trayicon.{h,cpp}`：缓存 `TrayBadge`，由 KConfigWatcher 的 Appearance/空 group 分支刷新，`refresh()` 不再解析配置。
+- #3/#4/#6/#20 `src/buttonsmodel.{h,cpp}`：移除 `QDBusInterface` 改为异步消息；`setPolling()` 接面板 visible 且打开即刷新；wifi/蓝牙 dirty 合并、power Get/Set 独立序号且失败必记日志；`setTargets()` 先断开旧 DND 连接。`qml/HistoryPanel.qml` 调用 `ButtonsModel.setPolling(visible)`。
+- #5/#16 `src/systemcontrols.{h,cpp}`：程序+参数直接启动，音量/亮度 60ms 尾沿合并，Set 在途互斥 + 序号丢弃旧读数；音频防抖与静音切换只刷新音量。
+- #7/#11/#12 `src/main.cpp`：统一 `reloadAllFromConfig()` 与分项重载，配置只 reparse 一次；保存规则时以短时抑制标记跳过自身 watcher 回调。
+- #8/#9 `src/mpriscontroller.{h,cpp}`：播放控制改用异步消息；ListNames 结果先异步校验 NameOwner 再添加播放器。
+- #10 `src/appcatalog.{h,cpp}`：桌面目录扫描移到 QThreadPool，按 `m_scanSeq` 丢弃过期结果，systemd 单元单独维护并重建服务列表。
+- #13 `src/notificationmodel.cpp`：tick 仅在存在等待中或可过期且未悬停/未关闭/非空闲的显示通知时运行；coalesce 超 64 组时清理过期时间戳。
+- #14 `src/iconprovider.h`：路径图标按 mtime+size 缓存，锁内查缓存、锁外渲染，失败日志集合加锁。
+- #17 `src/busywatcher.{h,cpp}`：未启用不查询；启用时立即刷新，监听 NameOwnerChanged 处理服务上下线。
+- #18 `src/soundplayer.{h,cpp}`：`QStandardPaths::locate` 解析 freedesktop 音效并缓存。
+- #19 `po/{zh_CN,en}/glassosd.po`：补 `ThemeFile`、`AccentColor` 独立 msgid 及中文翻译。
+- #20 `src/notificationmodel.cpp`：hover 日志仅在 `QT_DEBUG` 下输出。
+
+验证：`cmake --build build -j$(nproc)` EXIT 0（无 warning）；`ctest --test-dir build --output-on-failure` 16/16 通过（`tst_historymodel` 25→27 用例）；`git diff --check` EXIT 0。未在真实 Wayland/Plasma 会话中做 UI 与进程派生手测，第 8 节所列运行时验证限制仍然适用。

@@ -52,6 +52,7 @@ Window {
         Surface.initLayerShell(win, "glassosd-history", 1 | 2 | 4 | 8,
                                0, 0, 0, 0, false, 0)
         Surface.setOutput(win, Appearance.centreOutput)
+        ButtonsModel.setPolling(visible)
     }
 
     /* Re-applied on a config change rather than read once, so
@@ -144,6 +145,10 @@ Window {
            — never fired at all, and the volume and brightness sliders never
            moved when the keys were pressed. */
         SystemControls.setPolling(visible)
+        /* Same rule for the quick-action grid: wifi/bluetooth/power
+           profile queries must not run while the centre is closed, and the
+           grid refreshes as soon as it opens. */
+        ButtonsModel.setPolling(visible)
     }
 
     MouseArea {

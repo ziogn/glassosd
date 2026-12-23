@@ -13,9 +13,12 @@
 #include <QSettings>
 #include <QSet>
 #include <QStandardPaths>
+#include <QRunnable>
+#include <QThreadPool>
 #include <QTimer>
 
 #include <algorithm>
+#include <functional>
 
 namespace
 {
@@ -36,6 +39,39 @@ void sortByName(QVariantList &list)
                    Qt::CaseInsensitive) < 0;
     });
 }
+
+/* Walks the desktop-entry directories and parses every .desktop file with
+   QSettings. Runs on a worker thread: QSettings is created inside the scan on
+   that thread, never shared across threads. */
+class DesktopScanTask : public QRunnable
+{
+public:
+    DesktopScanTask(const QStringList &dirs,
+                    std::function<void(AppCatalog::Lists)> deliver)
+        : m_dirs(dirs)
+        , m_deliver(std::move(deliver))
+    {
+    }
+
+    void run() override
+    {
+        AppCatalog::Lists lists;
+        try {
+            lists = AppCatalog::scanDesktopDirs(m_dirs);
+        } catch (...) {
+            /* Never let an exception escape a pool thread; the reply just
+               carries an empty catalog and the next reload retries. */
+            lists = AppCatalog::Lists{};
+        }
+        if (m_deliver) {
+            m_deliver(lists);
+        }
+    }
+
+private:
+    QStringList m_dirs;
+    std::function<void(AppCatalog::Lists)> m_deliver;
+};
 } // namespace
 
 AppCatalog::AppCatalog(QObject *parent)
@@ -60,11 +96,30 @@ void AppCatalog::setRefreshing(bool refreshing)
 
 void AppCatalog::reload()
 {
-    QStringList dirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
-    Lists lists = scanDesktopDirs(dirs);
-    m_applications = lists.applications;
-    m_desktopServices = lists.services;
-    m_services = m_desktopServices;
+    const quint64 seq = ++m_scanSeq;
+    const QStringList dirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
+    QPointer<AppCatalog> self(this);
+    QThreadPool::globalInstance()->start(new DesktopScanTask(
+        dirs, [self, seq](Lists lists) {
+            /* Hop back to the UI thread and apply only if this is still the
+               newest reload and the catalog has not been destroyed. */
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, seq, lists] {
+                    if (self && self->m_scanSeq == seq) {
+                        self->applyDesktopLists(lists);
+                    }
+                },
+                Qt::QueuedConnection);
+        }));
+
+    /* The previous systemd scan is superseded; drop its rows until the new
+       one finishes, matching the synchronous reload's reset. */
+    m_systemdUnits.clear();
+    rebuildServices();
     Q_EMIT changed();
 
     m_systemctlTimeout.stop();
@@ -106,14 +161,31 @@ void AppCatalog::finishSystemdScan(QProcess *process)
     }
     m_systemctlTimeout.stop();
     const QString output = QString::fromLocal8Bit(process->readAllStandardOutput());
+    m_systemdUnits = parseSystemctlUnits(output);
+    rebuildServices();
+    process->deleteLater();
+    m_systemctl = nullptr;
+    setRefreshing(false);
+    Q_EMIT changed();
+}
+
+void AppCatalog::applyDesktopLists(const Lists &lists)
+{
+    m_applications = lists.applications;
+    m_desktopServices = lists.services;
+    rebuildServices();
+    Q_EMIT changed();
+}
+
+void AppCatalog::rebuildServices()
+{
     QVariantList services = m_desktopServices;
     QSet<QString> seenIds;
     seenIds.reserve(m_desktopServices.size());
     for (const QVariant &existing : std::as_const(m_desktopServices)) {
         seenIds.insert(existing.toMap().value(QStringLiteral("id")).toString());
     }
-    const QVariantList units = parseSystemctlUnits(output);
-    for (const QVariant &v : units) {
+    for (const QVariant &v : std::as_const(m_systemdUnits)) {
         const QVariantMap unit = v.toMap();
         const QString unitName = unit.value(QStringLiteral("id")).toString();
         /* A running service that already has a NoDisplay desktop entry is one
@@ -125,10 +197,6 @@ void AppCatalog::finishSystemdScan(QProcess *process)
     }
     sortByName(services);
     m_services = services;
-    process->deleteLater();
-    m_systemctl = nullptr;
-    setRefreshing(false);
-    Q_EMIT changed();
 }
 
 AppCatalog::Lists AppCatalog::scanDesktopDirs(const QStringList &dirs)

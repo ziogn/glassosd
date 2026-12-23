@@ -534,6 +534,12 @@ msgstr "Light · light"
 msgid "Theme file"
 msgstr "Theme file"
 
+msgid "ThemeFile"
+msgstr "Theme file"
+
+msgid "AccentColor"
+msgstr "AccentColor"
+
 msgid "Reload"
 msgstr "Reload"
 

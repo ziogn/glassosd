@@ -7,7 +7,6 @@
 
 #include <QDBusArgument>
 #include <QDBusConnection>
-#include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
@@ -177,9 +176,40 @@ void MprisController::requestPlayerList()
                 const QStringList names = reply.arguments().first().toStringList();
                 for (const QString &name : names) {
                     if (name.startsWith(QLatin1String(kPrefix))) {
-                        addPlayer(name);
+                        /* ListNames is a snapshot from the time the bus handled
+                           it. A player can have exited since, with its
+                           NameOwnerChanged already processed and removePlayer
+                           done; re-checking the current owner before adding
+                           keeps a ghost entry from being resurrected. */
+                        addPlayerIfOwned(name);
                     }
                 }
+            });
+}
+
+void MprisController::addPlayerIfOwned(const QString &service)
+{
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.DBus"),
+        QStringLiteral("/org/freedesktop/DBus"),
+        QStringLiteral("org.freedesktop.DBus"),
+        QStringLiteral("GetNameOwner"));
+    msg << service;
+    const QDBusPendingCall call =
+        QDBusConnection::sessionBus().asyncCall(msg, kListTimeoutMs);
+    auto *watcher = new QDBusPendingCallWatcher(call, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, service](QDBusPendingCallWatcher *w) {
+                const QDBusMessage reply = w->reply();
+                w->deleteLater();
+                if (reply.type() != QDBusMessage::ReplyMessage
+                    || reply.arguments().isEmpty()) {
+                    return;
+                }
+                if (reply.arguments().first().toString().isEmpty()) {
+                    return;
+                }
+                addPlayer(service);
                 updateActivePlayer();
             });
 }
@@ -452,9 +482,12 @@ void MprisController::call(const QString &method)
     if (m_service.isEmpty()) {
         return;
     }
-    QDBusInterface player(m_service, QLatin1String(kPath), QLatin1String(kPlayerIface),
-                          QDBusConnection::sessionBus());
-    player.asyncCall(method);
+    /* No QDBusInterface: constructing one does a synchronous Introspect and
+       blocks the UI thread when a player is slow. The service, path and
+       interface are fixed, so build the call directly and stay async. */
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        m_service, QLatin1String(kPath), QLatin1String(kPlayerIface), method);
+    QDBusConnection::sessionBus().asyncCall(msg, kQueryTimeoutMs);
 }
 
 void MprisController::playPause() { call(QStringLiteral("PlayPause")); }
