@@ -180,7 +180,10 @@ QtObject {
     readonly property color panelGlass: glass(tcolor("panel.background", dark ? Qt.rgba(0x14/255, 0x17/255, 0x1b/255, 0.93)
                                                  : Qt.rgba(0xf4/255, 0xf5/255, 0xf8/255, 0.92)))
 
-    readonly property int historyWidth: Math.round(tnum("size.centreWidth", px(400)))
+    /* The notification centre and its configuration view share the popup
+       width. [Appearance] NotifyWidth is the single persisted source; the old
+       theme key size.centreWidth no longer takes part. */
+    readonly property int historyWidth: notifyWidth
     readonly property bool pill: tflag("radius.pill", true)                 // radius = height/2
 
     /* Distance from the top screen edge. */

@@ -7,8 +7,8 @@
     The notification settings exposed to the built-in configuration view.
 
     Most values live in the [Notifications] group of ~/.config/glassosdrc, the
-    same file glassosdctl and hand edits write; popup placement and margins
-    live in [Appearance]. This class only reads the keys the view manages and
+    same file glassosdctl and hand edits write; popup placement, margins and
+    the shared panel width live in [Appearance]. This class only reads the keys the view manages and
     writes back the single key a control changed; other groups and keys are
     left alone. DoNotDisturb is deliberately not part of this set: it is
     runtime state that glassosd itself persists.
@@ -49,6 +49,10 @@ public:
     /* Validate and persist one key. Returns false without writing anything
        when the key is unknown or the value is not acceptable. */
     Q_INVOKABLE bool setValue(const QString &key, const QVariant &value);
+
+    /* Default value for a known setting key, exposed so the configuration
+       view can reset a control without duplicating the defaults. */
+    Q_INVOKABLE QVariant defaultValue(const QString &key) const;
 
     /* Restart the glassosd user service through systemd, the same way
        glassosdctl restart does. Returns false and sets error() when the

@@ -23,7 +23,31 @@ Window {
     flags: Qt.FramelessWindowHint
     color: "transparent"
 
-    width: Style.notifyWidth + Style.shadowPad * 2
+    /* Local width while a border is being dragged; -1 means use the saved
+       [Appearance] NotifyWidth. Only the release writes the config file. */
+    property real dragWidth: -1
+    readonly property real panelWidth: dragWidth > 0 ? dragWidth : Style.notifyWidth
+    /* Keep the window at the widest the panel can become while it is on
+       screen. The panel is laid out against its anchor inside this fixed
+       surface. If the window followed the panel width, resizing a side-
+       anchored popup would move the window under the pointer, and the
+       window-local drag coordinates would no longer match the pointer's
+       movement. The unused area is transparent and outside the input region. */
+    readonly property real maxPanelWidth: 900 * Style.s
+    width: maxPanelWidth + Style.shadowPad * 2
+
+    readonly property bool leftSideAnchored: (Appearance.notifyAnchors & 4) !== 0
+    readonly property bool rightSideAnchored: (Appearance.notifyAnchors & 8) !== 0
+    readonly property bool centredHorizontally: !leftSideAnchored && !rightSideAnchored
+
+    function commitPanelWidth(configWidth) {
+        if (!NotifyConfig.setValue("NotifyWidth", configWidth)) {
+            dragWidth = -1
+            return
+        }
+        Appearance.reload()
+        dragWidth = -1
+    }
 
     /* Grows while on screen, never shrinks; back to fitting once hidden.
 
@@ -137,8 +161,10 @@ Window {
 
     ColumnLayout {
         id: column
-        x: Style.shadowPad
-        width: win.width - Style.shadowPad * 2
+        x: win.rightSideAnchored ? win.width - Style.shadowPad - win.panelWidth
+           : win.centredHorizontally ? (win.width - win.panelWidth) / 2
+           : Style.shadowPad
+        width: win.panelWidth
         height: implicitHeight
         y: win.bottomAnchored ? win.height - Style.shadowPad - implicitHeight : Style.shadowPad
         spacing: Style.notifySpacing
@@ -292,5 +318,37 @@ Window {
                 }
             }
         }
+    }
+
+    /* One handle on the inner edge for side-anchored positions; a centred
+       surface resizes from both edges. */
+    /* A left-anchored stack has its inner edge on the right; a right-anchored
+       one has it on the left. A centred stack exposes both. */
+    PanelResizeHandle {
+        visible: win.leftSideAnchored || win.centredHorizontally
+        edge: "right"
+        centred: win.centredHorizontally
+        panelWidth: win.panelWidth
+        x: column.x + win.panelWidth - width
+        y: column.y
+        height: column.height
+        z: 100
+        onWidthMoved: (w) => win.dragWidth = w
+        onWidthCommitted: (configWidth) => win.commitPanelWidth(configWidth)
+        onWidthCanceled: win.dragWidth = -1
+    }
+
+    PanelResizeHandle {
+        visible: win.rightSideAnchored || win.centredHorizontally
+        edge: "left"
+        centred: win.centredHorizontally
+        panelWidth: win.panelWidth
+        x: column.x
+        y: column.y
+        height: column.height
+        z: 100
+        onWidthMoved: (w) => win.dragWidth = w
+        onWidthCommitted: (configWidth) => win.commitPanelWidth(configWidth)
+        onWidthCanceled: win.dragWidth = -1
     }
 }

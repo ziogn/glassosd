@@ -845,3 +845,15 @@ msgstr "Back to list"
 
 msgid "Saved to this app's [Rule app-…] group in ~/.config/glassosdrc, using the same validation as the global settings."
 msgstr "Saved to this app's [Rule app-…] group in ~/.config/glassosdrc, using the same validation as the global settings."
+
+msgid "Panel configuration"
+msgstr "Panel configuration"
+
+msgid "Panel width"
+msgstr "Panel width"
+
+msgid "Shared width of the notification popups and the notification centre, in pixels (240-900). Drag an inner panel border to resize, or use Reset to restore the default 380."
+msgstr "Shared width of the notification popups and the notification centre, in pixels (240-900). Drag an inner panel border to resize, or use Reset to restore the default 380."
+
+msgid "Reset"
+msgstr "Reset"

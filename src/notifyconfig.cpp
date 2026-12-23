@@ -31,7 +31,7 @@ struct SettingSpec {
 };
 
 /* The keys the configuration view manages: the 20 [Notifications] keys and
-   the three [Appearance] popup placement keys. Defaults match
+   the four [Appearance] popup placement and panel width keys. Defaults match
    man/glassosdrc.5. */
 const QList<SettingSpec> &specs()
 {
@@ -70,6 +70,8 @@ const QList<SettingSpec> &specs()
          QStringLiteral("Appearance"), 2000},
         {QStringLiteral("NotifyMarginY"), Kind::Int, 0, 0, {},
          QStringLiteral("Appearance"), 2000},
+        {QStringLiteral("NotifyWidth"), Kind::Int, 380, 240, {},
+         QStringLiteral("Appearance"), 900},
     };
     return list;
 }
@@ -178,6 +180,11 @@ QVariant NotifyConfig::defaultValueFor(const QString &key)
 {
     const SettingSpec *spec = specFor(key);
     return spec ? spec->defaultValue : QVariant();
+}
+
+QVariant NotifyConfig::defaultValue(const QString &key) const
+{
+    return defaultValueFor(key);
 }
 
 bool NotifyConfig::normaliseValue(const QString &key, const QVariant &value,

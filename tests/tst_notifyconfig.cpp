@@ -57,7 +57,7 @@ private Q_SLOTS:
         NotifyConfig config;
 
         const QVariantMap v = config.values();
-        QCOMPARE(v.size(), 23);
+        QCOMPARE(v.size(), 24);
         QCOMPARE(v.value("Language").toString(), QStringLiteral("system"));
         QCOMPARE(v.value("Enabled").toBool(), false);
         QCOMPARE(v.value("Limit").toInt(), 7);
@@ -81,6 +81,7 @@ private Q_SLOTS:
         QCOMPARE(v.value("NotifyPosition").toString(), QStringLiteral("top-right"));
         QCOMPARE(v.value("NotifyMarginX").toInt(), 0);
         QCOMPARE(v.value("NotifyMarginY").toInt(), 0);
+        QCOMPARE(v.value("NotifyWidth").toInt(), 380);
         QVERIFY(!v.contains("DoNotDisturb"));
         QVERIFY(config.error().isEmpty());
     }
@@ -242,6 +243,11 @@ private Q_SLOTS:
         QVERIFY(config.error().contains(QStringLiteral("at most")));
         QVERIFY(!config.setValue(QStringLiteral("NotifyMarginY"), QVariant(-1)));
         QVERIFY(!config.setValue(QStringLiteral("NotifyMarginX"), QVariant(QStringLiteral("40"))));
+        QVERIFY(!config.setValue(QStringLiteral("NotifyWidth"), QVariant(239)));
+        QVERIFY(config.error().contains(QStringLiteral("at least 240")));
+        QVERIFY(!config.setValue(QStringLiteral("NotifyWidth"), QVariant(901)));
+        QVERIFY(config.error().contains(QStringLiteral("at most 900")));
+        QVERIFY(!config.setValue(QStringLiteral("NotifyWidth"), QVariant(QStringLiteral("400"))));
         QVERIFY(!config.setValue(QStringLiteral("DoesNotExist"), QVariant(true)));
         QVERIFY(!config.setValue(QStringLiteral("DoNotDisturb"), QVariant(true)));
 
@@ -253,7 +259,46 @@ private Q_SLOTS:
         QCOMPARE(config.values().value("NotifyPosition").toString(), QStringLiteral("top-right"));
         QCOMPARE(config.values().value("NotifyMarginX").toInt(), 0);
         QCOMPARE(config.values().value("NotifyMarginY").toInt(), 0);
+        QCOMPARE(config.values().value("NotifyWidth").toInt(), 380);
         QCOMPARE(valuesChanged.count(), 0);
+    }
+
+    /* The shared panel width lives in [Appearance] beside the popup placement
+       keys, is clamped when read, and resets through the same single-key
+       writer used by the drag handles and the Reset button. */
+    void panelWidthWritesToAppearanceGroupAndResetsToDefault()
+    {
+        seed("[Other]\nKeep=yes\n\n[Appearance]\nTheme=default\nNotifyWidth=520\n\n[Notifications]\nLimit=4\n");
+        NotifyConfig config;
+        QSignalSpy valuesChanged(&config, &NotifyConfig::valuesChanged);
+
+        QCOMPARE(config.values().value("NotifyWidth").toInt(), 520);
+        QCOMPARE(config.defaultValue(QStringLiteral("NotifyWidth")).toInt(), 380);
+        QVERIFY(config.defaultValue(QStringLiteral("DoesNotExist")).isNull());
+
+        QVERIFY(config.setValue(QStringLiteral("NotifyWidth"), QVariant(640)));
+        QVERIFY(config.error().isEmpty());
+        QCOMPARE(valuesChanged.count(), 1);
+        QCOMPARE(config.values().value("NotifyWidth").toInt(), 640);
+        const QByteArray raw = rawConfig();
+        QVERIFY(raw.contains("NotifyWidth=640"));
+        QVERIFY(raw.contains("Theme=default"));
+        QVERIFY(raw.contains("Limit=4"));
+        QVERIFY(raw.contains("Keep=yes"));
+
+        QVERIFY(config.setValue(QStringLiteral("NotifyWidth"), config.defaultValue(QStringLiteral("NotifyWidth"))));
+        QCOMPARE(config.values().value("NotifyWidth").toInt(), 380);
+        QVERIFY(rawConfig().contains("NotifyWidth=380"));
+
+        NotifyConfig reread;
+        QCOMPARE(reread.values().value("NotifyWidth").toInt(), 380);
+
+        seed("[Appearance]\nNotifyWidth=1000\n");
+        NotifyConfig clamped;
+        QCOMPARE(clamped.values().value("NotifyWidth").toInt(), 900);
+        seed("[Appearance]\nNotifyWidth=20\n");
+        NotifyConfig floored;
+        QCOMPARE(floored.values().value("NotifyWidth").toInt(), 240);
     }
 
     void readOnlyFileFailsAndKeepsThePreviousValue()
