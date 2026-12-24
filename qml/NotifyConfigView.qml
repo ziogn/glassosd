@@ -1673,7 +1673,7 @@ Item {
                                 width: settingsColumn.width
                                 spacing: Style.px(8)
 
-                                /* List: system services first, then applications. */
+                                /* List: applications first, then system services. */
                                 Column {
                                     visible: view.selectedApp === ""
                                     width: parent.width
@@ -1697,6 +1697,101 @@ Item {
                                         PanelButton {
                                             label: i18n("Refresh")
                                             onActivated: AppCatalog.reload()
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: i18n("Applications")
+                                        color: Style.foreground
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 1
+                                        font.bold: true
+                                    }
+
+                                    Text {
+                                        visible: AppCatalog.applications.length === 0
+                                        width: parent.width
+                                        text: i18n("No applications found.")
+                                        color: Style.foregroundDim
+                                        font.family: Style.fontFamily
+                                        font.pointSize: Style.fontSize - 3
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Repeater {
+                                        model: AppCatalog.applications
+                                        delegate: Rectangle {
+                                            id: appRow
+                                            required property var modelData
+                                            readonly property bool hovered: appHover.containsMouse
+
+                                            width: parent.width
+                                            implicitHeight: appContent.implicitHeight + Style.px(16)
+                                            radius: Style.px(10)
+                                            color: hovered ? Style.controlFillHover : Style.entryCard
+                                            border.color: Style.entryCardEdge
+                                            border.width: 1
+
+                                            RowLayout {
+                                                id: appContent
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.margins: Style.px(8)
+                                                spacing: Style.px(8)
+
+                                                Image {
+                                                    id: appIcon
+                                                    readonly property string sourceIcon:
+                                                        appRow.modelData.iconSource
+                                                            ? appRow.modelData.iconSource : ""
+                                                    visible: sourceIcon !== ""
+                                                    Layout.preferredWidth: Style.px(24)
+                                                    Layout.preferredHeight: Style.px(24)
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    source: sourceIcon
+                                                    sourceSize.width: Style.px(24)
+                                                    sourceSize.height: Style.px(24)
+                                                    fillMode: Image.PreserveAspectFit
+                                                    smooth: true
+                                                }
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: Style.px(2)
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: appRow.modelData.name
+                                                        color: Style.foreground
+                                                        font.family: Style.fontFamily
+                                                        font.pointSize: Style.fontSize - 1
+                                                        font.bold: true
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: appRow.modelData.detail
+                                                        color: Style.foregroundDim
+                                                        font.family: Style.fontFamily
+                                                        font.pointSize: Style.fontSize - 3
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: appHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    view.selectedApp = appRow.modelData.name
+                                                    view.selectedAppDetail = appRow.modelData.detail
+                                                    flick.contentY = 0
+                                                }
+                                            }
                                         }
                                     }
 
@@ -1768,80 +1863,6 @@ Item {
                                                 onClicked: {
                                                     view.selectedApp = serviceRow.modelData.name
                                                     view.selectedAppDetail = serviceRow.modelData.detail
-                                                    flick.contentY = 0
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        width: parent.width
-                                        text: i18n("Applications")
-                                        color: Style.foreground
-                                        font.family: Style.fontFamily
-                                        font.pointSize: Style.fontSize - 1
-                                        font.bold: true
-                                    }
-
-                                    Text {
-                                        visible: AppCatalog.applications.length === 0
-                                        width: parent.width
-                                        text: i18n("No applications found.")
-                                        color: Style.foregroundDim
-                                        font.family: Style.fontFamily
-                                        font.pointSize: Style.fontSize - 3
-                                        wrapMode: Text.WordWrap
-                                    }
-
-                                    Repeater {
-                                        model: AppCatalog.applications
-                                        delegate: Rectangle {
-                                            id: appRow
-                                            required property var modelData
-                                            readonly property bool hovered: appHover.containsMouse
-
-                                            width: parent.width
-                                            implicitHeight: appContent.implicitHeight + Style.px(16)
-                                            radius: Style.px(10)
-                                            color: hovered ? Style.controlFillHover : Style.entryCard
-                                            border.color: Style.entryCardEdge
-                                            border.width: 1
-
-                                            ColumnLayout {
-                                                id: appContent
-                                                anchors.left: parent.left
-                                                anchors.right: parent.right
-                                                anchors.top: parent.top
-                                                anchors.margins: Style.px(8)
-                                                spacing: Style.px(2)
-
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    text: appRow.modelData.name
-                                                    color: Style.foreground
-                                                    font.family: Style.fontFamily
-                                                    font.pointSize: Style.fontSize - 1
-                                                    font.bold: true
-                                                    elide: Text.ElideRight
-                                                }
-
-                                                Text {
-                                                    Layout.fillWidth: true
-                                                    text: appRow.modelData.detail
-                                                    color: Style.foregroundDim
-                                                    font.family: Style.fontFamily
-                                                    font.pointSize: Style.fontSize - 3
-                                                    elide: Text.ElideRight
-                                                }
-                                            }
-
-                                            MouseArea {
-                                                id: appHover
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                onClicked: {
-                                                    view.selectedApp = appRow.modelData.name
-                                                    view.selectedAppDetail = appRow.modelData.detail
                                                     flick.contentY = 0
                                                 }
                                             }

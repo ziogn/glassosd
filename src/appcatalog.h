@@ -18,6 +18,9 @@
       name   - display name, used as the appname matched by notification rules
       id     - stable identifier (desktop-entry id or systemd unit name)
       detail - secondary line shown under the name
+      icon   - the desktop entry's Icon= value, empty when absent
+      iconSource - resolved image:// URL for applications, empty when no icon
+                   could be resolved; services carry only icon
 */
 #pragma once
 

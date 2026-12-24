@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QIcon>
 #include <QProcess>
 #include <QPointer>
 #include <QSettings>
@@ -22,13 +23,41 @@
 
 namespace
 {
-QVariantMap entry(const QString &name, const QString &id, const QString &detail)
+QVariantMap entry(const QString &name, const QString &id, const QString &detail,
+                  const QString &icon = QString())
 {
     QVariantMap map;
     map.insert(QStringLiteral("name"), name);
     map.insert(QStringLiteral("id"), id);
     map.insert(QStringLiteral("detail"), detail);
+    map.insert(QStringLiteral("icon"), icon);
     return map;
+}
+
+/* Turns the Icon value of a desktop entry into an image:// URL the UI can load,
+   or an empty string when nothing can be resolved. IconProvider replaces a
+   missing icon with the generic dialog-information glyph, so the check has to
+   happen here: the application list must leave the icon out, not show a
+   placeholder. Must run on the GUI thread. */
+QString resolveIconSource(const QString &icon)
+{
+    const QString trimmed = icon.trimmed();
+    if (trimmed.isEmpty()) {
+        return {};
+    }
+    QIcon probe;
+    if (QDir::isAbsolutePath(trimmed)) {
+        probe = QIcon(trimmed);
+    } else {
+        probe = QIcon::fromTheme(trimmed);
+        if (probe.isNull() && trimmed.endsWith(QLatin1String("-symbolic"))) {
+            probe = QIcon::fromTheme(trimmed.chopped(9));
+        }
+    }
+    if (probe.isNull()) {
+        return {};
+    }
+    return QStringLiteral("image://icon/") + trimmed;
 }
 
 void sortByName(QVariantList &list)
@@ -172,6 +201,12 @@ void AppCatalog::finishSystemdScan(QProcess *process)
 void AppCatalog::applyDesktopLists(const Lists &lists)
 {
     m_applications = lists.applications;
+    for (QVariant &value : m_applications) {
+        QVariantMap app = value.toMap();
+        app.insert(QStringLiteral("iconSource"),
+                   resolveIconSource(app.value(QStringLiteral("icon")).toString()));
+        value = app;
+    }
     m_desktopServices = lists.services;
     rebuildServices();
     Q_EMIT changed();
@@ -232,10 +267,11 @@ AppCatalog::Lists AppCatalog::scanDesktopDirs(const QStringList &dirs)
                 continue;
             }
             const bool noDisplay = df.value(QStringLiteral("NoDisplay"), false).toBool();
+            const QString icon = df.value(QStringLiteral("Icon")).toString().trimmed();
             if (noDisplay) {
-                result.services.append(entry(name, id, id));
+                result.services.append(entry(name, id, id, icon));
             } else {
-                result.applications.append(entry(name, id, id));
+                result.applications.append(entry(name, id, id, icon));
             }
         }
     }
