@@ -15,10 +15,12 @@ gets busy.
 It ships with a glass look because that is what it was built for. It is not
 locked to it — every colour, radius, shadow and font comes from a JSON theme
 file, and the repository includes Material, Nord and flat themes with no
-translucency at all. See [Theming](#configuring-it).
+translucency at all, plus four curated presets (soft neumorphic, light glass,
+luxury dark and matte night). See [Theming](#configuring-it).
 
 ```bash
-glassosdctl theme-file material-dark   # or nord, frosted, rose, glass-dark
+glassosdctl theme-file material-dark   # or nord, frosted, rose, glass-dark, liquid-glass
+glassosdctl theme-file glass-light     # or soft-neumorphic, luxury-dark, matte-night
 ```
 
 > **Blur strength is your compositor's setting, not ours.**
@@ -384,6 +386,35 @@ two-line theme is a valid theme:
 Saving the file re-themes the running daemon. `material-dark.json` and
 `nord.json` in [`themes/`](themes/) are worked examples of turning the glass
 off entirely.
+
+Ten themes ship in [`themes/`](themes/). Four newer presets carry a
+`displayName` shown in the Configure view:
+
+- `soft-neumorphic.json` (柔和立体) — light neumorphism, two outer shadows and
+  inset pressed shadows, no glass or backdrop spots.
+- `glass-light.json` (玻璃质感) — light translucent glass on cards, panels and
+  the OSD over fixed radial backdrop spots, with solid content rows; it falls
+  back to `#F7F9FC` when compositor blur is unavailable or Solidity is 1.0.
+- `luxury-dark.json` (深色高级) — `#0E0E10` base with `#18181B` cards, sparing
+  champagne-gold accents, serif titles at 500 weight and 0.04em tracking, and
+  roughly 1.25× spacing.
+- `matte-night.json` (智控哑光夜) — matte dark surfaces, an amber primary with
+  ice-blue graphics, no glass or halo, 64px hit targets and a 40px OSD readout.
+
+The new token families are optional: a theme that omits them keeps the old
+behaviour (single `shadow.*` layer, `font.family` for title and body, accent for
+links and graphics, glass on every surface). They cover `accent.on`,
+`accent.graphic`, `link`, `divider`, `font.title.*` / `font.body.*`,
+`radius.panel` / `radius.settings` / `radius.osd` / `radius.button`,
+`shadow.layers` / `shadow.pressed` / `shadow.cards`, `glass.enabled` / `glass.card` /
+`glass.panel` / `glass.osd` / `glass.fallback`, `background.enabled` /
+`background.color` / `background.spots`, `input.*`, `toggle.*`, `slider.*`,
+`osd.*` and `size.hitTarget` / `size.osdMinHeight` / `size.osdValue`.
+`shadow.cards` (default false) opts settings cards into `shadow.layers` / glass
+surfaces; the other themes keep plain cards. See
+`man glassosdrc`. `accent.graphic` is reserved for icons, graphics, large
+numbers and progress, never body or button text, and is not replaced by an
+`AccentColor` override.
 
 The notification centre's **Configure** view provides the same controls in the
 GUI. Under **Popups & timeouts** it changes the popup position and margins

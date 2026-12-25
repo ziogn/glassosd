@@ -37,10 +37,22 @@ Rectangle {
     /* Off by default: a shadow needs padding around the item to render into,
        so only surfaces whose window provides that room switch it on. */
     property bool shadow: false
+    /* Newer themes can request an inset shadow (the pressed state of the soft
+       theme). The renderer is a set of inner edge gradients; old themes never
+       set pressed, so nothing changes for them. */
+    property bool pressed: false
 
-    layer.enabled: shadow
+    /* Legacy themes keep the single MultiEffect shadow path; a theme that
+       supplies an explicit shadow.layers list gets those drawn as blurred
+       rounded silhouettes behind the surface instead. */
+    readonly property bool layeredShadow: Style.shadowLayers.length > 0
+    /* A pressed surface with inset layers swaps its outer elevation for the
+       inset shading instead of stacking both. Legacy themes have no pressed
+       layers, so insetPressed is false for them. */
+    readonly property bool insetPressed: pressed && Style.pressedShadowLayers.length > 0
+    layer.enabled: shadow && !layeredShadow && !insetPressed
     layer.effect: MultiEffect {
-        shadowEnabled: true
+        shadowEnabled: !root.insetPressed
         shadowColor: Style.shadowColor
         shadowBlur: Style.shadowBlur
         blurMax: Style.shadowBlurMax
@@ -62,12 +74,134 @@ Rectangle {
        composes with it and darkens the overlap. Removing the corner removes
        the wedge. */
     property bool flatBottom: false
+    /* Optional edge override; unset keeps the legacy glass/plain choice. */
+    property var edgeColor: undefined
 
-    color: surfaceColor
-    radius: Style.pill ? height / 2 : 16
+    color: "transparent"
+    radius: Style.pill ? height / 2 : Style.osdRadius
     bottomLeftRadius: flatBottom ? 0 : radius
     bottomRightRadius: flatBottom ? 0 : radius
     antialiasing: true
+
+    /* ---- Explicit shadow layers (new themes) ----------------------------
+       Each layer is a rounded rectangle in the shadow colour, offset from the
+       panel and blurred with MultiEffect. Drawn before the fill so only the
+       part outside the panel is seen. */
+    Repeater {
+        model: root.layeredShadow ? Style.shadowLayers : []
+        delegate: Rectangle {
+            required property var modelData
+            visible: root.shadow && !root.insetPressed && !(modelData.inset === true)
+            x: (root.width - width) / 2 + (modelData.x || 0)
+            y: (root.height - height) / 2 + (modelData.y || 0)
+            width: root.width + 2 * (modelData.spread || 0)
+            height: root.height + 2 * (modelData.spread || 0)
+            radius: Math.max(0, root.radius + (modelData.spread || 0))
+            color: modelData.color
+            antialiasing: true
+            layer.enabled: visible
+            layer.effect: MultiEffect {
+                blurEnabled: true
+                blur: 1.0
+                blurMax: Math.max(1, modelData.blur || 0)
+                autoPaddingEnabled: true
+            }
+        }
+    }
+
+    /* Surface fill. The root itself is transparent so shadow layers can sit
+       behind the fill while still being children of this item. */
+    Rectangle {
+        id: fill
+        anchors.fill: parent
+        radius: root.radius
+        topLeftRadius: root.radius
+        topRightRadius: root.radius
+        bottomLeftRadius: root.bottomLeftRadius
+        bottomRightRadius: root.bottomRightRadius
+        color: root.surfaceColor
+        antialiasing: true
+    }
+
+    /* ---- Inset (pressed) shadows ---------------------------------------
+       CSS inset shadows are approximated with four inner edge gradients per
+       layer. A positive x/y puts the shade on the top/left inside edges; a
+       negative offset puts the highlight on the bottom/right, as the soft
+       theme's pressed style asks for. */
+    Repeater {
+        model: root.insetPressed
+               ? Style.pressedShadowLayers : []
+        delegate: Item {
+            required property var modelData
+            anchors.fill: parent
+            visible: modelData.inset !== false
+
+            Rectangle {
+                readonly property int spread: Math.max(1, Math.round(modelData.blur || 1))
+                visible: (modelData.y || 0) >= 0
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: Math.min(parent.height, spread)
+                topLeftRadius: root.radius
+                topRightRadius: root.radius
+                color: "transparent"
+                gradient: Gradient {
+                    orientation: Qt.Vertical
+                    GradientStop { position: 0.0; color: modelData.color }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+            Rectangle {
+                readonly property int spread: Math.max(1, Math.round(modelData.blur || 1))
+                visible: (modelData.x || 0) >= 0
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: Math.min(parent.width, spread)
+                topLeftRadius: root.radius
+                bottomLeftRadius: root.bottomLeftRadius
+                color: "transparent"
+                gradient: Gradient {
+                    orientation: Qt.Horizontal
+                    GradientStop { position: 0.0; color: modelData.color }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+            Rectangle {
+                readonly property int spread: Math.max(1, Math.round(modelData.blur || 1))
+                visible: (modelData.y || 0) < 0
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: Math.min(parent.height, spread)
+                bottomLeftRadius: root.bottomLeftRadius
+                bottomRightRadius: root.bottomRightRadius
+                color: "transparent"
+                gradient: Gradient {
+                    orientation: Qt.Vertical
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: modelData.color }
+                }
+            }
+            Rectangle {
+                readonly property int spread: Math.max(1, Math.round(modelData.blur || 1))
+                visible: (modelData.x || 0) < 0
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: Math.min(parent.width, spread)
+                topRightRadius: root.radius
+                bottomRightRadius: root.bottomRightRadius
+                color: "transparent"
+                gradient: Gradient {
+                    orientation: Qt.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: modelData.color }
+                }
+            }
+        }
+    }
 
 
 
@@ -116,7 +250,9 @@ Rectangle {
         bottomLeftRadius: root.bottomLeftRadius
         bottomRightRadius: root.bottomRightRadius
         color: "transparent"
-        border.color: root.glass ? Style.glassEdge : Style.edgeOuter
+        border.color: root.edgeColor !== undefined
+                      ? root.edgeColor
+                      : (root.glass ? Style.glassEdge : Style.edgeOuter)
         border.width: Style.edgeWidth
         antialiasing: true
     }
@@ -137,7 +273,7 @@ Rectangle {
 
         /* Register rather than set: several panels share one window and a
            direct call would wipe the others' regions. */
-        if (glass) {
+        if (glass && Style.glassEnabled) {
             Surface.applyContrast(Window.window, r, root.radius,
                                   Style.bgContrast, Style.bgIntensity, Style.bgSaturation)
         }

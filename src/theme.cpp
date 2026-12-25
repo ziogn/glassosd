@@ -13,10 +13,15 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QFontDatabase>
+#include <QFontInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QVariantMap>
 
 namespace
 {
@@ -218,4 +223,116 @@ bool Theme::flag(const QString &key, bool fallback) const
 {
     const QJsonValue v = lookup(key);
     return v.isBool() ? v.toBool() : fallback;
+}
+
+QVariantList Theme::list(const QString &key) const
+{
+    QVariantList out;
+    const QJsonValue v = lookup(key);
+    if (!v.isArray()) {
+        return out;
+    }
+    const QJsonArray array = v.toArray();
+    for (const QJsonValue &item : array) {
+        if (item.isObject()) {
+            QVariantMap map;
+            const QJsonObject object = item.toObject();
+            for (auto it = object.begin(); it != object.end(); ++it) {
+                QJsonValue member = it.value();
+                /* Resolve simple @key references inside layer objects too. */
+                if (member.isString() && member.toString().startsWith(QLatin1Char('@'))
+                    && member.toString().size() > 1) {
+                    member = lookup(member.toString().mid(1), 1);
+                }
+                if (it.key() == QLatin1String("color") && member.isString()) {
+                    const QColor c = parseColor(member.toString());
+                    map.insert(it.key(), c.isValid() ? QVariant(c) : QVariant(member.toString()));
+                } else if (member.isString()) {
+                    map.insert(it.key(), member.toString());
+                } else if (member.isDouble()) {
+                    map.insert(it.key(), member.toDouble());
+                } else if (member.isBool()) {
+                    map.insert(it.key(), member.toBool());
+                }
+            }
+            out.append(map);
+        } else if (item.isString()) {
+            out.append(item.toString());
+        } else if (item.isDouble()) {
+            out.append(item.toDouble());
+        } else if (item.isBool()) {
+            out.append(item.toBool());
+        }
+    }
+    return out;
+}
+
+QColor Theme::cssColor(const QString &spec) const
+{
+    const QColor c = parseColor(spec);
+    return c.isValid() ? c : QColor();
+}
+
+QString Theme::fontFamily(const QString &key, const QString &fallback,
+                          const QString &generic) const
+{
+    const QJsonValue v = lookup(key);
+    if (!v.isString()) {
+        return fallback;
+    }
+
+    QSet<QString> installed;
+    const QStringList families = QFontDatabase::families();
+    installed.reserve(families.size());
+    for (const QString &family : families) {
+        installed.insert(family.toLower());
+    }
+
+    const QStringList chain = v.toString().split(QLatin1Char(','), Qt::SkipEmptyParts);
+    for (QString family : chain) {
+        family = family.trimmed();
+        if (family.size() >= 2
+            && ((family.startsWith(QLatin1Char('"')) && family.endsWith(QLatin1Char('"')))
+                || (family.startsWith(QLatin1Char('\'')) && family.endsWith(QLatin1Char('\''))))) {
+            family = family.mid(1, family.size() - 2);
+        }
+        if (family.isEmpty()) {
+            continue;
+        }
+        const QString lower = family.toLower();
+        if (lower == QLatin1String("sans-serif") || lower == QLatin1String("serif")
+            || lower == QLatin1String("system-ui") || lower == QLatin1String("monospace")) {
+            continue;
+        }
+        if (installed.contains(lower)) {
+            return family;
+        }
+    }
+
+    const bool serif = generic.compare(QLatin1String("serif"), Qt::CaseInsensitive) == 0;
+    if (serif) {
+        /* Qt has no SystemFont::SerifFont entry, so ask fontconfig through
+           QFontInfo for its serif alias and confirm it resolves to a real
+           installed family before handing it to QML. */
+        const QFontInfo info{QFont(QStringLiteral("serif"))};
+        if (!info.family().isEmpty()
+            && info.family().compare(QLatin1String("serif"), Qt::CaseInsensitive) != 0) {
+            return info.family();
+        }
+        static const QStringList serifFallbacks = {
+            QStringLiteral("Noto Serif"), QStringLiteral("DejaVu Serif"),
+            QStringLiteral("Liberation Serif"), QStringLiteral("Times New Roman")
+        };
+        for (const QString &candidate : serifFallbacks) {
+            if (installed.contains(candidate.toLower())) {
+                return candidate;
+            }
+        }
+        return QStringLiteral("serif");
+    }
+    const QFont system = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    if (!system.family().isEmpty()) {
+        return system.family();
+    }
+    return QStringLiteral("sans-serif");
 }

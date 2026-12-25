@@ -930,6 +930,48 @@ Saving the file re\-themes the running daemon: no restart, no reload command.
 Every value is looked up in your theme first and falls back to the built\-in, so
 a theme file only needs the keys you want to change. A two\-line theme is a
 valid theme.
+.SS Shipped themes
+Ten files are installed in the shipped theme directory. Four presets carry a
+.B displayName
+shown in the Configure view:
+.TP
+.I soft\-neumorphic.json
+柔和立体: a light neumorphic theme with two outer shadow layers and inset
+pressed shadows, no glass and no backdrop spots.
+.TP
+.I glass\-light.json
+玻璃质感: light translucent glass on cards, panels and the OSD over two fixed
+radial backdrop spots, with solid content rows. When compositor blur is
+unavailable, or Solidity reaches 1.0, every glass surface falls back to
+.BR #F7F9FC .
+.TP
+.I luxury\-dark.json
+深色高级: a
+.B #0E0E10
+base with
+.B #18181B
+cards, sparing champagne\-gold accents, serif titles at weight 500 with 0.04em
+tracking, and roughly 1.25x spacing.
+.TP
+.I matte\-night.json
+智控哑光夜: matte dark surfaces, an amber primary with ice\-blue graphics, no
+glass or halo, 64px hit targets and a 40px OSD readout.
+.PP
+The older
+.IR frosted ,
+.IR glass\-dark ,
+.IR liquid\-glass ,
+.IR material\-dark ,
+.IR nord
+and
+.I rose
+themes are unchanged. New token families are optional: omitting them keeps
+the old behaviour (one
+.B shadow.*
+layer, one
+.B font.family
+for titles and body, accent for links and graphics, and glass on every
+surface).
 .SS Colours
 Accepting
 .BR #rgb ,
@@ -942,6 +984,23 @@ exactly as written in a swaync stylesheet.
 .B accent
 Progress fill, active toggles, focus, the lock\-on chip.
 .TP
+.B accent.on
+Text and icon colour placed on an accent fill. Falls back to white for older
+themes; an AccentColor override picks black or white automatically.
+.TP
+.B accent.graphic
+Icons, graphics, large readouts and progress fills. Never use it for body,
+button or label text, and it is not replaced by an AccentColor override.
+Falls back to the accent when absent.
+.TP
+.B link
+Links and selected labels. Follows an AccentColor override; otherwise falls
+back to the accent.
+.TP
+.B divider
+Hairline separators. Falls back to
+.BR control.edge .
+.TP
 .BR text.primary ", " text.muted ", " text.secondary
 Summaries and headings; the app\-name line; body copy and timestamps.
 .TP
@@ -953,6 +1012,39 @@ Rows inside the control centre, hovered, and the hairline between them.
 .TP
 .B surface.solid
 Tooltips and other fully opaque surfaces.
+.TP
+.BR glass.enabled ", " glass.card ", " glass.panel ", " glass.osd ,
+.B glass.edge
+.RB , " glass.fallback
+Whether glass is used at all, the translucent fills for cards, panels and the
+OSD, the lit edge, and the opaque colour used when blur is unavailable or
+Solidity is 1.0. With
+.B glass.enabled
+false every surface is opaque.
+.TP
+.BR background.enabled ", " background.color ", " background.spots
+The fixed backdrop behind control\-centre views: whether it is drawn, its base
+colour, and a list of radial spots with
+.BR x ,
+.BR y ,
+.BR radius
+(fractions of the view) and a
+.B color
+member.
+.TP
+.BR input.background ", " input.edge
+Text and search input fills and borders; focus uses the accent and
+.BR focus.width .
+.TP
+.BR toggle.off ", " toggle.thumb ", " toggle.knob
+Toggle track when off, its off knob, and its on knob.
+.TP
+.BR slider.thumb ", " slider.thumbEdge
+Slider thumb fill and border.
+.TP
+.BR osd.iconColor ", " osd.valueColor ", " osd.accentColor
+The OSD glyph on an accent chip, the large readout, and the active level or
+progress colour.
 .TP
 .BR glass.edge ", " glass.sheen ", " card.sheen ", " edge.outer
 The lit hairline around a glass surface, its top\-edge highlight, the same on a
@@ -980,6 +1072,11 @@ Drop\-shadow colour.
 .B radius.card
 corner radius on cards and popups. Default 16.
 .TP
+.BR radius.panel ", " radius.settings ,
+.RB , " radius.osd ", " radius.button
+Corner radii for the history sheet, settings cards, OSD and main button
+surfaces. Default to the legacy radii when absent.
+.TP
 .B radius.chipRatio
 icon-container roundness; 0.5 is a circle. Default 0.32.
 .TP
@@ -988,6 +1085,9 @@ whether small controls are fully rounded. Default true.
 .TP
 .B edge.width
 border thickness. Default 1.
+.TP
+.B focus.width
+Focus ring thickness. Default 2.
 .TP
 .B spacing.padding
 padding inside surfaces. Default 12.
@@ -1079,6 +1179,20 @@ Default 200.
 .B font.family
 typeface. Default Noto Sans.
 .TP
+.BR font.title.family ", " font.title.generic ,
+.BR font.title.weight ", " font.title.letterSpacing
+Title typeface chain, the generic family used when none of its names is
+installed ("serif" or sans), weight, and tracking in em. Each listed family
+falls back to the next installed one; with no match the system serif or sans
+font is used. Absent keys keep
+.BR font.family .
+.TP
+.BR font.body.family ", " font.body.generic ,
+.BR font.body.weight ", " font.body.letterSpacing
+Body typeface chain, generic fallback, weight and tracking in em. Absent keys
+keep
+.BR font.family .
+.TP
 .B font.size
 base point size. Default 11.
 .TP
@@ -1091,6 +1205,16 @@ minimum OSD width when a level bar is showing. Default 268.
 .B size.osdMinWidthText
 minimum OSD width for a text\-only OSD, which needs no room for a bar.
 Default 150.
+.TP
+.BR size.controlHeight ", " size.hitTarget
+Default control height, and the minimum pointer hit target. When
+.B size.hitTarget
+is larger than a control, its interactive area is expanded to that size
+without changing its visual height. Default 0 (legacy size).
+.TP
+.BR size.osdMinHeight ", " size.osdValue
+Minimum OSD panel height, and the OSD readout size in pixels. Zero keeps the
+legacy geometry. The matte\-night theme sets 104 and 40.
 .TP
 .B level.segmentHeight
 height of one block in the segmented indicator. Default 14.
@@ -1115,6 +1239,30 @@ glyph. Default 0.32.
 how much of
 .B blurMax
 the shadow uses, 0 to 1. Default 1.0.
+.TP
+.B shadow.layers
+A list of shadow layers, each with
+.BR x ,
+.BR y ,
+.BR blur ,
+.BR spread ,
+.B color
+and optional
+.BR inset .
+Non\-inset layers are drawn behind cards, panels and the OSD; when present
+they replace the single
+.B shadow.*
+shadow.
+.TP
+.B shadow.pressed
+Inset shadow layers drawn while a button or card is pressed, using the same
+members. Absent means no pressed shadow.
+.TP
+.B shadow.cards
+Boolean, default false. When true, settings cards in the configuration view
+are drawn as raised cards using
+.B shadow.layers
+when present (and the glass surface when glass is enabled).
 .TP
 .B edge.inner
 second, inner hairline. Unused by the shipped themes; kept because a two\-tone

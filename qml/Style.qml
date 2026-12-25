@@ -29,6 +29,11 @@ QtObject {
     function tnum(key, fallback)   { const r = Theme.revision; return Theme.num(key, fallback) }
     function tstr(key, fallback)   { const r = Theme.revision; return Theme.str(key, fallback) }
     function tflag(key, fallback)  { const r = Theme.revision; return Theme.flag(key, fallback) }
+    function tlist(key)            { const r = Theme.revision; return Theme.list(key) }
+    function tfont(key, fallback, generic) {
+        const r = Theme.revision
+        return Theme.fontFamily(key, fallback, generic)
+    }
     /* One multiplier applied to every geometry and font value below, so a
        size change is a single config key rather than a dozen. Qt already
        handles the display's devicePixelRatio; this is taste on top of that. */
@@ -39,7 +44,17 @@ QtObject {
        behind us. sway, river and labwc do not blur at all, and translucency
        without blur over a photo wallpaper is simply unreadable. `Solidity`
        lerps each glass surface toward opaque; 0 keeps the tuned glass. */
+    readonly property bool glassEnabled: tflag("glass.enabled", true)
+    /* A theme that names glass.fallback wants its glass surfaces to become
+       this solid colour whenever blur is unavailable or Solidity is at the
+       solid end, rather than merely growing more opaque. */
+    readonly property bool hasGlassFallback: tstr("glass.fallback", "") !== ""
+    readonly property color glassFallback: tcolor("glass.fallback", "#F7F9FC")
     function glass(c) {
+        if (!glassEnabled)
+            return Qt.rgba(c.r, c.g, c.b, 1.0)
+        if (hasGlassFallback && (!Surface.blurAvailable || Appearance.solidity >= 1.0))
+            return Qt.rgba(glassFallback.r, glassFallback.g, glassFallback.b, 1.0)
         /* With no compositor blur, translucency is just see-through, and text
            behind the surface reads straight through it. Rather than ship an
            illegible surface, close most of the gap automatically and leave
@@ -161,6 +176,11 @@ QtObject {
                                                   Qt.darker(cardBackground, 1.12))
     readonly property color cardStackSeam: tcolor("card.stackSeam", dark ? Qt.rgba(0,0,0,0.55) : Qt.rgba(0,0,0,0.18))
     readonly property int cardRadius: Math.round(tnum("radius.card", px(16)))
+    /* New roles fall back to the old expressions when a theme predates them. */
+    readonly property int panelRadius: Math.round(tnum("radius.panel", cardRadius + 4))
+    readonly property int osdRadius: Math.round(tnum("radius.osd", 16))
+    readonly property int settingsRadius: Math.round(tnum("radius.settings", -1))
+    readonly property int buttonRadius: Math.round(tnum("radius.button", -1))
 
     /* Notifications need more opacity than the OSD. An OSD is glanced at for
        a second; a notification or history entry is *read*.
@@ -169,16 +189,20 @@ QtObject {
        text over a #16191d panel still lifts it from 25 to ~38 — a ~50%
        relative brightness change, which reads as ghosting behind body copy.
        0.975 halves that while keeping the surface visibly glassy. */
-    readonly property color cardBackground: glass(tcolor("card.background", dark ? Qt.rgba(0x16/255, 0x19/255, 0x1d/255, 0.975)
-                                                     : Qt.rgba(0xfc/255, 0xfc/255, 0xfd/255, 0.985)))
+    readonly property color cardBackground: glass(tstr("glass.card", "") !== ""
+        ? tcolor("glass.card", Qt.rgba(1, 1, 1, 0.62))
+        : tcolor("card.background", dark ? Qt.rgba(0x16/255, 0x19/255, 0x1d/255, 0.975)
+                                          : Qt.rgba(0xfc/255, 0xfc/255, 0xfd/255, 0.985)))
 
     /* The single glass sheet in the history view; its rows sit on top as
        plain content and carry no glass of their own. */
     /* 0.82 was glassy but group headers sit directly on this sheet, and
        high-contrast backdrop text read straight through them. Legibility of
        content on the glass wins over how glassy the glass is. */
-    readonly property color panelGlass: glass(tcolor("panel.background", dark ? Qt.rgba(0x14/255, 0x17/255, 0x1b/255, 0.93)
-                                                 : Qt.rgba(0xf4/255, 0xf5/255, 0xf8/255, 0.92)))
+    readonly property color panelGlass: glass(tstr("glass.panel", "") !== ""
+        ? tcolor("glass.panel", Qt.rgba(1, 1, 1, 0.62))
+        : tcolor("panel.background", dark ? Qt.rgba(0x14/255, 0x17/255, 0x1b/255, 0.93)
+                                           : Qt.rgba(0xf4/255, 0xf5/255, 0xf8/255, 0.92)))
 
     /* The notification centre and its configuration view share the popup
        width. [Appearance] NotifyWidth is the single persisted source; the old
@@ -208,8 +232,10 @@ QtObject {
     /* Genuinely translucent again, but now paired with 180% saturation and a
        proper glass edge. The earlier 0.88 looked washed out because the
        backdrop came through grey; the fix was chroma, not opacity. */
-    readonly property color background: glass(tcolor("osd.background", dark ? Qt.rgba(0x16/255, 0x19/255, 0x1d/255, 0.84)
-                                                 : Qt.rgba(0xf7/255, 0xf8/255, 0xfa/255, 0.80)))
+    readonly property color background: glass(tstr("glass.osd", "") !== ""
+        ? tcolor("glass.osd", Qt.rgba(1, 1, 1, 0.62))
+        : tcolor("osd.background", dark ? Qt.rgba(0x16/255, 0x19/255, 0x1d/255, 0.84)
+                                         : Qt.rgba(0xf7/255, 0xf8/255, 0xfa/255, 0.80)))
     /* Content surfaces: fully opaque, because they are read. */
     /* Rows inside the glass sheet are solid, not a translucent wash. A wash
        lets the desktop behind the *panel* bleed through the content sitting on
@@ -268,6 +294,36 @@ QtObject {
     readonly property color accent: Appearance.accentOverridden
                                     ? Appearance.accent
                                     : tcolor("accent", Appearance.accent)
+    /* onAccent is the text/glyph colour paired with an accent fill. Themes
+       state it explicitly; an AccentColor override recomputes black/white by
+       contrast. Old themes keep the white they always used. */
+    function _srgb(v) { return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+    function luminance(c) { return 0.2126 * _srgb(c.r) + 0.7152 * _srgb(c.g) + 0.0722 * _srgb(c.b) }
+    function contrast(c1, c2) {
+        const l1 = luminance(c1), l2 = luminance(c2)
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+    }
+    function autoOnColor(c) {
+        const black = Qt.rgba(0, 0, 0, 1)
+        const white = Qt.rgba(1, 1, 1, 1)
+        return contrast(c, black) >= contrast(c, white) ? black : white
+    }
+    readonly property color onAccent: Appearance.accentOverridden
+        ? autoOnColor(accent)
+        : (tstr("accent.on", "") !== "" ? tcolor("accent.on", "#ffffff") : Qt.rgba(1, 1, 1, 1))
+    /* Link follows AccentColor overrides; accent.graphic never does. */
+    readonly property color linkColor: Appearance.accentOverridden
+        ? accent
+        : tcolor("link", accent)
+    readonly property color graphic: tcolor("accent.graphic", accent)
+    readonly property bool hasGraphicToken: tstr("accent.graphic", "") !== ""
+    /* Cards that sit on a page (the settings rows) opt into the theme's
+       shadow.layers list. Floating surfaces always use it when they declare
+       one; luxury keeps cards flat and matte may omit the shadow entirely. */
+    readonly property bool cardShadowEnabled: tflag("shadow.cards", false)
+    readonly property color dividerColor: tcolor("divider", controlEdge)
+    readonly property color focusColor: accent
+    readonly property int focusWidth: Math.round(tnum("focus.width", 2))
     readonly property color critical: tcolor("urgency.critical", "#da4453")
 
     /* An "on" lock has to be unmistakable at a glance, so the chip fills with
@@ -289,17 +345,52 @@ QtObject {
     readonly property color chipHalo: Qt.rgba(accent.r, accent.g, accent.b, 0.26)
     readonly property int chipHaloWidth: Math.round(tnum("chip.haloWidth", 5))
     readonly property color trackColor: tcolor("slider.track", dark ? Qt.rgba(1,1,1,0.15) : Qt.rgba(0,0,0,0.13))
+    readonly property color sliderThumb: tcolor("slider.thumb", "#ffffff")
+    readonly property color sliderThumbEdge: tcolor("slider.thumbEdge", "transparent")
+    readonly property color toggleOff: tcolor("toggle.off", controlFill)
+    readonly property color toggleThumb: tcolor("toggle.thumb", "#ffffff")
+    readonly property color toggleKnob: tcolor("toggle.knob", "#ffffff")
+    readonly property bool hasInputTokens: tstr("input.background", "") !== ""
+    readonly property color inputBackground: tcolor("input.background", entryCard)
+    readonly property color inputEdge: tcolor("input.edge", entryCardEdge)
+
+    /* OSD roles: the icon and reading colour can be separate from the fill. */
+    readonly property bool hasOsdValueToken: tstr("osd.valueColor", "") !== ""
+    /* White by default so the glyph on an accent chip keeps its old look. */
+    readonly property color osdIconColor: tcolor("osd.iconColor", "#ffffff")
+    readonly property color osdValueColor: tcolor("osd.valueColor", foreground)
+    readonly property color osdAccentColor: tcolor("osd.accentColor", accent)
 
     /* Used where a state has no distinct glyph of its own. */
     readonly property real iconDimmedOpacity: tnum("icon.dimmedOpacity", 0.32)
 
-    readonly property string fontFamily: tstr("font.family", "Noto Sans")
+    readonly property string bodyFamily: tstr("font.body.family", "") !== ""
+        ? tfont("font.body.family", tstr("font.family", "Noto Sans"), tstr("font.body.generic", "sans-serif"))
+        : tstr("font.family", "Noto Sans")
+    readonly property string titleFamily: tstr("font.title.family", "") !== ""
+        ? tfont("font.title.family", tstr("font.family", "Noto Sans"), tstr("font.title.generic", "sans-serif"))
+        : tstr("font.family", "Noto Sans")
+    readonly property string fontFamily: bodyFamily
+    readonly property int bodyWeight: Math.round(tnum("font.body.weight", 400))
+    readonly property int titleWeight: Math.round(tnum("font.title.weight", 700))
     /* Appearance.fontSize wins when set; otherwise the theme's font.size;
        otherwise derived from Scale. Scale grows padding and icons too, so an
        explicit size is the way to get bigger text in the same layout. */
     readonly property int fontSize: Appearance.fontSize > 0
         ? Appearance.fontSize
         : Math.round(tnum("font.size", Math.max(7, Math.round(11 * s))))
+    /* font.letterSpacing in QML is in pixels; themes state em values. */
+    readonly property real _fontPx: fontSize * 4 / 3
+    readonly property real titleLetterSpacing: tnum("font.title.letterSpacing", 0) * _fontPx
+    readonly property real bodyLetterSpacing: tnum("font.body.letterSpacing", 0) * _fontPx
+
+    // ---- Sizing overrides ------------------------------------------------
+    readonly property int controlHeight: Math.round(tnum("size.controlHeight", px(40)))
+    /* Minimum pointer target; 0 on old themes keeps their compact controls. */
+    readonly property int hitTarget: Math.round(tnum("size.hitTarget", 0))
+    readonly property int osdMinHeight: Math.round(tnum("size.osdMinHeight", 0))
+    /* 0 means use the normal font size (old themes keep pointSize). */
+    readonly property int osdValuePixelSize: Math.round(tnum("size.osdValue", 0))
 
     // ---- Depth ------------------------------------------------------------
     /* Apple separates cards from the desktop with a soft shadow rather than an
@@ -312,6 +403,19 @@ QtObject {
     readonly property int shadowBlurMax: Math.round(tnum("shadow.blur", 40))
     readonly property real shadowOpacity: tnum("shadow.opacity", dark ? 0.48 : 0.22)
     readonly property int shadowYOffset: Math.round(tnum("shadow.offsetY", 8))
+    /* Explicit multi-layer shadows for newer themes; empty keeps the legacy
+       single MultiEffect shadow untouched. */
+    readonly property var shadowLayers: tlist("shadow.layers")
+    readonly property var pressedShadowLayers: tlist("shadow.pressed")
+
+    // ---- Background decoration ------------------------------------------
+    readonly property bool backdropEnabled: tflag("background.enabled", false)
+    readonly property color backdropColor: tcolor("background.color", "#EAF0F6")
+    readonly property var backdropSpots: tlist("background.spots")
+    function colorCss(c) {
+        return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + ","
+            + Math.round(c.b * 255) + "," + c.a + ")"
+    }
 
     // ---- Motion -----------------------------------------------------------
     /* Material's figures: 225ms in, 195ms out, paired decelerate/accelerate.

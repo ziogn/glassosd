@@ -23,7 +23,7 @@ Item {
     signal moved(real v)
     signal iconClicked()
 
-    implicitHeight: Math.max(Style.px(34), track.height)
+    implicitHeight: Math.max(Style.px(34), track.height, Style.hitTarget > 0 ? Style.hitTarget : 0)
     Layout.fillWidth: true
 
     RowLayout {
@@ -60,7 +60,7 @@ Item {
         Item {
             id: track
             Layout.fillWidth: true
-            height: Style.px(20)
+            height: Style.hitTarget > 0 ? Math.max(Style.px(20), Style.hitTarget) : Style.px(20)
 
             Rectangle {
                 id: groove
@@ -91,7 +91,9 @@ Item {
                 width: Style.px(14)
                 height: width
                 radius: width / 2
-                color: "#ffffff"
+                color: Style.sliderThumb
+                border.color: Style.sliderThumbEdge
+                border.width: 1
                 anchors.verticalCenter: parent.verticalCenter
                 x: Math.max(0, Math.min(parent.width - width,
                                         parent.width * root.value - width / 2))
@@ -131,7 +133,7 @@ Item {
             horizontalAlignment: Text.AlignRight
             text: Math.round(root.value * 100) + "%"
             color: Style.foregroundDim
-            font.family: Style.fontFamily
+            font.family: Style.bodyFamily
             font.pointSize: Style.fontSize - 1
         }
     }

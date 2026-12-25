@@ -31,6 +31,7 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QStringList>
+#include <QVariantList>
 
 class QFileSystemWatcher;
 
@@ -65,6 +66,17 @@ public:
     Q_INVOKABLE qreal num(const QString &key, qreal fallback) const;
     Q_INVOKABLE QString str(const QString &key, const QString &fallback) const;
     Q_INVOKABLE bool flag(const QString &key, bool fallback) const;
+    /* Array-valued keys, such as shadow layer lists. Object entries become
+       maps; a "color" member is parsed into a QColor. */
+    Q_INVOKABLE QVariantList list(const QString &key) const;
+    /* Parse a CSS-ish colour string from a list entry or token. */
+    Q_INVOKABLE QColor cssColor(const QString &spec) const;
+    /* Pick the first installed family from the comma-separated chain stored
+       at key, or the fallback when the key is absent. When none of the listed
+       families is installed, the system serif or sans font is returned
+       according to `generic` ("serif" or anything else). */
+    Q_INVOKABLE QString fontFamily(const QString &key, const QString &fallback,
+                                   const QString &generic) const;
 
     /* Where a theme may be installed, most specific first. Exposed so
        `glassosdctl themes` can list what is available without duplicating the

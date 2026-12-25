@@ -132,7 +132,7 @@ Window {
         shadow: true
         implicitWidth: Math.max(OsdModel.showingProgress ? Style.minWidth : Style.minWidthText,
                                 content.implicitWidth + Style.pillPaddingH * 2)
-        implicitHeight: Style.chipSize + Style.padding * 2
+        implicitHeight: Math.max(Style.chipSize + Style.padding * 2, Style.osdMinHeight)
         /* Centred inside the padded window rather than filling it, so the pad
            stays clear on all four sides for the shadow. */
         width: implicitWidth
@@ -203,7 +203,7 @@ Window {
                     border.color: Style.chipHalo
                     border.width: Style.chipHaloWidth
                     antialiasing: true
-                    opacity: OsdModel.iconAccent ? 1 : 0
+                    opacity: OsdModel.iconAccent && Style.chipHaloWidth > 0 ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: 160 } }
                 }
 
@@ -247,7 +247,8 @@ Window {
                     source: osdGlyph
                     visible: Icons.isMonochrome(OsdModel.iconName)
                     colorization: 1.0
-                    colorizationColor: OsdModel.iconAccent ? "#ffffff" : Style.foreground
+                    colorizationColor: OsdModel.iconAccent ? Style.osdIconColor
+                                                           : (Style.hasGraphicToken ? Style.graphic : Style.foreground)
                     opacity: OsdModel.iconDimmed ? Style.iconDimmedOpacity : 1.0
                     Behavior on opacity { NumberAnimation { duration: 140 } }
                 }
@@ -271,7 +272,7 @@ Window {
                     radius: parent.radius
                     width: parent.width * Math.min(1, OsdModel.maxValue > 0
                                                       ? OsdModel.value / OsdModel.maxValue : 0)
-                    color: OsdModel.value > 100 ? Style.critical : Style.accent
+                    color: OsdModel.value > 100 ? Style.critical : Style.osdAccentColor
                     Behavior on width { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
                 }
             }
@@ -302,7 +303,7 @@ Window {
                         readonly property real cover:
                             Math.max(0, Math.min(1, segments.filled - index))
 
-                        color: OsdModel.value > 100 ? Style.critical : Style.accent
+                        color: OsdModel.value > 100 ? Style.critical : Style.osdAccentColor
                         opacity: 0.18 + 0.82 * cover
                         Behavior on opacity {
                             NumberAnimation { duration: 110 }
@@ -333,9 +334,15 @@ Window {
                 text: OsdModel.showingProgress
                       ? Math.round(OsdModel.value) + "%"
                       : OsdModel.text
-                color: OsdModel.showingProgress ? Style.foregroundDim : Style.foreground
-                font.family: Style.fontFamily
-                font.pointSize: Style.fontSize
+                color: Style.hasOsdValueToken
+                       ? Style.osdValueColor
+                       : (OsdModel.showingProgress ? Style.foregroundDim : Style.foreground)
+                font.family: Style.bodyFamily
+                /* size.osdValue is specified in pixels by the PRD; keep the
+                   legacy point-size path when a theme does not declare it. */
+                font.pointSize: Style.osdValuePixelSize > 0 ? -1 : Style.fontSize
+                font.pixelSize: Style.osdValuePixelSize > 0 ? Style.osdValuePixelSize : -1
+                font.weight: Style.bodyWeight
                 font.features: { "tnum": 1 }   // stop the width jittering per digit
                 elide: Text.ElideRight
             }

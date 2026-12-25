@@ -225,6 +225,25 @@ void ThemeConfig::scanThemes()
 
             QVariantMap entry;
             entry.insert(QStringLiteral("name"), name);
+            /* Human-readable name from the theme file's displayName (or
+               title), so the picker does not have to show file names. */
+            QString title = name;
+            QFile themeFile(info.absoluteFilePath());
+            if (themeFile.open(QIODevice::ReadOnly)) {
+                QJsonParseError parseError;
+                const QJsonDocument document = QJsonDocument::fromJson(themeFile.readAll(), &parseError);
+                if (parseError.error == QJsonParseError::NoError && document.isObject()) {
+                    const QJsonObject object = document.object();
+                    const QString displayName = object.value(QStringLiteral("displayName")).toString().trimmed();
+                    const QString altTitle = object.value(QStringLiteral("title")).toString().trimmed();
+                    if (!displayName.isEmpty()) {
+                        title = displayName;
+                    } else if (!altTitle.isEmpty()) {
+                        title = altTitle;
+                    }
+                }
+            }
+            entry.insert(QStringLiteral("title"), title);
             entry.insert(QStringLiteral("path"), info.absoluteFilePath());
             entry.insert(QStringLiteral("selected"), selected);
             themes.append(entry);

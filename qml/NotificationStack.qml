@@ -298,23 +298,23 @@ Window {
                     visible: storm.waiting
                     text: i18n("%1 waiting", NotificationModel.hiddenCount)
                     color: Style.foregroundDim
-                    font.family: Style.fontFamily
+                    font.family: Style.bodyFamily
                     font.pointSize: Style.fontSize - 1
                 }
                 Text {
                     visible: storm.waiting
                     text: "·"
                     color: Style.foregroundDim
-                    font.family: Style.fontFamily
+                    font.family: Style.bodyFamily
                     font.pointSize: Style.fontSize - 1
                 }
                 Text {
                     id: clearAll
                     text: i18n("Clear all")
-                    color: stormHover.hovered ? Style.accent : Style.foreground
-                    font.family: Style.fontFamily
+                    color: stormHover.hovered ? Style.linkColor : Style.foreground
+                    font.family: Style.bodyFamily
                     font.pointSize: Style.fontSize - 1
-                    font.weight: Font.DemiBold
+                    font.weight: Style.titleWeight
                 }
             }
         }

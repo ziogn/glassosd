@@ -53,18 +53,25 @@ Item {
                 Layout.columnSpan: Math.min(cell.span, ButtonsModel.perRow)
                 Layout.preferredWidth: root.cellW * Layout.columnSpan
                                      + root.gap * (Layout.columnSpan - 1)
-                Layout.preferredHeight: Style.px(40)
-                height: Style.px(40)
-                radius: Style.px(12)
+                readonly property int cellHeight: Style.hitTarget > 0
+                    ? Math.max(Style.controlHeight, Style.hitTarget) : Style.controlHeight
+                Layout.preferredHeight: cellHeight
+                height: cellHeight
+                radius: Style.buttonRadius >= 0 ? Style.buttonRadius : Style.px(12)
+                activeFocusOnTab: true
 
                 /* An active toggle fills with accent. Anything subtler — a
                    tinted border, a corner dot — is not readable at a glance,
                    and glanceability is the only thing this grid is for. */
                 color: cell.active ? Style.chipAccent
-                                   : (area.containsMouse ? Style.controlFillHover
-                                                         : Style.controlFill)
-                border.width: Style.edgeWidth
-                border.color: cell.active ? "transparent" : Style.controlEdge
+                                   : (area.pressed ? Style.controlFillActive
+                                      : (area.containsMouse ? Style.controlFillHover
+                                                            : Style.controlFill))
+                border.width: cell.activeFocus ? Style.focusWidth : Style.edgeWidth
+                border.color: cell.activeFocus ? Style.focusColor
+                            : (cell.active ? "transparent" : Style.controlEdge)
+                Keys.onSpacePressed: ButtonsModel.activate(cell.index)
+                Keys.onReturnPressed: ButtonsModel.activate(cell.index)
 
                 Behavior on color { ColorAnimation { duration: 120 } }
 
@@ -101,8 +108,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: cell.iconName === "" || cell.showsLabel
                         text: cell.label !== "" ? cell.label : cell.tooltip
-                        color: cell.active ? "#ffffff" : Style.foreground
-                        font.family: Style.fontFamily
+                        color: cell.active ? Style.onAccent : Style.foreground
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize
                         /* Never wider than the room actually left over, so a
                            label that does not fit is shortened rather than
@@ -119,6 +126,7 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    onPressed: cell.forceActiveFocus()
                     onClicked: ButtonsModel.activate(cell.index)
                 }
 
@@ -142,7 +150,7 @@ Item {
                         anchors.centerIn: parent
                         text: cell.tooltip
                         color: Style.foreground
-                        font.family: Style.fontFamily
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 1
                     }
                 }

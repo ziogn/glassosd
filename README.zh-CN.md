@@ -19,10 +19,12 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 它天生带有玻璃质感的外观，因为这正是它被打造出来的目的。但它并不被局限于此——
 每一种颜色、圆角、阴影和字体都来自一个 JSON 主题文件，仓库也包含完全不带
-半透明效果的 Material、Nord 和扁平主题。参见[主题](#配置)。
+半透明效果的 Material、Nord 和扁平主题，以及四套内置预设（柔和立体、玻璃质感、
+深色高级、智控哑光夜）。参见[主题](#配置)。
 
 ```bash
-glassosdctl theme-file material-dark   # 或 nord、frosted、rose、glass-dark
+glassosdctl theme-file material-dark   # 或 nord、frosted、rose、glass-dark、liquid-glass
+glassosdctl theme-file glass-light     # 或 soft-neumorphic、luxury-dark、matte-night
 ```
 
 > **模糊强度是合成器的设置，不是我们的。**
@@ -358,6 +360,32 @@ glassosdctl test                 # 触发演示序列
 
 保存文件会为正在运行的守护进程重新应用主题。[`themes/`](themes/) 中的
 `material-dark.json` 和 `nord.json` 是完全关闭玻璃效果的完整示例。
+
+[`themes/`](themes/) 随仓库提供十套主题，其中四套新预设带有在配置视图中显示的
+`displayName`：
+
+- `soft-neumorphic.json`（柔和立体）——浅色新拟物，双层外阴影与按压内阴影，
+  无毛玻璃、无背景光斑。
+- `glass-light.json`（玻璃质感）——浅色半透明玻璃卡片、面板与 OSD，叠加固定的
+  双径向光斑，正文/输入/列表保持实色；合成器不支持模糊或 Solidity 为 1.0 时
+  降级为 `#F7F9FC`。
+- `luxury-dark.json`（深色高级）——`#0E0E10` 底与 `#18181B` 卡片，香槟金限量使用，
+  标题衬线体 500 字重、0.04em 字距，间距约为 1.25 倍。
+- `matte-night.json`（智控哑光夜）——哑光深色表面，琥珀主色搭配冰青图形色，
+  无玻璃无光晕，64px 命中区与 40px 大号 OSD 读数。
+
+新增令牌全部可选，省略时保持旧行为（单层 `shadow.*`、标题与正文共用
+`font.family`、链接与图形沿用 accent、所有表面沿用玻璃逻辑）。包括
+`accent.on`、`accent.graphic`、`link`、`divider`、`font.title.*` / `font.body.*`、
+`radius.panel` / `radius.settings` / `radius.osd` / `radius.button`、
+`shadow.layers` / `shadow.pressed` / `shadow.cards`、`glass.enabled` / `glass.card` /
+`glass.panel` / `glass.osd` / `glass.fallback`、`background.enabled` /
+`background.color` / `background.spots`、`input.*`、`toggle.*`、`slider.*`、
+`osd.*` 以及 `size.hitTarget` / `size.osdMinHeight` / `size.osdValue`。
+`shadow.cards`（默认 false）使设置卡片启用 `shadow.layers` / 玻璃表面；
+其余主题保持平面卡片。详见
+`man glassosdrc`。`accent.graphic` 只用于图标、图形、大号读数与进度，不用于
+正文或按钮文字，且不被 `AccentColor` 覆盖。
 
 通知中心的**配置**视图在图形界面中提供相同的控制。在**弹窗与超时**下，
 它可以实时更改弹窗位置和边距。其**主题**类别可以切换主题文件、深色/浅色调色板
