@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop 1440x900">
+  <title>glassosd · 桌面主题演示</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body class="desktop" data-theme="glass" data-scene="notify" data-fallback="off">
+  <header class="topbar">
+    <a class="brand" href="index.html" aria-label="返回主题总览">
+      <span class="brand-mark" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-tabler-bell-ringing-outline"></use></svg></span>
+      <span>glassosd</span>
+      <span class="brand-sub">主题原型</span>
+    </a>
+    <div class="bar-center">
+      <span>12月26日 周六</span>
+      <span class="dot" aria-hidden="true"></span>
+      <span>14:32</span>
+      <span class="dnd-indicator" id="dndIndicator" hidden><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-moon-outline"></use></svg>勿扰模式</span>
+    </div>
+    <div class="topbar-right">
+      <span class="bar-data" id="wifiData" role="img" aria-label="无线网络：已连接"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-wifi-outline"></use></svg></span>
+      <span class="bar-data" role="img" aria-label="电池电量 86%"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-battery-outline"></use></svg><span>86%</span></span>
+      <button class="bar-icon" id="volumeButton" type="button" data-open-osd aria-label="显示音量 OSD" title="显示音量 OSD"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-volume-outline"></use></svg></button>
+      <button class="bar-icon" id="bellButton" type="button" data-open-center aria-label="打开通知中心" title="通知中心 (N)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-bell-outline"></use></svg><span class="bar-badge" id="notifyBadge">3</span></button>
+      <button class="bar-icon" id="settingsButton" type="button" data-open-theme aria-label="打开主题设置" title="主题设置 (T)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
+    </div>
+  </header>
+
+  <main class="desktop-stage">
+    <div class="osd" id="osd" role="button" tabindex="0" aria-label="音量 65%，点击切换为亮度">
+      <span class="osd-icon" aria-hidden="true"><svg class="icon"><use id="osdIconUse" href="icons.svg#ic-tabler-volume-outline"></use></svg></span>
+      <div class="osd-body">
+        <span class="osd-eyebrow" id="osdLabel">音量</span>
+        <div class="osd-segments" id="osdSegments" aria-hidden="true"></div>
+      </div>
+      <span class="osd-value"><span id="osdValue">65</span><span class="osd-unit">%</span></span>
+    </div>
+
+    <section class="notify-stack" id="notifyStack" aria-label="通知叠层"></section>
+
+    <aside class="center-panel" id="centerPanel" aria-label="通知中心" hidden>
+      <div class="panel-inner">
+        <header class="panel-head">
+          <div class="panel-title-group">
+            <button class="icon-btn" id="centerClose" type="button" aria-label="关闭通知中心" title="关闭 (Esc)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg></button>
+            <div>
+              <p class="eyebrow">NOTIFICATION CENTER</p>
+              <h2 class="panel-title">通知中心</h2>
+            </div>
+          </div>
+          <div class="panel-head-actions">
+            <button class="chip-btn" id="markAllRead" type="button">全部已读</button>
+            <button class="icon-btn" type="button" data-open-theme aria-label="打开主题设置" title="主题设置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
+          </div>
+        </header>
+        <div class="panel-search">
+          <label class="search-field">
+            <span class="sr-only">搜索通知</span>
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-search-outline"></use></svg>
+            <input class="input" id="notifySearch" type="search" placeholder="搜索通知" autocomplete="off">
+          </label>
+        </div>
+        <div class="panel-scroll" id="panelScroll">
+          <div class="update-banner">
+            <span class="update-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-tabler-refresh-outline"></use></svg></span>
+            <div class="update-copy">
+              <span class="update-title">主题更新已就绪</span>
+              <span class="update-text">4 套内置主题 · 14:20</span>
+            </div>
+            <button class="text-btn" type="button" data-open-theme>查看</button>
+          </div>
+          <div id="notifyList"></div>
+        </div>
+        <footer class="panel-controls">
+          <div class="slider-row" data-kind="volume">
+            <span class="slider-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-tabler-volume-outline"></use></svg></span>
+            <label class="sr-only" for="volumeSlider">音量</label>
+            <input class="slider" id="volumeSlider" type="range" min="0" max="100" step="1" value="65">
+            <output class="slider-value" id="volumeValue" for="volumeSlider">65%</output>
+          </div>
+          <div class="slider-row" data-kind="brightness">
+            <span class="slider-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-tabler-sun-outline"></use></svg></span>
+            <label class="sr-only" for="brightnessSlider">亮度</label>
+            <input class="slider" id="brightnessSlider" type="range" min="0" max="100" step="1" value="85">
+            <output class="slider-value" id="brightnessValue" for="brightnessSlider">85%</output>
+          </div>
+          <div class="control-row">
+            <button class="dnd-toggle" id="dndToggle" type="button" role="switch" aria-checked="false">
+              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+              <span class="switch-label">勿扰模式</span>
+            </button>
+            <div class="quick-actions" role="group" aria-label="快捷控制">
+              <button class="control-btn" id="wifiQuick" type="button" data-quick="wifi" aria-label="关闭无线网络" aria-pressed="true" title="无线网络"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-wifi-outline"></use></svg></button>
+              <button class="control-btn" type="button" data-quick="lock" aria-label="锁定屏幕" title="锁定屏幕"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-lock-outline"></use></svg></button>
+              <button class="control-btn" type="button" data-quick="theme" aria-label="打开主题设置" title="主题设置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
+              <button class="control-btn" type="button" data-quick="power" aria-label="电源菜单" title="电源菜单"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-power-outline"></use></svg></button>
+            </div>
+          </div>
+        </footer>
+      </div>
+    </aside>
+
+    <aside class="center-panel" id="themePanel" aria-label="主题设置" hidden>
+      <div class="panel-inner">
+        <header class="panel-head">
+          <div class="panel-title-group">
+            <button class="icon-btn" id="themeClose" type="button" aria-label="关闭主题设置" title="关闭 (Esc)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg></button>
+            <div>
+              <p class="eyebrow">APPEARANCE</p>
+              <h2 class="panel-title">主题设置</h2>
+            </div>
+          </div>
+          <div class="panel-head-actions">
+            <span class="pill" id="themePill">玻璃质感</span>
+          </div>
+        </header>
+        <div class="panel-scroll theme-scroll">
+          <section class="setting-section">
+            <div class="section-heading">
+              <h3>主题文件</h3>
+              <p>四套内置主题随仓库提供，选中即应用全部令牌。</p>
+            </div>
+            <div class="theme-list" id="themeOptions" role="radiogroup" aria-label="主题文件"></div>
+          </section>
+          <section class="setting-section">
+            <div class="section-heading">
+              <h3>配色方案</h3>
+              <p>亮色或暗色由主题文件定义，切换主题时自动跟随。</p>
+            </div>
+            <div class="segmented" id="schemeOptions" role="radiogroup" aria-label="配色方案"></div>
+            <p class="setting-note" id="schemeNote"></p>
+          </section>
+          <section class="setting-section">
+            <div class="section-heading">
+              <h3>强调色</h3>
+              <p>强调色用于主按钮、选中态和关键图形，其余层级由主题表面色承担。</p>
+            </div>
+            <div class="accent-row" id="accentRow"></div>
+          </section>
+          <section class="setting-section">
+            <div class="section-heading">
+              <h3>组件样式</h3>
+              <p>以下 8 个字段均读取自当前主题令牌。</p>
+            </div>
+            <dl class="component-specs" id="componentSpecs"></dl>
+          </section>
+          <p class="panel-footnote"><strong>原型提示：</strong>主题文件位于 <code>themes/</code>；此处切换会同时更新桌面、通知、OSD 与侧栏。</p>
+        </div>
+      </div>
+    </aside>
+
+    <nav class="dock" aria-label="程序坞">
+      <button class="dock-app" type="button" data-dock="mail" aria-label="邮件" title="邮件"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-mail-outline"></use></svg></button>
+      <button class="dock-app is-active" type="button" data-dock="chat" aria-label="聊天" title="聊天"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-message-outline"></use></svg></button>
+      <button class="dock-app" type="button" data-dock="calendar" aria-label="日历" title="日历"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-calendar-outline"></use></svg></button>
+      <button class="dock-app" type="button" data-dock="folder" aria-label="文件" title="文件"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-folder-outline"></use></svg></button>
+      <span class="dock-sep" aria-hidden="true"></span>
+      <button class="dock-app" type="button" data-dock="settings" data-open-theme aria-label="主题设置" title="主题设置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
+    </nav>
+  </main>
+
+  <aside class="proto-panel" id="protoPanel" aria-label="原型控制面板">
+    <div class="proto-head">
+      <div>
+        <p class="proto-eyebrow">PROTOTYPE</p>
+        <h2>原型控制</h2>
+      </div>
+      <button class="proto-collapse" id="protoCollapse" type="button" aria-label="收起原型控制面板" aria-expanded="true">−</button>
+    </div>
+    <div class="proto-body">
+      <p class="proto-label">主题</p>
+      <div class="proto-themes" role="group" aria-label="切换主题">
+        <button class="proto-theme" type="button" data-proto-theme="soft" aria-pressed="false"><span class="proto-swatch soft" aria-hidden="true"></span>柔和立体</button>
+        <button class="proto-theme" type="button" data-proto-theme="glass" aria-pressed="false"><span class="proto-swatch glass" aria-hidden="true"></span>玻璃质感</button>
+        <button class="proto-theme" type="button" data-proto-theme="luxury" aria-pressed="false"><span class="proto-swatch luxury" aria-hidden="true"></span>深色高级</button>
+        <button class="proto-theme" type="button" data-proto-theme="matte" aria-pressed="false"><span class="proto-swatch matte" aria-hidden="true"></span>智控哑光夜</button>
+      </div>
+      <p class="proto-label">场景</p>
+      <div class="proto-scenes" role="group" aria-label="切换场景">
+        <button type="button" data-proto-scene="notify" aria-pressed="false">通知</button>
+        <button type="button" data-proto-scene="center" aria-pressed="false">通知中心</button>
+        <button type="button" data-proto-scene="theme" aria-pressed="false">主题设置</button>
+      </div>
+      <div class="proto-fallback" id="fallbackRow">
+        <div class="proto-fallback-copy">
+          <span class="fallback-title">玻璃无模糊降级</span>
+          <small>仅玻璃质感生效 · 回退 #F7F9FC</small>
+        </div>
+        <button class="proto-switch" id="fallbackToggle" type="button" role="switch" aria-checked="false" aria-label="玻璃无模糊降级"><span></span></button>
+      </div>
+      <div class="proto-foot">
+        <a class="proto-link" href="index.html">← 返回主题总览</a>
+        <button class="proto-reset" type="button">重置演示</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "screens": {
+    "desktop.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1440x900"
+      }
+    },
+    "index.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1440x900"
+      }
+    }
+  },
+  "devices": [
+    "1280x800"
+  ],
+  "format": "dsh-design-studio/page-settings@1"
+}
