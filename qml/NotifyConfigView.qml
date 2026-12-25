@@ -185,7 +185,7 @@ Item {
             const entry = list[i]
             out.push({
                 name: entry.name,
-                title: entry.name,
+                title: entry.title || entry.name,
                 path: entry.path,
                 selected: entry.selected === true
             })
@@ -202,6 +202,35 @@ Item {
                 return true
         }
         return false
+    }
+
+    /* Setting cards. Themes with shadow.cards get an elevated GlassPanel (the
+       soft theme's double outer shadow, the glass theme's translucent card);
+       every other theme keeps the plain solid rectangle it always had. */
+    component CardBackground: Item {
+        id: background
+        property color fillColor: Style.entryCard
+        property color borderColor: Style.entryCardEdge
+        property real cornerRadius: Style.settingsRadius >= 0
+                                          ? Style.settingsRadius : Style.px(10)
+
+        GlassPanel {
+            visible: Style.cardShadowEnabled
+            anchors.fill: parent
+            shadow: true
+            glass: Style.glassEnabled
+            surfaceColor: Style.glassEnabled ? Style.cardBackground : background.fillColor
+            edgeColor: Style.glassEnabled ? Style.glassEdge : background.borderColor
+            radius: background.cornerRadius
+        }
+        Rectangle {
+            visible: !Style.cardShadowEnabled
+            anchors.fill: parent
+            radius: background.cornerRadius
+            color: background.fillColor
+            border.color: background.borderColor
+            border.width: 1
+        }
     }
 
     /* A numeric field with an explicit unit. Invalid input is rejected before
@@ -221,9 +250,13 @@ Item {
         implicitWidth: Style.px(74) + (hasUnit ? unitText.implicitWidth + Style.px(8) : 0)
         implicitHeight: Style.px(32)
         radius: Style.px(8)
-        color: numberInput.activeFocus ? Style.controlFillHover : Style.controlFill
-        border.color: numberInput.activeFocus ? Style.accent : Style.controlEdge
-        border.width: 1
+        color: Style.hasInputTokens
+            ? Style.inputBackground
+            : (numberInput.activeFocus ? Style.controlFillHover : Style.controlFill)
+        border.color: numberInput.activeFocus
+            ? Style.focusColor
+            : (Style.hasInputTokens ? Style.inputEdge : Style.controlEdge)
+        border.width: numberInput.activeFocus ? Style.focusWidth : 1
         Behavior on color { ColorAnimation { duration: 100 } }
 
         TextInput {
@@ -238,8 +271,8 @@ Item {
             verticalAlignment: TextInput.AlignVCenter
             color: Style.foreground
             selectionColor: Style.accent
-            selectedTextColor: "white"
-            font.family: Style.fontFamily
+            selectedTextColor: Style.onAccent
+            font.family: Style.bodyFamily
             font.pointSize: Style.fontSize - 1
             inputMethodHints: Qt.ImhDigitsOnly
             selectByMouse: true
@@ -254,7 +287,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: field.unit
             color: Style.foregroundDim
-            font.family: Style.fontFamily
+            font.family: Style.bodyFamily
             font.pointSize: Style.fontSize - 3
         }
 
@@ -303,7 +336,7 @@ Item {
 
     /* One setting: title and key on the left, the control on the right for
        booleans and numbers; enum choices sit below the explanation. */
-    component SettingRow: Rectangle {
+    component SettingRow: Item {
         id: row
         property var setting: ({ key: "", title: "", detail: "", kind: "bool", minimum: 0, maximum: 2147483647, unit: "", choices: [], restart: false })
         /* Non-empty switches the row from the global NotifyConfig keys to
@@ -322,11 +355,12 @@ Item {
             return NotifyConfig.values[fieldKey]
         }
 
-        implicitHeight: rowContent.implicitHeight + Style.px(20)
-        radius: Style.px(10)
-        color: Style.entryCard
-        border.color: Style.entryCardEdge
-        border.width: 1
+        implicitHeight: Math.max(rowContent.implicitHeight + Style.px(20),
+                                 Style.hitTarget > 0 ? Style.hitTarget : 0)
+        /* Themes that declare shadow.cards get a real elevated card (the
+           soft theme's double outer shadow, the glass theme's translucent
+           card); every other theme keeps the exact solid row from before. */
+        CardBackground { anchors.fill: parent }
 
         function commitValue(next) {
             /* NotifyConfig writes the key and reports failures through its
@@ -379,7 +413,7 @@ Item {
             id: rowContent
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: parent.top
+            anchors.verticalCenter: parent.verticalCenter
             anchors.margins: Style.px(10)
             spacing: Style.px(5)
 
@@ -396,9 +430,9 @@ Item {
                         Layout.fillWidth: true
                         text: row.setting.title
                         color: Style.foreground
-                        font.family: Style.fontFamily
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 1
-                        font.bold: true
+                        font.weight: Style.titleWeight
                         wrapMode: Text.WordWrap
                     }
 
@@ -410,7 +444,7 @@ Item {
                             Layout.fillWidth: true
                             text: row.fieldKey
                             color: Style.foregroundDim
-                            font.family: Style.fontFamily
+                            font.family: Style.bodyFamily
                             font.pointSize: Style.fontSize - 3
                             elide: Text.ElideRight
                         }
@@ -429,7 +463,7 @@ Item {
                                 anchors.centerIn: parent
                                 text: i18n("Restart required")
                                 color: Style.accent
-                                font.family: Style.fontFamily
+                                font.family: Style.bodyFamily
                                 font.pointSize: Style.fontSize - 4
                             }
                         }
@@ -465,7 +499,7 @@ Item {
                 Layout.fillWidth: true
                 text: row.setting.detail
                 color: Style.foregroundDim
-                font.family: Style.fontFamily
+                font.family: Style.bodyFamily
                 font.pointSize: Style.fontSize - 3
                 wrapMode: Text.WordWrap
             }
@@ -500,10 +534,10 @@ Item {
 
                         Layout.fillWidth: true
                         implicitHeight: optionText.implicitHeight + Style.px(12)
-                        radius: Style.px(8)
+                        radius: Style.buttonRadius >= 0 ? Style.buttonRadius : Style.px(8)
                         color: selected ? Style.controlFill
                                         : (optionHover.containsMouse ? Style.controlFillHover : "transparent")
-                        border.color: selected ? Style.accent : Style.controlEdge
+                        border.color: selected ? Style.focusColor : Style.controlEdge
                         border.width: 1
 
                         Rectangle {
@@ -515,7 +549,7 @@ Item {
                             height: width
                             radius: width / 2
                             color: "transparent"
-                            border.color: option.selected ? Style.accent : Style.foregroundDim
+                            border.color: option.selected ? Style.focusColor : Style.foregroundDim
                             border.width: 1.5
 
                             Rectangle {
@@ -537,7 +571,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             text: row.choiceLabel(option.modelData)
                             color: Style.foreground
-                            font.family: Style.fontFamily
+                            font.family: Style.bodyFamily
                             font.pointSize: Style.fontSize - 2
                             wrapMode: Text.WordWrap
                         }
@@ -557,7 +591,7 @@ Item {
                 visible: row.errorText !== ""
                 text: row.errorText
                 color: Style.critical
-                font.family: Style.fontFamily
+                font.family: Style.bodyFamily
                 font.pointSize: Style.fontSize - 3
                 wrapMode: Text.WordWrap
             }
@@ -575,9 +609,13 @@ Item {
         implicitWidth: Style.px(98)
         implicitHeight: Style.px(32)
         radius: Style.px(8)
-        color: colorInput.activeFocus ? Style.controlFillHover : Style.controlFill
-        border.color: colorInput.activeFocus ? Style.accent : Style.controlEdge
-        border.width: 1
+        color: Style.hasInputTokens
+            ? Style.inputBackground
+            : (colorInput.activeFocus ? Style.controlFillHover : Style.controlFill)
+        border.color: colorInput.activeFocus
+            ? Style.focusColor
+            : (Style.hasInputTokens ? Style.inputEdge : Style.controlEdge)
+        border.width: colorInput.activeFocus ? Style.focusWidth : 1
         Behavior on color { ColorAnimation { duration: 100 } }
 
         function resetText() {
@@ -613,8 +651,8 @@ Item {
             verticalAlignment: TextInput.AlignVCenter
             color: Style.foreground
             selectionColor: Style.accent
-            selectedTextColor: "white"
-            font.family: Style.fontFamily
+            selectedTextColor: Style.onAccent
+            font.family: Style.bodyFamily
             font.pointSize: Style.fontSize - 1
             inputMethodHints: Qt.ImhNoPredictiveText
             maximumLength: 7
@@ -628,7 +666,7 @@ Item {
     /* One component style key from the selected theme file. Format errors are
        rejected locally and a failed save resets the text to the stored value;
        the theme file is reloaded so Style.qml repaints immediately. */
-    component StyleField: Rectangle {
+    component StyleField: Item {
         id: field
         property string styleKey: ""
         property string title: ""
@@ -647,11 +685,9 @@ Item {
         readonly property bool editable: ThemeConfig.styleEditable
         readonly property int maximumLength: kind === "color" ? 64 : (kind === "number" ? 12 : 128)
         implicitHeight: styleContent.implicitHeight + Style.px(20)
-        radius: Style.px(10)
-        color: Style.entryCard
-        border.color: Style.entryCardEdge
-        border.width: 1
         opacity: editable ? 1.0 : 0.65
+
+        CardBackground { anchors.fill: parent }
 
         function validColor(raw) {
             if (/^@\S+$/.test(raw))
@@ -727,9 +763,9 @@ Item {
                         Layout.fillWidth: true
                         text: field.title
                         color: Style.foreground
-                        font.family: Style.fontFamily
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 1
-                        font.bold: true
+                        font.weight: Style.titleWeight
                         wrapMode: Text.WordWrap
                     }
 
@@ -737,7 +773,7 @@ Item {
                         Layout.fillWidth: true
                         text: field.styleKey
                         color: Style.foregroundDim
-                        font.family: Style.fontFamily
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 3
                         elide: Text.ElideRight
                     }
@@ -747,9 +783,13 @@ Item {
                     Layout.fillWidth: true
                     implicitHeight: Style.px(32)
                     radius: Style.px(8)
-                    color: styleInput.activeFocus ? Style.controlFillHover : Style.controlFill
-                    border.color: styleInput.activeFocus ? Style.accent : Style.controlEdge
-                    border.width: 1
+                    color: Style.hasInputTokens
+                        ? Style.inputBackground
+                        : (styleInput.activeFocus ? Style.controlFillHover : Style.controlFill)
+                    border.color: styleInput.activeFocus
+                        ? Style.focusColor
+                        : (Style.hasInputTokens ? Style.inputEdge : Style.controlEdge)
+                    border.width: styleInput.activeFocus ? Style.focusWidth : 1
                     Behavior on color { ColorAnimation { duration: 100 } }
 
                     Text {
@@ -762,7 +802,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: field.placeholder
                         color: Style.foregroundDim
-                        font.family: Style.fontFamily
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 1
                         elide: Text.ElideRight
                     }
@@ -780,8 +820,8 @@ Item {
                         verticalAlignment: TextInput.AlignVCenter
                         color: Style.foreground
                         selectionColor: Style.accent
-                        selectedTextColor: "white"
-                        font.family: Style.fontFamily
+                        selectedTextColor: Style.onAccent
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 1
                         inputMethodHints: field.kind === "number" ? Qt.ImhFormattedNumbersOnly : Qt.ImhNoPredictiveText
                         maximumLength: field.maximumLength
@@ -800,7 +840,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: field.unit
                         color: Style.foregroundDim
-                        font.family: Style.fontFamily
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 3
                     }
                 }
@@ -810,7 +850,7 @@ Item {
                 Layout.fillWidth: true
                 text: field.detail
                 color: Style.foregroundDim
-                font.family: Style.fontFamily
+                font.family: Style.bodyFamily
                 font.pointSize: Style.fontSize - 3
                 wrapMode: Text.WordWrap
             }
@@ -820,7 +860,7 @@ Item {
                 visible: field.errorText !== ""
                 text: field.errorText
                 color: Style.critical
-                font.family: Style.fontFamily
+                font.family: Style.bodyFamily
                 font.pointSize: Style.fontSize - 3
                 wrapMode: Text.WordWrap
             }
@@ -871,16 +911,17 @@ Item {
                     Layout.fillWidth: true
                     text: i18n("Notification settings")
                     color: Style.foreground
-                    font.family: Style.fontFamily
+                    font.family: Style.titleFamily
                     font.pointSize: Style.fontSize + 3
-                    font.bold: true
+                    font.weight: Style.titleWeight
+                    font.letterSpacing: Style.titleLetterSpacing
                 }
 
                 Text {
                     Layout.fillWidth: true
                     text: i18n("Changes are saved directly to ~/.config/glassosdrc")
                     color: Style.foregroundDim
-                    font.family: Style.fontFamily
+                    font.family: Style.bodyFamily
                     font.pointSize: Style.fontSize - 3
                     elide: Text.ElideRight
                 }
@@ -938,7 +979,7 @@ Item {
                 anchors.margins: Style.px(7)
                 text: view.errorText
                 color: Style.foreground
-                font.family: Style.fontFamily
+                font.family: Style.bodyFamily
                 font.pointSize: Style.fontSize - 2
                 wrapMode: Text.WordWrap
             }
@@ -990,7 +1031,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             text: categoryButton.modelData.label
                             color: categoryButton.selected ? Style.foreground : Style.foregroundDim
-                            font.family: Style.fontFamily
+                            font.family: Style.bodyFamily
                             font.pointSize: Style.fontSize - 2
                             font.bold: categoryButton.selected
                             wrapMode: Text.WordWrap
@@ -1015,9 +1056,10 @@ Item {
                     Layout.fillWidth: true
                     text: view.categories[view.categoryIndex].label
                     color: Style.foreground
-                    font.family: Style.fontFamily
+                    font.family: Style.titleFamily
                     font.pointSize: Style.fontSize + 1
-                    font.bold: true
+                    font.weight: Style.titleWeight
+                    font.letterSpacing: Style.titleLetterSpacing
                 }
 
                 Item {
@@ -1068,7 +1110,9 @@ Item {
                         Column {
                             id: settingsColumn
                             width: flick.width - Style.px(5)
-                            spacing: Style.px(8)
+                            /* Elevated cards need room for their shadow to
+                               read instead of being covered by the next row. */
+                            spacing: Style.cardShadowEnabled ? Style.px(24) : Style.px(8)
 
                             Repeater {
                                 model: view.currentItems
@@ -1079,14 +1123,12 @@ Item {
                             }
 
                             /* ---- Theme: colour scheme ---------------------- */
-                            Rectangle {
+                            Item {
                                 visible: view.themeCategory
                                 width: settingsColumn.width
                                 implicitHeight: colorSchemeCard.implicitHeight + Style.px(20)
-                                radius: Style.px(10)
-                                color: Style.entryCard
-                                border.color: Style.entryCardEdge
-                                border.width: 1
+
+                                CardBackground { anchors.fill: parent }
 
                                 ColumnLayout {
                                     id: colorSchemeCard
@@ -1100,16 +1142,16 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Colour scheme")
                                         color: Style.foreground
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 1
-                                        font.bold: true
+                                        font.weight: Style.titleWeight
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
                                         text: i18n("Theme")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                     }
 
@@ -1117,7 +1159,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Dark or light determines the program's default colours; colours explicitly set in a theme file take precedence. Most built-in themes are designed for dark mode, so light mode mainly affects the parts not overridden by a theme.")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                         wrapMode: Text.WordWrap
                                     }
@@ -1171,7 +1213,7 @@ Item {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 text: schemeOption.modelData.label
                                                 color: Style.foreground
-                                                font.family: Style.fontFamily
+                                                font.family: Style.bodyFamily
                                                 font.pointSize: Style.fontSize - 2
                                                 wrapMode: Text.WordWrap
                                             }
@@ -1188,14 +1230,12 @@ Item {
                             }
 
                             /* ---- Theme: theme file ------------------------- */
-                            Rectangle {
+                            Item {
                                 visible: view.themeCategory
                                 width: settingsColumn.width
                                 implicitHeight: themeCard.implicitHeight + Style.px(20)
-                                radius: Style.px(10)
-                                color: Style.entryCard
-                                border.color: Style.entryCardEdge
-                                border.width: 1
+
+                                CardBackground { anchors.fill: parent }
 
                                 ColumnLayout {
                                     id: themeCard
@@ -1217,16 +1257,16 @@ Item {
                                                 Layout.fillWidth: true
                                                 text: i18n("Theme file")
                                                 color: Style.foreground
-                                                font.family: Style.fontFamily
+                                                font.family: Style.bodyFamily
                                                 font.pointSize: Style.fontSize - 1
-                                                font.bold: true
+                                                font.weight: Style.titleWeight
                                             }
 
                                             Text {
                                                 Layout.fillWidth: true
                                                 text: i18n("ThemeFile")
                                                 color: Style.foregroundDim
-                                                font.family: Style.fontFamily
+                                                font.family: Style.bodyFamily
                                                 font.pointSize: Style.fontSize - 3
                                             }
                                         }
@@ -1242,7 +1282,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("In ~/.config/glassosd/themes, ~/.local/share/glassosd/themes or /usr/share/glassosd/themes; earlier directories win when names collide. Theme files take effect as soon as they are saved; use Component styles below to edit the selected custom theme.")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                         wrapMode: Text.WordWrap
                                     }
@@ -1265,7 +1305,7 @@ Item {
                                             anchors.rightMargin: Style.px(8)
                                             text: i18n("The configured theme file is not in the search path: %1", ThemeConfig.currentTheme)
                                             color: Style.foreground
-                                            font.family: Style.fontFamily
+                                            font.family: Style.bodyFamily
                                             font.pointSize: Style.fontSize - 3
                                             wrapMode: Text.WordWrap
                                         }
@@ -1321,7 +1361,7 @@ Item {
                                                     Layout.fillWidth: true
                                                     text: themeOption.modelData.title
                                                     color: Style.foreground
-                                                    font.family: Style.fontFamily
+                                                    font.family: Style.bodyFamily
                                                     font.pointSize: Style.fontSize - 2
                                                     font.bold: themeOption.selected
                                                     elide: Text.ElideRight
@@ -1331,7 +1371,7 @@ Item {
                                                     Layout.fillWidth: true
                                                     text: themeOption.modelData.path
                                                     color: Style.foregroundDim
-                                                    font.family: Style.fontFamily
+                                                    font.family: Style.bodyFamily
                                                     font.pointSize: Style.fontSize - 4
                                                     elide: Text.ElideMiddle
                                                 }
@@ -1351,7 +1391,7 @@ Item {
                                         visible: ThemeConfig.themes.length === 0
                                         text: i18n("No theme files found in the search path; using only the built-in colours.")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                         wrapMode: Text.WordWrap
                                     }
@@ -1359,14 +1399,12 @@ Item {
                             }
 
                             /* ---- Theme: accent colour ---------------------- */
-                            Rectangle {
+                            Item {
                                 visible: view.themeCategory
                                 width: settingsColumn.width
                                 implicitHeight: accentCard.implicitHeight + Style.px(20)
-                                radius: Style.px(10)
-                                color: Style.entryCard
-                                border.color: Style.entryCardEdge
-                                border.width: 1
+
+                                CardBackground { anchors.fill: parent }
 
                                 ColumnLayout {
                                     id: accentCard
@@ -1388,16 +1426,16 @@ Item {
                                                 Layout.fillWidth: true
                                                 text: i18n("Accent colour")
                                                 color: Style.foreground
-                                                font.family: Style.fontFamily
+                                                font.family: Style.bodyFamily
                                                 font.pointSize: Style.fontSize - 1
-                                                font.bold: true
+                                                font.weight: Style.titleWeight
                                             }
 
                                             Text {
                                                 Layout.fillWidth: true
                                                 text: i18n("AccentColor")
                                                 color: Style.foregroundDim
-                                                font.family: Style.fontFamily
+                                                font.family: Style.bodyFamily
                                                 font.pointSize: Style.fontSize - 3
                                             }
                                         }
@@ -1406,7 +1444,7 @@ Item {
                                             Layout.alignment: Qt.AlignTop | Qt.AlignRight
                                             text: ThemeConfig.accentOverridden ? i18n("Overrides the theme accent colour") : i18n("Follows the theme accent colour")
                                             color: Style.foregroundDim
-                                            font.family: Style.fontFamily
+                                            font.family: Style.bodyFamily
                                             font.pointSize: Style.fontSize - 4
                                         }
                                     }
@@ -1415,7 +1453,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Used for progress bars, switches and selection states. It is dimmed automatically in light mode for readability; click \"Follow theme\" to clear the override and use the theme file's accent instead.")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                         wrapMode: Text.WordWrap
                                     }
@@ -1487,7 +1525,7 @@ Item {
                                         visible: accentField.errorText !== ""
                                         text: accentField.errorText
                                         color: Style.critical
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                         wrapMode: Text.WordWrap
                                     }
@@ -1496,7 +1534,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Enter #rgb or #rrggbb and press Enter to save.")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 4
                                         wrapMode: Text.WordWrap
                                     }
@@ -1504,14 +1542,12 @@ Item {
                             }
 
                             /* ---- Theme: component styles ------------------- */
-                            Rectangle {
+                            Item {
                                 visible: view.themeCategory
                                 width: settingsColumn.width
                                 implicitHeight: styleCard.implicitHeight + Style.px(20)
-                                radius: Style.px(10)
-                                color: Style.entryCard
-                                border.color: Style.entryCardEdge
-                                border.width: 1
+
+                                CardBackground { anchors.fill: parent }
 
                                 ColumnLayout {
                                     id: styleCard
@@ -1525,16 +1561,16 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Component styles")
                                         color: Style.foreground
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 1
-                                        font.bold: true
+                                        font.weight: Style.titleWeight
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
                                         text: ThemeConfig.stylePath !== "" ? ThemeConfig.stylePath : i18n("No custom theme file selected")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                         elide: Text.ElideMiddle
                                     }
@@ -1543,7 +1579,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Edit component colours, corners and typography in the selected theme file. Saving writes only that key to the JSON file and reloads the theme immediately; the built-in default and other theme files are never changed.")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                         wrapMode: Text.WordWrap
                                     }
@@ -1567,7 +1603,7 @@ Item {
                                             text: ThemeConfig.styleMessage !== "" ? ThemeConfig.styleMessage
                                                 : i18n("Component styles can only be edited in a writable custom theme file.")
                                             color: Style.foreground
-                                            font.family: Style.fontFamily
+                                            font.family: Style.bodyFamily
                                             font.pointSize: Style.fontSize - 3
                                             wrapMode: Text.WordWrap
                                         }
@@ -1660,7 +1696,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Press Enter to save. Colours accept #rgb, #rrggbb, #rrggbbaa, rgba(r, g, b, a) or an @reference. Numbers accept 0–512.")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 4
                                         wrapMode: Text.WordWrap
                                     }
@@ -1689,7 +1725,7 @@ Item {
                                                 ? i18n("Refreshing the application list…")
                                                 : i18n("Choose an application or system service to configure its notifications.")
                                             color: Style.foregroundDim
-                                            font.family: Style.fontFamily
+                                            font.family: Style.bodyFamily
                                             font.pointSize: Style.fontSize - 3
                                             wrapMode: Text.WordWrap
                                         }
@@ -1704,9 +1740,9 @@ Item {
                                         width: parent.width
                                         text: i18n("Applications")
                                         color: Style.foreground
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 1
-                                        font.bold: true
+                                        font.weight: Style.titleWeight
                                     }
 
                                     Text {
@@ -1714,7 +1750,7 @@ Item {
                                         width: parent.width
                                         text: i18n("No applications found.")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                         wrapMode: Text.WordWrap
                                     }
@@ -1728,7 +1764,7 @@ Item {
 
                                             width: parent.width
                                             implicitHeight: appContent.implicitHeight + Style.px(16)
-                                            radius: Style.px(10)
+                                            radius: Style.settingsRadius >= 0 ? Style.settingsRadius : Style.px(10)
                                             color: hovered ? Style.controlFillHover : Style.entryCard
                                             border.color: Style.entryCardEdge
                                             border.width: 1
@@ -1765,9 +1801,9 @@ Item {
                                                         Layout.fillWidth: true
                                                         text: appRow.modelData.name
                                                         color: Style.foreground
-                                                        font.family: Style.fontFamily
+                                                        font.family: Style.bodyFamily
                                                         font.pointSize: Style.fontSize - 1
-                                                        font.bold: true
+                                                        font.weight: Style.titleWeight
                                                         elide: Text.ElideRight
                                                     }
 
@@ -1775,7 +1811,7 @@ Item {
                                                         Layout.fillWidth: true
                                                         text: appRow.modelData.detail
                                                         color: Style.foregroundDim
-                                                        font.family: Style.fontFamily
+                                                        font.family: Style.bodyFamily
                                                         font.pointSize: Style.fontSize - 3
                                                         elide: Text.ElideRight
                                                     }
@@ -1799,9 +1835,9 @@ Item {
                                         width: parent.width
                                         text: i18n("System services")
                                         color: Style.foreground
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 1
-                                        font.bold: true
+                                        font.weight: Style.titleWeight
                                     }
 
                                     Text {
@@ -1809,7 +1845,7 @@ Item {
                                         width: parent.width
                                         text: i18n("No system services found.")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                         wrapMode: Text.WordWrap
                                     }
@@ -1823,7 +1859,7 @@ Item {
 
                                             width: parent.width
                                             implicitHeight: serviceContent.implicitHeight + Style.px(16)
-                                            radius: Style.px(10)
+                                            radius: Style.settingsRadius >= 0 ? Style.settingsRadius : Style.px(10)
                                             color: hovered ? Style.controlFillHover : Style.entryCard
                                             border.color: Style.entryCardEdge
                                             border.width: 1
@@ -1840,9 +1876,9 @@ Item {
                                                     Layout.fillWidth: true
                                                     text: serviceRow.modelData.name
                                                     color: Style.foreground
-                                                    font.family: Style.fontFamily
+                                                    font.family: Style.bodyFamily
                                                     font.pointSize: Style.fontSize - 1
-                                                    font.bold: true
+                                                    font.weight: Style.titleWeight
                                                     elide: Text.ElideRight
                                                 }
 
@@ -1850,7 +1886,7 @@ Item {
                                                     Layout.fillWidth: true
                                                     text: serviceRow.modelData.detail
                                                     color: Style.foregroundDim
-                                                    font.family: Style.fontFamily
+                                                    font.family: Style.bodyFamily
                                                     font.pointSize: Style.fontSize - 3
                                                     elide: Text.ElideRight
                                                 }
@@ -1896,9 +1932,10 @@ Item {
                                                 Layout.fillWidth: true
                                                 text: view.selectedApp
                                                 color: Style.foreground
-                                                font.family: Style.fontFamily
+                                                font.family: Style.titleFamily
                                                 font.pointSize: Style.fontSize + 1
-                                                font.bold: true
+                                                font.weight: Style.titleWeight
+                                                font.letterSpacing: Style.titleLetterSpacing
                                                 elide: Text.ElideRight
                                             }
 
@@ -1906,7 +1943,7 @@ Item {
                                                 Layout.fillWidth: true
                                                 text: view.selectedAppDetail
                                                 color: Style.foregroundDim
-                                                font.family: Style.fontFamily
+                                                font.family: Style.bodyFamily
                                                 font.pointSize: Style.fontSize - 3
                                                 elide: Text.ElideRight
                                             }
@@ -1917,7 +1954,7 @@ Item {
                                         width: parent.width
                                         text: i18n("Saved to this app's [Rule app-…] group in ~/.config/glassosdrc, using the same validation as the global settings.")
                                         color: Style.foregroundDim
-                                        font.family: Style.fontFamily
+                                        font.family: Style.bodyFamily
                                         font.pointSize: Style.fontSize - 3
                                         wrapMode: Text.WordWrap
                                     }

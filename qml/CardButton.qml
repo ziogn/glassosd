@@ -15,6 +15,7 @@ Rectangle {
 
     implicitWidth: 24
     implicitHeight: 24
+    activeFocusOnTab: true
     radius: width / 2
     color: hover.pressed ? Style.controlFillActive
          : hover.containsMouse ? Style.controlFillHover
@@ -23,8 +24,8 @@ Rectangle {
        rather than arriving with whatever the action goes on to do. */
     scale: hover.pressed ? 0.90 : 1.0
     Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutCubic } }
-    border.color: Style.controlEdge
-    border.width: 1
+    border.color: root.activeFocus ? Style.focusColor : Style.controlEdge
+    border.width: root.activeFocus ? Style.focusWidth : 1
     Behavior on color { ColorAnimation { duration: 100 } }
 
     Image {
@@ -50,8 +51,17 @@ Rectangle {
 
     MouseArea {
         id: hover
-        anchors.fill: parent
+        /* Grow vertically only: buttons sit side by side, so a horizontal
+           expansion would make neighbouring hit areas overlap. */
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        height: Math.max(root.height, Style.hitTarget)
         hoverEnabled: true
+        enabled: root.enabled
+        onPressed: root.forceActiveFocus()
         onClicked: root.activated()
     }
+    Keys.onSpacePressed: root.activated()
+    Keys.onReturnPressed: root.activated()
 }

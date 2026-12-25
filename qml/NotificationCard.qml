@@ -73,6 +73,11 @@ Item {
 
     opacity: (stacked ? Style.cardBackground.a : 1.0) * reveal * (1.0 - 0.8 * swipeProgress)
     layer.enabled: stacked
+    readonly property bool layeredShadow: Style.shadowLayers.length > 0
+    /* Pressing the card hands its elevation to the inset layers inside the
+       GlassPanel, so the stack's one outer projection is dropped with it. */
+    readonly property bool stackedPressed: cardHover.pressed
+        && Style.pressedShadowLayers.length > 0
 
     /* Quint rather than Cubic: Material's "emphasized" curves are far steeper
        than a plain ease, and the gentle version reads as a dissolve rather
@@ -209,13 +214,41 @@ Item {
 
     onSwipeXChanged: refreshRegions()
     layer.effect: MultiEffect {
-        shadowEnabled: true
+        shadowEnabled: root.stacked && !root.layeredShadow && !root.stackedPressed
         shadowColor: Style.shadowColor
         shadowBlur: Style.shadowBlur
         blurMax: Style.shadowBlurMax
         shadowOpacity: Style.shadowOpacity
         shadowVerticalOffset: Style.shadowYOffset
         autoPaddingEnabled: true
+    }
+
+    /* New themes with explicit multi-layer shadows draw the whole stack's
+       single projection here, before the sheets. Old themes keep the layer
+       MultiEffect above. */
+    Repeater {
+        model: root.stacked && root.layeredShadow && !root.stackedPressed
+               ? Style.shadowLayers : []
+        delegate: Rectangle {
+            required property var modelData
+            readonly property real silhouetteHeight: card.implicitHeight
+                + (root.stackDepth > 0 ? Style.stackDrop(root.stackDepth - 1) : 0)
+            visible: !(modelData.inset === true)
+            x: (root.width - width) / 2 + (modelData.x || 0)
+            y: (silhouetteHeight - height) / 2 + (modelData.y || 0)
+            width: root.width + 2 * (modelData.spread || 0)
+            height: silhouetteHeight + 2 * (modelData.spread || 0)
+            radius: Math.max(0, Style.cardRadius + (modelData.spread || 0))
+            color: modelData.color
+            antialiasing: true
+            layer.enabled: true
+            layer.effect: MultiEffect {
+                blurEnabled: true
+                blur: 1.0
+                blurMax: Math.max(1, modelData.blur || 0)
+                autoPaddingEnabled: true
+            }
+        }
     }
 
     /* The ListView moves this delegate when a card above it goes away. The
@@ -361,6 +394,7 @@ Item {
         id: card
         width: parent.width
         radius: Style.cardRadius
+        pressed: cardHover.pressed
         /* Opaque while stacked: the root layer carries the alpha for the whole
            stack, so anything inside it that is translucent in its own right
            would be faded twice. */
@@ -548,7 +582,7 @@ Item {
                        wrong for something that is often merely a low battery. */
                     color: root.entry.urgency === 2 ? Style.critical
                                                     : Style.foregroundMuted
-                    font.family: Style.fontFamily
+                    font.family: Style.bodyFamily
                     font.pointSize: Style.fontSize - 1
                     font.capitalization: Font.AllUppercase
                     font.letterSpacing: 0.9
@@ -564,7 +598,7 @@ Item {
                     visible: Appearance.notifyHeader.includes("time")
                     text: root.entry.when
                     color: Style.foregroundDim
-                    font.family: Style.fontFamily
+                    font.family: Style.bodyFamily
                     font.pointSize: Style.fontSize - 2
                 }
 
@@ -602,9 +636,10 @@ Item {
                 visible: text !== ""
                 text: root.entry.summary
                 color: Style.foreground
-                font.family: Style.fontFamily
+                font.family: Style.titleFamily
                 font.pointSize: Style.fontSize
-                font.bold: true
+                font.weight: Style.titleWeight
+                font.letterSpacing: Style.titleLetterSpacing
                 wrapMode: Text.WordWrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -615,8 +650,10 @@ Item {
                 visible: text !== ""
                 text: root.entry.body
                 color: Style.foregroundDim
-                font.family: Style.fontFamily
+                font.family: Style.bodyFamily
                 font.pointSize: Style.fontSize - 1
+                font.weight: Style.bodyWeight
+                font.letterSpacing: Style.bodyLetterSpacing
                 wrapMode: Text.WordWrap
                 maximumLineCount: Appearance.bodyLines
                 elide: Text.ElideRight
@@ -647,7 +684,7 @@ Item {
                        you cannot act on — so the two are worded apart. */
                     text: i18n("Show %1 more", root.entry.groupCount - 1)
                     color: Style.foreground
-                    font.family: Style.fontFamily
+                    font.family: Style.bodyFamily
                     font.pointSize: Style.fontSize - 2
                 }
 
@@ -689,9 +726,10 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 32
                     radius: 9
-                    color: Qt.rgba(1, 1, 1, 0.08)
-                    border.color: replyInput.activeFocus ? Style.accent : Qt.rgba(1, 1, 1, 0.12)
-                    border.width: 1
+                    color: Style.hasInputTokens ? Style.inputBackground : Qt.rgba(1, 1, 1, 0.08)
+                    border.color: replyInput.activeFocus ? Style.focusColor
+                                : (Style.hasInputTokens ? Style.inputEdge : Qt.rgba(1, 1, 1, 0.12))
+                    border.width: replyInput.activeFocus ? Style.focusWidth : 1
 
                     Text {
                         anchors.fill: parent
@@ -700,7 +738,7 @@ Item {
                         visible: replyInput.text === "" && !replyInput.activeFocus
                         text: root.entry.replyPlaceholder
                         color: Style.foregroundDim
-                        font.family: Style.fontFamily
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 1
                     }
 
@@ -711,7 +749,7 @@ Item {
                         anchors.rightMargin: 10
                         verticalAlignment: Text.AlignVCenter
                         color: Style.foreground
-                        font.family: Style.fontFamily
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 1
                         selectByMouse: true
                         clip: true
@@ -722,7 +760,7 @@ Item {
                 Rectangle {
                     Layout.preferredWidth: sendLabel.implicitWidth + 22
                     Layout.preferredHeight: 32
-                    radius: 9
+                    radius: Style.buttonRadius >= 0 ? Style.buttonRadius : 9
                     color: replyInput.text !== ""
                            ? (sendHover.containsMouse ? Qt.lighter(Style.accent, 1.15) : Style.accent)
                            : Qt.rgba(1, 1, 1, 0.08)
@@ -732,8 +770,8 @@ Item {
                         id: sendLabel
                         anchors.centerIn: parent
                         text: root.entry.replySubmitText
-                        color: Style.foreground
-                        font.family: Style.fontFamily
+                        color: replyInput.text !== "" ? Style.onAccent : Style.foregroundDim
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 1
                     }
 
@@ -776,7 +814,7 @@ Item {
                             anchors.centerIn: parent
                             text: modelData.label
                             color: Style.foreground
-                            font.family: Style.fontFamily
+                            font.family: Style.bodyFamily
                             font.pointSize: Style.fontSize - 1
                         }
 

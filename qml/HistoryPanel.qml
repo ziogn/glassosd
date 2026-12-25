@@ -92,6 +92,7 @@ Window {
         signal toggled()
 
         Layout.fillWidth: true
+        Layout.minimumHeight: Style.hitTarget > 0 ? Style.hitTarget : 0
         spacing: 10
         opacity: locked ? 0.5 : 1.0
 
@@ -102,7 +103,8 @@ Window {
                 id: rowTitle
                 Layout.fillWidth: true
                 color: Style.foreground
-                font.family: Style.fontFamily
+                font.family: Style.bodyFamily
+                font.weight: Style.bodyWeight
                 font.pointSize: Style.fontSize - 1
                 elide: Text.ElideRight
             }
@@ -110,7 +112,8 @@ Window {
                 id: rowDetail
                 Layout.fillWidth: true
                 color: Style.foregroundDim
-                font.family: Style.fontFamily
+                font.family: Style.bodyFamily
+                font.weight: Style.bodyWeight
                 font.pointSize: Style.fontSize - 3
                 wrapMode: Text.WordWrap
             }
@@ -156,6 +159,74 @@ Window {
         onClicked: HistoryModel.panelOpen = false
     }
 
+    /* Optional wallpaper-like backdrop decoration: a flat tinted field with
+       soft colour spots. Present only when a theme asks for it, and clipped
+       to the panel strip — never the full-screen click-away surface, which
+       would hide the desktop behind an opaque sheet. */
+    Item {
+        id: backdrop
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: Appearance.centreSide === 4 ? parent.left : undefined
+        anchors.right: Appearance.centreSide === 8 ? parent.right : undefined
+        anchors.margins: Style.notifyMargin
+        width: win.panelWidth
+        visible: Style.backdropEnabled
+        z: -1
+
+        Canvas {
+            id: backdropCanvas
+            anchors.fill: parent
+            property var spots: Style.backdropSpots
+            property color fieldColor: Style.backdropColor
+            property real cornerRadius: Style.panelRadius
+            onSpotsChanged: requestPaint()
+            onFieldColorChanged: requestPaint()
+            onCornerRadiusChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                if (!Style.backdropEnabled || width <= 0 || height <= 0)
+                    return
+                const r = Math.min(cornerRadius, width / 2, height / 2)
+                ctx.save()
+                ctx.beginPath()
+                ctx.moveTo(r, 0)
+                ctx.lineTo(width - r, 0)
+                ctx.arcTo(width, 0, width, r, r)
+                ctx.lineTo(width, height - r)
+                ctx.arcTo(width, height, width - r, height, r)
+                ctx.lineTo(r, height)
+                ctx.arcTo(0, height, 0, height - r, r)
+                ctx.lineTo(0, r)
+                ctx.arcTo(0, 0, r, 0, r)
+                ctx.closePath()
+                ctx.clip()
+                ctx.fillStyle = Style.colorCss(fieldColor)
+                ctx.fillRect(0, 0, width, height)
+                const list = spots || []
+                for (let i = 0; i < list.length; ++i) {
+                    const spot = list[i]
+                    if (!spot || !spot.color)
+                        continue
+                    const cx = (spot.x !== undefined ? spot.x : 0.5) * width
+                    const cy = (spot.y !== undefined ? spot.y : 0.5) * height
+                    const radius = (spot.radius !== undefined ? spot.radius : 0.45)
+                        * Math.max(width, height)
+                    const c = spot.color
+                    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius)
+                    grad.addColorStop(0, Style.colorCss(c))
+                    grad.addColorStop(1, Style.colorCss(Qt.rgba(c.r, c.g, c.b, 0)))
+                    ctx.fillStyle = grad
+                    ctx.fillRect(0, 0, width, height)
+                }
+                ctx.restore()
+            }
+        }
+    }
+
     GlassPanel {
         id: panel
         /* Which side the centre lives on — swaync's positionX, and the same
@@ -167,7 +238,7 @@ Window {
         anchors.bottom: parent.bottom
         anchors.margins: Style.notifyMargin
         width: win.panelWidth
-        radius: Style.cardRadius + 4
+        radius: Style.panelRadius
         surfaceColor: Style.panelGlass
         glass: true
         shadow: true
@@ -205,9 +276,10 @@ Window {
                     text: HistoryModel.groupFilter !== ""
                           ? HistoryModel.groupFilterLabel : i18n("Notifications")
                     color: Style.foreground
-                    font.family: Style.fontFamily
+                    font.family: Style.titleFamily
                     font.pointSize: Style.fontSize + 4
-                    font.bold: true
+                    font.weight: Style.titleWeight
+                    font.letterSpacing: Style.titleLetterSpacing
                     elide: Text.ElideRight
                 }
 
@@ -215,6 +287,7 @@ Window {
                     Layout.alignment: Qt.AlignTop
                     visible: HistoryModel.groupFilter !== ""
                     label: i18n("Show all")
+                    accented: true
                     onActivated: HistoryModel.clearFilter()
                 }
 
@@ -245,7 +318,7 @@ Window {
             Rectangle {
                 property bool shown: MprisController.available
                 implicitHeight: 74
-                radius: 12
+                radius: Style.settingsRadius >= 0 ? Style.settingsRadius : 12
                 color: Style.entryCard
 
                 RowLayout {
@@ -301,9 +374,9 @@ Window {
                             text: MprisController.title !== "" ? MprisController.title
                                                                : MprisController.identity
                             color: Style.foreground
-                            font.family: Style.fontFamily
+                            font.family: Style.titleFamily
                             font.pointSize: Style.fontSize - 1
-                            font.bold: true
+                            font.weight: Style.titleWeight
                             elide: Text.ElideRight
                         }
                         Text {
@@ -311,7 +384,7 @@ Window {
                             visible: text !== ""
                             text: MprisController.artist
                             color: Style.foregroundDim
-                            font.family: Style.fontFamily
+                            font.family: Style.bodyFamily
                             font.pointSize: Style.fontSize - 2
                             elide: Text.ElideRight
                         }
@@ -335,8 +408,8 @@ Window {
                reads as an orphan control. */
             Rectangle {
                 property bool shown: SystemControls.volumeAvailable
-                implicitHeight: Style.px(46)
-                radius: 12
+                implicitHeight: Style.hitTarget > 0 ? Math.max(Style.px(46), Style.hitTarget) : Style.px(46)
+                radius: Style.settingsRadius >= 0 ? Style.settingsRadius : 12
                 color: Style.entryCard
 
                 SliderRow {
@@ -360,8 +433,8 @@ Window {
             // ---- Do Not Disturb -----------------------------------------
             Rectangle {
                 property bool shown: true
-                implicitHeight: 46
-                radius: 12
+                implicitHeight: Style.hitTarget > 0 ? Math.max(46, Style.hitTarget) : 46
+                radius: Style.settingsRadius >= 0 ? Style.settingsRadius : 12
                 color: Style.entryCard
 
                 RowLayout {
@@ -383,7 +456,7 @@ Window {
                         Layout.fillWidth: true
                         text: i18n("Do Not Disturb")
                         color: Style.foreground
-                        font.family: Style.fontFamily
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize
                     }
 
@@ -403,10 +476,11 @@ Window {
             Rectangle {
                 property bool shown: true
                 implicitHeight: Style.px(38)
-                radius: 10
-                color: Style.entryCard
-                border.color: searchInput.activeFocus ? Style.accent : Style.entryCardEdge
-                border.width: 1
+                radius: Style.settingsRadius >= 0 ? Style.settingsRadius : 10
+                color: Style.hasInputTokens ? Style.inputBackground : Style.entryCard
+                border.color: searchInput.activeFocus ? Style.focusColor
+                            : (Style.hasInputTokens ? Style.inputEdge : Style.entryCardEdge)
+                border.width: searchInput.activeFocus ? Style.focusWidth : 1
                 Behavior on border.color { ColorAnimation { duration: 120 } }
 
                 Image {
@@ -435,7 +509,7 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     verticalAlignment: Text.AlignVCenter
                     color: Style.foreground
-                    font.family: Style.fontFamily
+                    font.family: Style.bodyFamily
                     font.pointSize: Style.fontSize - 1
                     selectByMouse: true
                     clip: true
@@ -522,7 +596,7 @@ Window {
                            time. */
                         visible: HistoryModel.groupFilter !== "" && HistoryModel.appSettingsVisible
                         Layout.preferredHeight: visible ? appSettingsCol.implicitHeight + 20 : 0
-                        radius: 12
+                        radius: Style.settingsRadius >= 0 ? Style.settingsRadius : 12
                         color: Style.entryCard
 
 
@@ -538,11 +612,11 @@ Window {
                             Text {
                                 text: i18n("Settings for %1", HistoryModel.groupFilterLabel)
                                 color: Style.foregroundMuted
-                                font.family: Style.fontFamily
+                                font.family: Style.bodyFamily
                                 font.pointSize: Style.fontSize - 2
                                 font.capitalization: Font.AllUppercase
                                 font.letterSpacing: 0.8
-                                font.bold: true
+                                font.weight: Style.titleWeight
                             }
 
                             /* One place holding the four values, re-read from disk
@@ -830,11 +904,11 @@ Window {
                                         Text {
                                             text: model.appName
                                             color: Style.foregroundMuted
-                                            font.family: Style.fontFamily
+                                            font.family: Style.bodyFamily
                                             font.pointSize: Style.fontSize - 2
                                             font.capitalization: Font.AllUppercase
                                             font.letterSpacing: 0.9
-                                            font.bold: true
+                                            font.weight: Style.titleWeight
                                             elide: Text.ElideRight
                                         }
 
@@ -848,7 +922,7 @@ Window {
                                                 anchors.centerIn: parent
                                                 text: model.groupCount
                                                 color: Style.foregroundDim
-                                                font.family: Style.fontFamily
+                                                font.family: Style.bodyFamily
                                                 font.pointSize: Style.fontSize - 3
                                                 font.bold: true
                                             }
@@ -957,9 +1031,10 @@ Window {
                                                 Layout.fillWidth: true
                                                 text: model.summary
                                                 color: Style.foreground
-                                                font.family: Style.fontFamily
+                                                font.family: Style.titleFamily
                                                 font.pointSize: Style.fontSize
-                                                font.bold: true
+                                                font.weight: Style.titleWeight
+                                                font.letterSpacing: Style.titleLetterSpacing
                                                 elide: Text.ElideRight
                                             }
 
@@ -968,7 +1043,7 @@ Window {
                                                 visible: text !== ""
                                                 text: model.body
                                                 color: Style.foregroundDim
-                                                font.family: Style.fontFamily
+                                                font.family: Style.bodyFamily
                                                 font.pointSize: Style.fontSize - 1
                                                 wrapMode: Text.WordWrap
                                                 maximumLineCount: Appearance.centreBodyLines
@@ -984,7 +1059,7 @@ Window {
                                                 Layout.alignment: Qt.AlignRight
                                                 text: model.when
                                                 color: Style.foregroundDim
-                                                font.family: Style.fontFamily
+                                                font.family: Style.bodyFamily
                                                 font.pointSize: Style.fontSize - 3
                                             }
 
@@ -1000,7 +1075,7 @@ Window {
                                                 visible: (model.repeatCount || 1) > 1
                                                 text: "×" + model.repeatCount
                                                 color: Style.foregroundDim
-                                                font.family: Style.fontFamily
+                                                font.family: Style.bodyFamily
                                                 font.pointSize: Style.fontSize - 3
                                             }
 
@@ -1023,7 +1098,7 @@ Window {
                         visible: list.count === 0
                         text: HistoryModel.groupFilter !== "" ? i18n("Nothing from this app") : i18n("No notifications")
                         color: Style.foregroundDim
-                        font.family: Style.fontFamily
+                        font.family: Style.bodyFamily
                         font.pointSize: Style.fontSize - 1
                         horizontalAlignment: Text.AlignHCenter
                     }
@@ -1038,8 +1113,8 @@ Window {
             // ---- brightness -----------------------------------------------
             Rectangle {
                 property bool shown: SystemControls.brightnessAvailable
-                implicitHeight: Style.px(46)
-                radius: 12
+                implicitHeight: Style.hitTarget > 0 ? Math.max(Style.px(46), Style.hitTarget) : Style.px(46)
+                radius: Style.settingsRadius >= 0 ? Style.settingsRadius : 12
                 color: Style.entryCard
 
                 SliderRow {
