@@ -15,7 +15,8 @@
     x: "icons.svg#ic-tabler-x-outline",
     check: "icons.svg#ic-tabler-check-outline",
     search: "icons.svg#ic-tabler-search-outline",
-    moon: "icons.svg#ic-tabler-moon-outline"
+    moon: "icons.svg#ic-tabler-moon-outline",
+    chevron: "icons.svg#ic-tabler-chevron-down-outline"
   };
 
   const APP_NAMES = {
@@ -23,36 +24,166 @@
     chat: "聊天",
     calendar: "日历",
     folder: "文件",
-    settings: "主题设置"
+    settings: "配置视图"
   };
+
+  const FONT_CONFIG_KEY = "glassosd.fontConfig.v1";
+  const FONT_WEIGHTS = [
+    { value: 200, label: "ExtraLight 200" },
+    { value: 300, label: "Light 300" },
+    { value: 400, label: "Regular 400" },
+    { value: 500, label: "Medium 500" },
+    { value: 700, label: "Bold 700" },
+    { value: 900, label: "Heavy 900" }
+  ];
+  const FONT_WEIGHT_VALUES = FONT_WEIGHTS.map((item) => item.value);
+  const FONT_SIZE_MIN = 10;
+  const FONT_SIZE_MAX = 64;
+  const FONT_SPACING_MIN = -0.5;
+  const FONT_SPACING_MAX = 2;
+  const SYSTEM_FONT = { id: "", name: "系统默认", desc: "跟随系统界面字体", installed: true, stack: "var(--font-ui)" };
+  const FONTS = [
+    { id: "noto-sans-sc", name: "Noto Sans CJK SC", desc: "思源黑体 · 简体中文", installed: true, stack: '"Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif' },
+    { id: "noto-serif-sc", name: "Noto Serif CJK SC", desc: "思源宋体 · 简体中文", installed: true, stack: '"Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif' },
+    { id: "source-han-sans-sc", name: "Source Han Sans SC", desc: "思源黑体 · 简体中文", installed: true, stack: '"Source Han Sans SC", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", sans-serif' },
+    { id: "wenquanyi-micro-hei", name: "WenQuanYi Micro Hei", desc: "文泉驿微米黑 · 简体中文", installed: true, stack: '"WenQuanYi Micro Hei", "Noto Sans CJK SC", sans-serif' },
+    { id: "lxgw-wenkai", name: "LXGW WenKai", desc: "霞鹜文楷 · 中文楷体", installed: true, stack: '"LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", serif' },
+    { id: "fira-code", name: "Fira Code", desc: "西文等宽", installed: true, stack: '"Fira Code", "DejaVu Sans Mono", Consolas, monospace' },
+    { id: "dejavu-sans", name: "DejaVu Sans", desc: "西文无衬线", installed: true, stack: '"DejaVu Sans", Verdana, sans-serif' },
+    { id: "liberation-serif", name: "Liberation Serif", desc: "西文衬线", installed: true, stack: '"Liberation Serif", "Times New Roman", serif' },
+    { id: "noto-color-emoji", name: "Noto Color Emoji", desc: "彩色 emoji · 符号", installed: true, stack: '"Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif' }
+  ];
+
+  function freshRegion() {
+    return {
+      shared: true,
+      titleMain: "",
+      titleFallbacks: [],
+      bodyMain: "",
+      bodyFallbacks: [],
+      titleType: { size: 14, weight: 700, spacing: 1 },
+      bodyType: { size: 12, weight: 400, spacing: 1 }
+    };
+  }
+
+  function freshFontConfig() {
+    return { panel: freshRegion(), popup: freshRegion() };
+  }
+
+  function cloneFontConfig(source) {
+    const copy = {};
+    ["panel", "popup"].forEach((regionId) => {
+      const region = source[regionId];
+      copy[regionId] = {
+        shared: region.shared,
+        titleMain: region.titleMain,
+        titleFallbacks: region.titleFallbacks.slice(),
+        bodyMain: region.bodyMain,
+        bodyFallbacks: region.bodyFallbacks.slice(),
+        titleType: { ...region.titleType },
+        bodyType: { ...region.bodyType }
+      };
+    });
+    return copy;
+  }
+
+  function fontById(id) {
+    if (!id) return SYSTEM_FONT;
+    const found = FONTS.find((item) => item.id === id);
+    if (found) return found;
+    return { id, name: id, desc: "已保存但未安装", installed: false, stack: `"${id.replace(/"/g, "")}"` };
+  }
+
+  function isKnownFontId(id) {
+    return typeof id === "string" && (id === "" || FONTS.some((item) => item.id === id));
+  }
+
+  function normalizeRegion(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    if (typeof raw.shared !== "boolean") return null;
+    if (!isKnownFontId(raw.titleMain) || !isKnownFontId(raw.bodyMain)) return null;
+    if (!Array.isArray(raw.titleFallbacks) || !Array.isArray(raw.bodyFallbacks)) return null;
+    if (!raw.titleFallbacks.every((id) => typeof id === "string" && id) || !raw.bodyFallbacks.every((id) => typeof id === "string" && id)) return null;
+    const types = {};
+    for (const role of ["title", "body"]) {
+      const type = raw[role === "title" ? "titleType" : "bodyType"];
+      if (!type || typeof type !== "object") return null;
+      const size = Number(type.size);
+      const weight = Number(type.weight);
+      const spacing = Number(type.spacing);
+      if (!Number.isInteger(size) || size < FONT_SIZE_MIN || size > FONT_SIZE_MAX) return null;
+      if (!FONT_WEIGHT_VALUES.includes(weight)) return null;
+      if (!Number.isFinite(spacing) || spacing < FONT_SPACING_MIN || spacing > FONT_SPACING_MAX) return null;
+      types[role] = { size, weight, spacing };
+    }
+    return {
+      shared: raw.shared,
+      titleMain: raw.titleMain,
+      titleFallbacks: raw.titleFallbacks.slice(),
+      bodyMain: raw.bodyMain,
+      bodyFallbacks: raw.bodyFallbacks.slice(),
+      titleType: types.title,
+      bodyType: types.body
+    };
+  }
+
+  function loadFontConfig() {
+    try {
+      const raw = window.localStorage.getItem(FONT_CONFIG_KEY);
+      if (raw === null) return { config: freshFontConfig(), corrupt: false };
+      const parsed = JSON.parse(raw);
+      const panel = normalizeRegion(parsed && parsed.panel);
+      const popup = normalizeRegion(parsed && parsed.popup);
+      if (!panel || !popup) return { config: freshFontConfig(), corrupt: true };
+      return { config: { panel, popup }, corrupt: false };
+    } catch (error) {
+      return { config: freshFontConfig(), corrupt: true };
+    }
+  }
+
+  function saveFontConfig() {
+    try {
+      window.localStorage.setItem(FONT_CONFIG_KEY, JSON.stringify(state.fonts));
+    } catch (error) {
+      /* file:// 或隐私模式下忽略持久化失败 */
+    }
+  }
+
+  function clearFontConfig() {
+    try {
+      window.localStorage.removeItem(FONT_CONFIG_KEY);
+    } catch (error) {
+      /* ignore */
+    }
+  }
 
   const THEMES = {
     soft: {
       name: "柔和立体", file: "themes/soft-neumorphic.json", scheme: "light", accentName: "靛蓝", accent: "#3E5BD8",
       specs: [
-        ["卡片圆角", "18px"], ["控件高度", "44px"], ["标题字体", "SF Pro Rounded · 700"], ["表面材质", "同色双阴影"],
-        ["通知宽度", "372px"], ["OSD 读数", "24px"], ["分段条", "16 段 · 6×14px"], ["留白倍率", "1.0×"]
+        ["card.background", "#E9EDF2"], ["panel.background", "#E9EDF2"], ["osd.background", "#E9EDF2"],
+        ["accent", "#3E5BD8"], ["text.primary", "#2D3440"], ["radius.card", "18px"]
       ]
     },
     glass: {
       name: "玻璃质感", file: "themes/glass-light.json", scheme: "light", accentName: "暖橙", accent: "#CC4520",
       specs: [
-        ["卡片圆角", "18px"], ["控件高度", "44px"], ["标题字体", "PingFang SC · 600"], ["表面材质", "毛玻璃 · blur 20px"],
-        ["通知宽度", "380px"], ["OSD 读数", "24px"], ["分段条", "16 段 · 6×14px"], ["留白倍率", "1.0×"]
+        ["card.background", "#F7F9FC"], ["panel.background", "rgba(255,255,255,.62)"], ["osd.background", "rgba(255,255,255,.62)"],
+        ["accent", "#CC4520"], ["text.primary", "#10151C"], ["radius.card", "18px"]
       ]
     },
     luxury: {
       name: "深色高级", file: "themes/luxury-dark.json", scheme: "dark", accentName: "香槟金", accent: "#C9A86A",
       specs: [
-        ["卡片圆角", "12px"], ["控件高度", "44px"], ["标题字体", "Songti SC · 500"], ["表面材质", "表面分层 · 无阴影"],
-        ["通知宽度", "380px"], ["OSD 读数", "24px"], ["分段条", "16 段 · 6×14px"], ["留白倍率", "1.25×"]
+        ["card.background", "#18181B"], ["panel.background", "#18181B"], ["osd.background", "#18181B"],
+        ["accent", "#C9A86A"], ["text.primary", "#F2EFE9"], ["radius.card", "12px"]
       ]
     },
     matte: {
       name: "智控哑光夜", file: "themes/matte-night.json", scheme: "dark", accentName: "暖琥珀", accent: "#F0A35E",
       specs: [
-        ["卡片圆角", "20px"], ["控件高度", "64px"], ["标题字体", "PingFang SC · 600"], ["表面材质", "哑光 · 无模糊"],
-        ["通知宽度", "380px"], ["OSD 读数", "40px"], ["分段条", "16 段 · 9×22px"], ["留白倍率", "1.0×"]
+        ["card.background", "#1F2124"], ["panel.background", "#1F2124"], ["osd.background", "#1F2124"],
+        ["accent", "#F0A35E"], ["text.primary", "#F2EEE8"], ["radius.card", "20px"]
       ]
     }
   };
@@ -96,6 +227,7 @@
   const state = {
     theme: "glass",
     scene: "notify",
+    configCat: "theme",
     fallback: false,
     dnd: false,
     wifi: true,
@@ -103,6 +235,13 @@
     brightness: 85,
     osdKind: "volume",
     search: "",
+    fonts: freshFontConfig(),
+    region: "panel",
+    picker: { open: false, region: "panel", role: "titleMain", search: "" },
+    configAlert: false,
+    simUnavailable: false,
+    fontError: null,
+    dragFallback: null,
     notifications: freshNotifications()
   };
 
@@ -125,7 +264,11 @@
     protoCollapse: byId("protoCollapse"), fallbackRow: byId("fallbackRow"),
     fallbackToggle: byId("fallbackToggle"), wifiData: byId("wifiData"),
     wifiQuick: byId("wifiQuick"), bellButton: byId("bellButton"),
-    toast: byId("toast")
+    toast: byId("toast"), themePane: byId("themePane"), fontPane: byId("fontPane"),
+    regionSwitch: byId("regionSwitch"), fontEditor: byId("fontEditor"),
+    fontPicker: byId("fontPicker"), configAlert: byId("configAlert"),
+    dismissAlert: byId("dismissAlert"), simUnavailableToggle: byId("simUnavailableToggle"),
+    simCorrupt: byId("simCorrupt")
   };
 
   let toastTimer = 0;
@@ -355,7 +498,8 @@
 
   function renderPanels() {
     ui.centerPanel.hidden = state.scene !== "center";
-    ui.themePanel.hidden = state.scene !== "theme";
+    ui.themePanel.hidden = state.scene !== "theme" && state.scene !== "font";
+    ui.configAlert.hidden = !state.configAlert;
     ui.dndIndicator.hidden = !state.dnd;
     ui.dndToggle.setAttribute("aria-checked", String(state.dnd));
     const unread = unreadCount();
@@ -378,6 +522,518 @@
     ui.componentSpecs.innerHTML = theme.specs.map(([label, value]) => `<div class="component-spec"><dt>${label}</dt><dd>${value}</dd></div>`).join("");
   }
 
+  function escapeAttr(value) {
+    return escapeHtml(value).replace(/"/g, "&quot;");
+  }
+
+  function regionMainId(region, role) {
+    if (region.shared) return region.titleMain;
+    return role === "title" ? region.titleMain : region.bodyMain;
+  }
+
+  function regionFallbacks(region, role) {
+    if (region.shared) return region.titleFallbacks;
+    return role === "title" ? region.titleFallbacks : region.bodyFallbacks;
+  }
+
+  function setRegionMain(region, role, id) {
+    if (region.shared) {
+      region.titleMain = id;
+      region.bodyMain = id;
+      return;
+    }
+    if (role === "title") region.titleMain = id;
+    else region.bodyMain = id;
+  }
+
+  function mirrorSharedFallbacks(region) {
+    if (region.shared) region.bodyFallbacks = region.titleFallbacks.slice();
+  }
+
+  function mainIsUnavailable(region, role) {
+    const id = regionMainId(region, role);
+    if (!id || !state.simUnavailable) return false;
+    return region.shared || role === "title";
+  }
+
+  function fontStackFor(region, role) {
+    const parts = [];
+    const mainId = regionMainId(region, role);
+    const mainFont = fontById(mainId);
+    if (!mainIsUnavailable(region, role) && mainFont.installed) parts.push(mainFont.stack);
+    regionFallbacks(region, role).forEach((id) => {
+      const font = fontById(id);
+      if (font.installed) parts.push(font.stack);
+    });
+    parts.push(SYSTEM_FONT.stack);
+    return parts.join(", ");
+  }
+
+  function applyFontVars() {
+    const root = document.documentElement;
+    ["panel", "popup"].forEach((regionId) => {
+      const region = state.fonts[regionId];
+      ["title", "body"].forEach((role) => {
+        const type = role === "title" ? region.titleType : region.bodyType;
+        root.style.setProperty(`--font-${regionId}-${role}`, fontStackFor(region, role));
+        root.style.setProperty(`--font-${regionId}-${role}-size`, `${type.size}px`);
+        root.style.setProperty(`--font-${regionId}-${role}-weight`, String(type.weight));
+        root.style.setProperty(`--font-${regionId}-${role}-spacing`, `${type.spacing}em`);
+        root.style.setProperty(`--font-${regionId}-${role}-tracking`, `${((type.spacing - 1) * 0.1).toFixed(3)}em`);
+      });
+    });
+  }
+
+  function typeErrorKey(regionId, role, field) {
+    return `${regionId}.${role}.${field}`;
+  }
+
+  function typeFieldError(regionId, role, field) {
+    if (!state.fontError) return null;
+    return state.fontError.key === typeErrorKey(regionId, role, field) ? state.fontError : null;
+  }
+
+  function mainFontMarkup(region, regionId, role) {
+    const id = regionMainId(region, role);
+    const font = fontById(id);
+    const unavailable = mainIsUnavailable(region, role);
+    return `<button class="font-main-row" type="button" data-open-picker data-region="${regionId}" data-role="${role}" data-kind="main" aria-label="选择主字体，当前 ${escapeAttr(font.name)}">
+      <span class="font-main-copy">
+        <span class="font-main-label">主字体 <small lang="en">Main font</small></span>
+        <span class="font-main-name">${escapeHtml(font.name)}${unavailable ? `<span class="font-status is-unavailable">不可用</span>` : ""}</span>
+        <span class="font-main-desc">${escapeHtml(unavailable ? "未安装 · 已回退到备用字体或系统默认" : font.desc)}</span>
+      </span>
+      <span class="font-main-action">选择${icon("chevron")}</span>
+    </button>`;
+  }
+
+  function fallbackItemMarkup(regionId, role, id, index, total) {
+    const font = fontById(id);
+    const unavailable = !font.installed;
+    return `<div class="fallback-item" draggable="true" data-fallback-item data-region="${regionId}" data-role="${role}" data-index="${index}">
+      <span class="drag-handle" aria-hidden="true">⋮⋮</span>
+      <span class="fallback-order">${index + 1}</span>
+      <span class="fallback-copy">
+        <span class="fallback-name">${escapeHtml(font.name)}${unavailable ? `<span class="font-status is-unavailable">不可用</span>` : ""}</span>
+        <span class="fallback-desc">${escapeHtml(font.desc)}</span>
+      </span>
+      <span class="fallback-actions">
+        <button class="icon-btn tiny" type="button" data-fallback-move="up" data-region="${regionId}" data-role="${role}" data-index="${index}" ${index === 0 ? "disabled" : ""} aria-label="上移备用字体">↑</button>
+        <button class="icon-btn tiny" type="button" data-fallback-move="down" data-region="${regionId}" data-role="${role}" data-index="${index}" ${index === total - 1 ? "disabled" : ""} aria-label="下移备用字体">↓</button>
+        <button class="icon-btn tiny" type="button" data-fallback-remove data-region="${regionId}" data-role="${role}" data-index="${index}" aria-label="移除备用字体 ${escapeAttr(font.name)}">${icon("x")}</button>
+      </span>
+    </div>`;
+  }
+
+  function fallbackSectionMarkup(region, regionId, role) {
+    const ids = regionFallbacks(region, role);
+    const list = ids.length
+      ? `<div class="fallback-list" role="list" aria-label="备用字体顺序">${ids.map((id, index) => fallbackItemMarkup(regionId, role, id, index, ids.length)).join("")}</div>`
+      : `<p class="fallback-empty">暂无备用字体。主字体缺字或不可用时直接回退到系统默认。</p>`;
+    return `<div class="field-block">
+      <div class="field-head">
+        <span class="field-label">备用字体 <small lang="en">Fallback fonts</small></span>
+        <span class="field-count">${ids.length}</span>
+      </div>
+      ${list}
+      <button class="add-fallback-btn" type="button" data-open-picker data-region="${regionId}" data-role="${role}" data-kind="fallback">+ 添加备用字体</button>
+    </div>`;
+  }
+
+  function typeCardMarkup(region, regionId, role) {
+    const type = role === "title" ? region.titleType : region.bodyType;
+    const roleLabel = role === "title" ? "标题" : "正文";
+    const roleEn = role === "title" ? "Title" : "Body";
+    const sizeError = typeFieldError(regionId, role, "size");
+    const spacingError = typeFieldError(regionId, role, "spacing");
+    const weights = FONT_WEIGHTS.map((item) => `<option value="${item.value}" ${item.value === type.weight ? "selected" : ""}>${item.label}</option>`).join("");
+    return `<div class="type-card" data-type-card="${role}">
+      <div class="type-head"><span class="type-name">${roleLabel}</span><span class="type-en" lang="en">${roleEn}</span></div>
+      <label class="type-field">
+        <span class="type-label">字号 <small lang="en">Font size</small></span>
+        <span class="type-input-wrap${sizeError ? " is-invalid" : ""}">
+          <input class="input type-input" type="number" inputmode="numeric" min="${FONT_SIZE_MIN}" max="${FONT_SIZE_MAX}" step="1" value="${type.size}" data-type-input data-region="${regionId}" data-role="${role}" data-field="size" aria-label="${roleLabel}字号" ${sizeError ? `aria-invalid="true"` : ""}>
+          <span class="type-unit">px</span>
+        </span>
+        ${sizeError ? `<span class="field-error" role="alert">${escapeHtml(sizeError.message)}</span>` : ""}
+      </label>
+      <label class="type-field">
+        <span class="type-label">字重 <small lang="en">Weight</small></span>
+        <span class="select-wrap">
+          <select class="input type-select" data-type-input data-region="${regionId}" data-role="${role}" data-field="weight" aria-label="${roleLabel}字重">${weights}</select>
+          ${icon("chevron")}
+        </span>
+      </label>
+      <label class="type-field">
+        <span class="type-label">字距 <small lang="en">Letter spacing</small></span>
+        <span class="type-input-wrap${spacingError ? " is-invalid" : ""}">
+          <input class="input type-input" type="number" inputmode="decimal" min="${FONT_SPACING_MIN}" max="${FONT_SPACING_MAX}" step="0.1" value="${type.spacing}" data-type-input data-region="${regionId}" data-role="${role}" data-field="spacing" aria-label="${roleLabel}字距" ${spacingError ? `aria-invalid="true"` : ""}>
+          <span class="type-unit">em</span>
+        </span>
+        ${spacingError ? `<span class="field-error" role="alert">${escapeHtml(spacingError.message)}</span>` : ""}
+      </label>
+    </div>`;
+  }
+
+  function fontPreviewInner(regionId) {
+    return `<div class="font-preview-head"><span>实时预览</span><span class="pill">${regionId === "panel" ? "面板区域" : "弹窗区域"}</span></div>
+      <p class="font-preview-title">通知标题 Notification Title</p>
+      <p class="font-preview-body">系统更新已完成，点击查看详情。The quick brown fox jumps over the lazy dog.</p>`;
+  }
+
+  function renderFontPane() {
+    const regionId = state.region;
+    const region = state.fonts[regionId];
+    const panelTitle = ui.themePanel.querySelector(".panel-title");
+    if (panelTitle) panelTitle.textContent = state.configCat === "font" ? "字体配置" : "主题配置";
+    ui.regionSwitch.innerHTML = [["panel", "面板区域"], ["popup", "弹窗区域"]].map(([id, label]) => `<button class="segmented-btn" type="button" role="radio" aria-checked="${regionId === id}" data-region-option="${id}">${label}</button>`).join("");
+    ui.themePane.hidden = state.configCat !== "theme";
+    ui.fontPane.hidden = state.configCat !== "font";
+    ui.configAlert.hidden = !state.configAlert;
+    all("[data-config-cat]").forEach((button) => {
+      const active = button.dataset.configCat === state.configCat;
+      if (button.classList.contains("config-cat")) button.setAttribute("aria-current", active ? "page" : "false");
+    });
+    const hint = ui.fontPane.querySelector(".region-hint");
+    if (hint) {
+      const unavailable = mainIsUnavailable(region, "title") || mainIsUnavailable(region, "body");
+      if (unavailable && region.shared) hint.textContent = "共用主字体不可用：已回退到备用字体或系统默认；标题与正文的字号、字重、字距仍分别设置。";
+      else if (unavailable) hint.textContent = "标题主字体不可用：已回退到备用字体或系统默认；字号、字重、字距仍分别设置。";
+      else hint.textContent = "标题与正文的字号、字重、字距始终分别设置；关闭配置视图或切换主题后仍保持。";
+    }
+    const sharedCard = `<div class="shared-card">
+      <div class="shared-copy">
+        <span class="shared-title">共用字体 <small lang="en">Shared font</small></span>
+        <span class="shared-desc">${region.shared ? "标题与正文共用主字体和备用字体；字号、字重、字距仍分别设置。" : "已分开配置：标题与正文各自使用独立的主字体和备用字体；重新勾选会保留标题并应用到正文。"}</span>
+      </div>
+      <button class="toggle-switch" type="button" role="switch" aria-checked="${region.shared}" aria-label="共用字体" data-toggle-shared="${regionId}"><span></span></button>
+    </div>`;
+    let fontGroups;
+    if (region.shared) {
+      fontGroups = `<div class="font-group"><div class="group-head"><span class="role-name">标题与正文</span><span class="role-en" lang="en">Shared fonts</span></div>${mainFontMarkup(region, regionId, "title")}${fallbackSectionMarkup(region, regionId, "title")}</div>`;
+    } else {
+      fontGroups = ["title", "body"].map((role) => `<div class="font-group"><div class="group-head"><span class="role-name">${role === "title" ? "标题" : "正文"}</span><span class="role-en" lang="en">${role === "title" ? "Title" : "Body"}</span></div>${mainFontMarkup(region, regionId, role)}${fallbackSectionMarkup(region, regionId, role)}</div>`).join("");
+    }
+    ui.fontEditor.innerHTML = `<div class="font-editor" data-region-editor="${regionId}">
+      ${sharedCard}
+      ${fontGroups}
+      <div class="typography-block">
+        <div class="field-head"><span class="field-label">字号 · 字重 · 字距 <small lang="en">Typography</small></span><span class="field-count">Title / Body</span></div>
+        <div class="type-grid">${typeCardMarkup(region, regionId, "title")}${typeCardMarkup(region, regionId, "body")}</div>
+      </div>
+      <div class="font-preview ${regionId === "popup" ? "is-popup" : ""}" id="fontPreview">${fontPreviewInner(regionId)}</div>
+    </div>`;
+    renderFontPicker();
+  }
+
+  function pickerListMarkup(regionId, region, role, kind, query) {
+    const currentMain = regionMainId(region, role);
+    const currentFallbacks = regionFallbacks(region, role);
+    const needle = query.trim().toLowerCase();
+    const candidates = [SYSTEM_FONT, ...FONTS].filter((font) => {
+      if (!font.installed && font.id !== currentMain && !currentFallbacks.includes(font.id)) return false;
+      if (!needle) return true;
+      return `${font.name} ${font.id} ${font.desc || ""}`.toLowerCase().includes(needle);
+    });
+    if (candidates.length === 0) {
+      return `<div class="picker-empty"><p>没有找到匹配的字体</p><span>换一个关键词试试。</span></div>`;
+    }
+    return candidates.map((font) => {
+      const isSystem = font.id === "";
+      const isMain = font.id === currentMain;
+      const isFallback = currentFallbacks.includes(font.id);
+      const unavailable = kind === "main" && isMain && mainIsUnavailable(region, role);
+      let disabled = false;
+      let tail = "";
+      let badge = "";
+      if (kind === "main") {
+        if (isMain) {
+          disabled = true;
+          tail = "当前";
+        }
+        if (unavailable) badge = `<span class="font-status is-unavailable">不可用</span>`;
+      } else {
+        if (isSystem) {
+          disabled = true;
+          tail = "系统默认";
+        } else if (isMain) {
+          disabled = true;
+          tail = "主字体";
+        } else if (isFallback) {
+          disabled = true;
+          tail = "已添加";
+        } else if (!font.installed) {
+          disabled = true;
+          badge = `<span class="font-status is-unavailable">不可用</span>`;
+        }
+        if (isMain && mainIsUnavailable(region, role)) badge = `<span class="font-status is-unavailable">不可用</span>`;
+      }
+      const selectedMain = kind === "main" && isMain;
+      return `<button class="picker-option${selectedMain ? " is-selected" : ""}" type="button" data-pick-font="${escapeAttr(font.id)}" ${disabled ? "disabled" : ""}>
+        <span class="picker-mark" aria-hidden="true">${selectedMain ? icon("check") : isFallback && kind === "fallback" ? icon("check") : ""}</span>
+        <span class="picker-copy"><span class="picker-name">${escapeHtml(font.name)}${badge}</span><span class="picker-desc">${escapeHtml(font.desc || "")}</span></span>
+        <span class="picker-tail">${tail}</span>
+      </button>`;
+    }).join("");
+  }
+
+  function renderFontPicker() {
+    const picker = state.picker;
+    if (!picker.open) {
+      ui.fontPicker.hidden = true;
+      ui.fontPicker.innerHTML = "";
+      return;
+    }
+    const region = state.fonts[picker.region];
+    const role = picker.role === "body" ? "body" : "title";
+    const regionLabel = picker.region === "panel" ? "面板区域" : "弹窗区域";
+    const roleLabel = role === "title" ? "标题" : "正文";
+    const heading = picker.kind === "main" ? "选择主字体" : `添加${region.shared ? "" : roleLabel}备用字体`;
+    ui.fontPicker.hidden = false;
+    ui.fontPicker.innerHTML = `<div class="picker-panel" role="dialog" aria-modal="true" aria-label="${heading}">
+      <div class="picker-head">
+        <div><p class="picker-eyebrow">${regionLabel} · ${roleLabel}</p><h3>${heading} <small lang="en">Search fonts</small></h3></div>
+        <button class="icon-btn tiny" type="button" data-picker-close aria-label="关闭字体选择">${icon("x")}</button>
+      </div>
+      <label class="search-field picker-search-field">
+        <span class="sr-only">搜索字体 Search fonts</span>
+        ${icon("search")}
+        <input class="input" id="fontSearch" type="search" placeholder="搜索字体 Search fonts" autocomplete="off" value="${escapeAttr(picker.search)}">
+      </label>
+      <div class="picker-list" id="pickerList">${pickerListMarkup(picker.region, region, role, picker.kind, picker.search)}</div>
+      <p class="picker-note">列表仅显示本机已安装字体；配置中已保存但已卸载的字体会保留并标注「不可用」，在回退时跳过。</p>
+    </div>`;
+    const input = byId("fontSearch");
+    if (input) {
+      input.addEventListener("input", () => {
+        state.picker.search = input.value;
+        const list = byId("pickerList");
+        if (list) list.innerHTML = pickerListMarkup(state.picker.region, state.fonts[state.picker.region], role, state.picker.kind, input.value);
+      });
+    }
+  }
+
+  function updateFontPreview() {
+    const node = byId("fontPreview");
+    if (node) node.innerHTML = fontPreviewInner(state.region);
+  }
+
+  function parseTypeValue(field, raw) {
+    const text = String(raw).trim();
+    if (field === "size") {
+      if (!/^\d+$/.test(text)) return null;
+      const value = Number(text);
+      return value >= FONT_SIZE_MIN && value <= FONT_SIZE_MAX ? value : null;
+    }
+    if (field === "spacing") {
+      if (!/^-?(?:\d+|\d*\.\d+)$/.test(text)) return null;
+      const value = Number(text);
+      return Number.isFinite(value) && value >= FONT_SPACING_MIN && value <= FONT_SPACING_MAX ? value : null;
+    }
+    return null;
+  }
+
+  function commitTypeInput(input, final) {
+    const regionId = input.dataset.region === "popup" ? "popup" : "panel";
+    const role = input.dataset.role === "body" ? "body" : "title";
+    const field = input.dataset.field;
+    const region = state.fonts[regionId];
+    const type = role === "title" ? region.titleType : region.bodyType;
+    if (field === "weight") {
+      const value = Number(input.value);
+      if (!FONT_WEIGHT_VALUES.includes(value)) {
+        renderFontPane();
+        return;
+      }
+      type.weight = value;
+      state.fontError = null;
+      saveFontConfig();
+      applyFontVars();
+      if (final) renderFontPane();
+      return;
+    }
+    const value = parseTypeValue(field, input.value);
+    if (value === null) {
+      if (!final) return;
+      const fieldLabel = field === "size" ? "字号" : "字距";
+      const message = field === "size" ? `需为 ${FONT_SIZE_MIN}–${FONT_SIZE_MAX} 的整数，已保留原值` : `需在 ${FONT_SPACING_MIN}–${FONT_SPACING_MAX} 之间，已保留原值`;
+      state.fontError = { key: typeErrorKey(regionId, role, field), message };
+      renderFontPane();
+      showToast(`${fieldLabel}输入无效：${message}`);
+      return;
+    }
+    type[field] = value;
+    state.fontError = null;
+    saveFontConfig();
+    applyFontVars();
+    if (final) {
+      renderFontPane();
+    } else {
+      updateFontPreview();
+    }
+  }
+
+  function setRegion(regionId) {
+    if (regionId !== "panel" && regionId !== "popup") return;
+    state.region = regionId;
+    state.picker.open = false;
+    state.fontError = null;
+    renderAll();
+  }
+
+  function setShared(regionId, shared) {
+    const region = state.fonts[regionId];
+    if (!region || region.shared === shared) return;
+    region.bodyMain = region.titleMain;
+    region.bodyFallbacks = region.titleFallbacks.slice();
+    region.shared = shared;
+    state.fontError = null;
+    saveFontConfig();
+    renderAll();
+    showToast(shared ? "已重新共用：保留标题字体并应用到正文" : "已关闭共用：标题与正文可分别配置");
+  }
+
+  function openPicker(regionId, role, kind) {
+    state.picker = {
+      open: true,
+      region: regionId === "popup" ? "popup" : "panel",
+      role: role === "body" ? "body" : "title",
+      kind: kind === "fallback" ? "fallback" : "main",
+      search: ""
+    };
+    renderAll();
+    window.requestAnimationFrame(() => {
+      const input = byId("fontSearch");
+      if (input) input.focus();
+    });
+  }
+
+  function closePicker() {
+    if (!state.picker.open) return;
+    state.picker.open = false;
+    state.picker.search = "";
+    renderAll();
+  }
+
+  function pickFont(id) {
+    const picker = state.picker;
+    if (!picker.open) return;
+    const region = state.fonts[picker.region];
+    const role = picker.role;
+    const font = id === "" ? SYSTEM_FONT : FONTS.find((item) => item.id === id);
+    if (!font) return;
+    if (picker.kind === "main") {
+      setRegionMain(region, role, font.id);
+      if (region.shared) {
+        region.titleFallbacks = region.titleFallbacks.filter((item) => item !== font.id);
+        region.bodyFallbacks = region.titleFallbacks.slice();
+      } else {
+        const key = role === "title" ? "titleFallbacks" : "bodyFallbacks";
+        region[key] = region[key].filter((item) => item !== font.id);
+      }
+      closePicker();
+      saveFontConfig();
+      renderAll();
+      showToast(`已设置主字体：${font.name}`);
+      return;
+    }
+    const currentMain = regionMainId(region, role);
+    if (font.id === "" || font.id === currentMain || !font.installed) return;
+    if (region.shared) {
+      if (!region.titleFallbacks.includes(font.id)) region.titleFallbacks.push(font.id);
+      region.bodyFallbacks = region.titleFallbacks.slice();
+    } else {
+      const key = role === "title" ? "titleFallbacks" : "bodyFallbacks";
+      if (!region[key].includes(font.id)) region[key].push(font.id);
+    }
+    closePicker();
+    saveFontConfig();
+    renderAll();
+    showToast(`已添加备用字体：${font.name}`);
+  }
+
+  function removeFallback(regionId, role, index) {
+    const region = state.fonts[regionId];
+    if (!region) return;
+    const key = role === "title" ? "titleFallbacks" : "bodyFallbacks";
+    const list = region[key];
+    if (!list || index < 0 || index >= list.length) return;
+    const removed = fontById(list[index]);
+    list.splice(index, 1);
+    mirrorSharedFallbacks(region);
+    state.fontError = null;
+    saveFontConfig();
+    renderAll();
+    showToast(`已移除备用字体：${removed.name}`);
+  }
+
+  function moveFallback(regionId, role, index, direction) {
+    const region = state.fonts[regionId];
+    if (!region) return;
+    const key = role === "title" ? "titleFallbacks" : "bodyFallbacks";
+    const list = region[key];
+    const target = index + (direction === "up" ? -1 : 1);
+    if (!list || target < 0 || target >= list.length) return;
+    const [item] = list.splice(index, 1);
+    list.splice(target, 0, item);
+    mirrorSharedFallbacks(region);
+    saveFontConfig();
+    renderAll();
+  }
+
+  function reorderFallback(regionId, role, fromIndex, toIndex) {
+    const region = state.fonts[regionId];
+    if (!region) return;
+    const key = role === "title" ? "titleFallbacks" : "bodyFallbacks";
+    const list = region[key];
+    if (!list || fromIndex === toIndex || fromIndex < 0 || fromIndex >= list.length || toIndex < 0 || toIndex >= list.length) return;
+    const [item] = list.splice(fromIndex, 1);
+    list.splice(toIndex, 0, item);
+    mirrorSharedFallbacks(region);
+    saveFontConfig();
+    renderAll();
+  }
+
+  function toggleSimUnavailable() {
+    state.simUnavailable = !state.simUnavailable;
+    if (state.simUnavailable) {
+      ["panel", "popup"].forEach((regionId) => {
+        const region = state.fonts[regionId];
+        if (region.titleMain === "") {
+          region.titleMain = "noto-sans-sc";
+          if (region.shared) region.bodyMain = "noto-sans-sc";
+          else if (region.bodyMain === "") region.bodyMain = "noto-sans-sc";
+        }
+      });
+      saveFontConfig();
+    }
+    state.fontError = null;
+    renderAll();
+    if (state.simUnavailable) {
+      const region = state.fonts[state.region];
+      const shared = region.shared;
+      showToast(shared ? "已模拟共用主字体不可用：已回退备用字体或系统默认" : "已模拟标题主字体不可用：已回退备用字体或系统默认");
+    } else {
+      showToast("已恢复字体可用状态");
+    }
+  }
+
+  function simulateCorruptConfig() {
+    state.fonts = freshFontConfig();
+    state.region = "panel";
+    state.picker.open = false;
+    state.fontError = null;
+    state.simUnavailable = false;
+    state.configAlert = true;
+    try {
+      window.localStorage.setItem(FONT_CONFIG_KEY, "{corrupt");
+    } catch (error) {
+      /* ignore */
+    }
+    renderAll();
+    showToast("字体配置损坏：已回退默认并提示");
+  }
+
   function renderProtoPanel() {
     all("[data-proto-theme]").forEach((button) => {
       const active = button.dataset.protoTheme === state.theme;
@@ -391,6 +1047,7 @@
     });
     ui.fallbackRow.hidden = state.theme !== "glass";
     ui.fallbackToggle.setAttribute("aria-checked", String(state.fallback));
+    ui.simUnavailableToggle.setAttribute("aria-checked", String(state.simUnavailable));
   }
 
   function renderDesktop() {
@@ -408,6 +1065,7 @@
   }
 
   function renderAll() {
+    applyFontVars();
     renderDesktop();
     renderOsd();
     syncSliders();
@@ -415,6 +1073,7 @@
     renderNotifyList();
     renderPanels();
     renderThemePanel();
+    renderFontPane();
     renderProtoPanel();
   }
 
@@ -443,8 +1102,23 @@
   }
 
   function setScene(scene) {
-    if (scene !== "notify" && scene !== "center" && scene !== "theme") return;
+    if (scene !== "notify" && scene !== "center" && scene !== "theme" && scene !== "font") return;
     state.scene = scene;
+    if (scene === "theme" || scene === "font") state.configCat = scene;
+    state.picker.open = false;
+    state.picker.search = "";
+    state.fontError = null;
+    syncUrl();
+    renderAll();
+  }
+
+  function setConfigCat(cat) {
+    if (cat !== "theme" && cat !== "font") return;
+    state.configCat = cat;
+    state.scene = cat;
+    state.picker.open = false;
+    state.picker.search = "";
+    state.fontError = null;
     syncUrl();
     renderAll();
   }
@@ -459,6 +1133,15 @@
     state.brightness = 85;
     state.osdKind = "volume";
     state.search = "";
+    state.configCat = "theme";
+    state.fonts = freshFontConfig();
+    state.region = "panel";
+    state.picker = { open: false, region: "panel", role: "titleMain", search: "" };
+    state.configAlert = false;
+    state.simUnavailable = false;
+    state.fontError = null;
+    state.dragFallback = null;
+    clearFontConfig();
     state.notifications = freshNotifications();
     ui.notifySearch.value = "";
     syncUrl();
@@ -495,6 +1178,11 @@
       toggleOsdKind();
       return;
     }
+    if (event.key === "Escape" && state.picker.open) {
+      event.preventDefault();
+      closePicker();
+      return;
+    }
     const editable = target ? target.closest("input, textarea, select, [contenteditable=\"true\"]") : null;
     if (editable) {
       if (event.key === "Escape") target.blur();
@@ -507,7 +1195,8 @@
     }
     const key = event.key.toLowerCase();
     if (key === "n") setScene(state.scene === "center" ? "notify" : "center");
-    else if (key === "t") setScene(state.scene === "theme" ? "notify" : "theme");
+    else if (key === "t") setScene(state.scene === "theme" || state.scene === "font" ? "notify" : "theme");
+    else if (key === "f") setScene(state.scene === "font" ? "notify" : "font");
     else if (key === "v" || key === "o") toggleOsdKind();
   }
 
@@ -525,6 +1214,73 @@
       ui.protoCollapse.textContent = collapsed ? "+" : "−";
       ui.protoCollapse.setAttribute("aria-expanded", String(!collapsed));
       ui.protoCollapse.setAttribute("aria-label", collapsed ? "展开原型控制面板" : "收起原型控制面板");
+      return;
+    }
+
+    const configCat = target.closest("[data-config-cat]");
+    if (configCat) {
+      setConfigCat(configCat.dataset.configCat);
+      return;
+    }
+
+    if (target.closest("#dismissAlert")) {
+      state.configAlert = false;
+      renderAll();
+      return;
+    }
+
+    if (target.closest("#simUnavailableToggle")) {
+      toggleSimUnavailable();
+      return;
+    }
+
+    if (target.closest("#simCorrupt")) {
+      simulateCorruptConfig();
+      setConfigCat("font");
+      return;
+    }
+
+    const regionOption = target.closest("[data-region-option]");
+    if (regionOption) {
+      setRegion(regionOption.dataset.regionOption);
+      return;
+    }
+
+    const sharedToggle = target.closest("[data-toggle-shared]");
+    if (sharedToggle) {
+      const regionId = sharedToggle.dataset.toggleShared;
+      setShared(regionId, !state.fonts[regionId].shared);
+      return;
+    }
+
+    const pickerOpenButton = target.closest("[data-open-picker]");
+    if (pickerOpenButton) {
+      openPicker(pickerOpenButton.dataset.region, pickerOpenButton.dataset.role, pickerOpenButton.dataset.kind);
+      return;
+    }
+
+    if (target.closest("[data-picker-close]") || target === ui.fontPicker) {
+      closePicker();
+      return;
+    }
+
+    const pickOption = target.closest("[data-pick-font]");
+    if (pickOption) {
+      if (pickOption.disabled) return;
+      pickFont(pickOption.dataset.pickFont);
+      return;
+    }
+
+    const fallbackRemove = target.closest("[data-fallback-remove]");
+    if (fallbackRemove) {
+      removeFallback(fallbackRemove.dataset.region, fallbackRemove.dataset.role, Number(fallbackRemove.dataset.index));
+      return;
+    }
+
+    const fallbackMove = target.closest("[data-fallback-move]");
+    if (fallbackMove) {
+      if (fallbackMove.disabled) return;
+      moveFallback(fallbackMove.dataset.region, fallbackMove.dataset.role, Number(fallbackMove.dataset.index), fallbackMove.dataset.fallbackMove);
       return;
     }
 
@@ -702,6 +1458,69 @@
     }
   }
 
+  function handleInput(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const input = target.closest("[data-type-input]");
+    if (!input || input.dataset.field === "weight") return;
+    commitTypeInput(input, false);
+  }
+
+  function handleChange(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const input = target.closest("[data-type-input]");
+    if (!input) return;
+    commitTypeInput(input, true);
+  }
+
+  function clearDragClasses() {
+    all(".is-dragging, .is-drop-target").forEach((node) => node.classList.remove("is-dragging", "is-drop-target"));
+  }
+
+  function handleDragStart(event) {
+    const item = event.target instanceof Element ? event.target.closest("[data-fallback-item]") : null;
+    if (!item) return;
+    state.dragFallback = {
+      regionId: item.dataset.region,
+      role: item.dataset.role,
+      index: Number(item.dataset.index)
+    };
+    item.classList.add("is-dragging");
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", String(state.dragFallback.index));
+    }
+  }
+
+  function handleDragOver(event) {
+    const item = event.target instanceof Element ? event.target.closest("[data-fallback-item]") : null;
+    if (!item || !state.dragFallback) return;
+    if (item.dataset.region !== state.dragFallback.regionId || item.dataset.role !== state.dragFallback.role) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    all(".is-drop-target").forEach((node) => {
+      if (node !== item) node.classList.remove("is-drop-target");
+    });
+    item.classList.add("is-drop-target");
+  }
+
+  function handleDrop(event) {
+    const item = event.target instanceof Element ? event.target.closest("[data-fallback-item]") : null;
+    if (!item || !state.dragFallback) return;
+    event.preventDefault();
+    const drag = state.dragFallback;
+    state.dragFallback = null;
+    clearDragClasses();
+    if (drag.regionId !== item.dataset.region || drag.role !== item.dataset.role) return;
+    reorderFallback(drag.regionId, drag.role, drag.index, Number(item.dataset.index));
+  }
+
+  function handleDragEnd() {
+    clearDragClasses();
+    state.dragFallback = null;
+  }
+
   function bindEvents() {
     ui.volumeSlider.addEventListener("input", () => {
       state.volume = Number(ui.volumeSlider.value);
@@ -724,6 +1543,12 @@
     document.addEventListener("submit", handleSubmit);
     document.addEventListener("keydown", handleKeydown);
     document.addEventListener("click", handleClick);
+    document.addEventListener("input", handleInput);
+    document.addEventListener("change", handleChange);
+    document.addEventListener("dragstart", handleDragStart);
+    document.addEventListener("dragover", handleDragOver);
+    document.addEventListener("drop", handleDrop);
+    document.addEventListener("dragend", handleDragEnd);
   }
 
   function init() {
@@ -731,10 +1556,17 @@
     const theme = params.get("theme");
     const scene = params.get("scene");
     if (theme && THEMES[theme]) state.theme = theme;
-    if (scene === "notify" || scene === "center" || scene === "theme") state.scene = scene;
+    if (scene === "notify" || scene === "center" || scene === "theme" || scene === "font") {
+      state.scene = scene;
+      if (scene === "theme" || scene === "font") state.configCat = scene;
+    }
+    const loaded = loadFontConfig();
+    state.fonts = loaded.config;
+    state.configAlert = loaded.corrupt;
     bindEvents();
     renderAll();
     syncUrl();
+    if (loaded.corrupt) showToast("字体配置损坏：已回退默认并提示");
   }
 
   init();

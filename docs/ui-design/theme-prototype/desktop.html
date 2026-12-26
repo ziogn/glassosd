@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="dsh-design" content="desktop 1440x900">
-  <title>glassosd · 桌面主题演示</title>
+  <title>glassosd · 桌面主题与字体演示</title>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="app.css">
 </head>
@@ -13,7 +13,7 @@
     <a class="brand" href="index.html" aria-label="返回主题总览">
       <span class="brand-mark" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-tabler-bell-ringing-outline"></use></svg></span>
       <span>glassosd</span>
-      <span class="brand-sub">主题原型</span>
+      <span class="brand-sub">主题与字体原型</span>
     </a>
     <div class="bar-center">
       <span>12月26日 周六</span>
@@ -26,7 +26,7 @@
       <span class="bar-data" role="img" aria-label="电池电量 86%"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-battery-outline"></use></svg><span>86%</span></span>
       <button class="bar-icon" id="volumeButton" type="button" data-open-osd aria-label="显示音量 OSD" title="显示音量 OSD"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-volume-outline"></use></svg></button>
       <button class="bar-icon" id="bellButton" type="button" data-open-center aria-label="打开通知中心" title="通知中心 (N)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-bell-outline"></use></svg><span class="bar-badge" id="notifyBadge">3</span></button>
-      <button class="bar-icon" id="settingsButton" type="button" data-open-theme aria-label="打开主题设置" title="主题设置 (T)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
+      <button class="bar-icon" id="settingsButton" type="button" data-open-theme aria-label="打开配置视图" title="配置视图 (T)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
     </div>
   </header>
 
@@ -54,7 +54,7 @@
           </div>
           <div class="panel-head-actions">
             <button class="chip-btn" id="markAllRead" type="button">全部已读</button>
-            <button class="icon-btn" type="button" data-open-theme aria-label="打开主题设置" title="主题设置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
+            <button class="icon-btn" type="button" data-open-theme aria-label="打开主题配置" title="主题配置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
           </div>
         </header>
         <div class="panel-search">
@@ -96,7 +96,7 @@
             <div class="quick-actions" role="group" aria-label="快捷控制">
               <button class="control-btn" id="wifiQuick" type="button" data-quick="wifi" aria-label="关闭无线网络" aria-pressed="true" title="无线网络"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-wifi-outline"></use></svg></button>
               <button class="control-btn" type="button" data-quick="lock" aria-label="锁定屏幕" title="锁定屏幕"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-lock-outline"></use></svg></button>
-              <button class="control-btn" type="button" data-quick="theme" aria-label="打开主题设置" title="主题设置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
+              <button class="control-btn" type="button" data-quick="theme" aria-label="打开主题配置" title="主题配置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
               <button class="control-btn" type="button" data-quick="power" aria-label="电源菜单" title="电源菜单"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-power-outline"></use></svg></button>
             </div>
           </div>
@@ -104,53 +104,89 @@
       </div>
     </aside>
 
-    <aside class="center-panel" id="themePanel" aria-label="主题设置" hidden>
+    <aside class="center-panel config-panel" id="themePanel" aria-label="配置视图" hidden>
       <div class="panel-inner">
         <header class="panel-head">
           <div class="panel-title-group">
-            <button class="icon-btn" id="themeClose" type="button" aria-label="关闭主题设置" title="关闭 (Esc)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg></button>
+            <button class="icon-btn" id="themeClose" type="button" aria-label="关闭配置视图" title="关闭 (Esc)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg></button>
             <div>
-              <p class="eyebrow">APPEARANCE</p>
-              <h2 class="panel-title">主题设置</h2>
+              <p class="eyebrow">CONFIGURATION</p>
+              <h2 class="panel-title">通知设置</h2>
             </div>
           </div>
           <div class="panel-head-actions">
             <span class="pill" id="themePill">玻璃质感</span>
           </div>
         </header>
-        <div class="panel-scroll theme-scroll">
-          <section class="setting-section">
-            <div class="section-heading">
-              <h3>主题文件</h3>
-              <p>四套内置主题随仓库提供，选中即应用全部令牌。</p>
+        <div class="config-layout">
+          <nav class="config-rail" aria-label="配置分类">
+            <button class="config-cat" type="button" data-config-cat="theme" aria-current="page">
+              <span class="cat-name">主题配置</span>
+              <span class="cat-en" lang="en">Theme Configuration</span>
+            </button>
+            <button class="config-cat" type="button" data-config-cat="font">
+              <span class="cat-name">字体配置</span>
+              <span class="cat-en" lang="en">Font Configuration</span>
+            </button>
+          </nav>
+          <div class="config-content">
+            <div class="config-alert" id="configAlert" role="alert" hidden>
+              <span class="alert-mark" aria-hidden="true">!</span>
+              <div class="alert-copy">
+                <strong>字体配置读取失败</strong>
+                <span>已回退到默认主字体、默认备用字体与默认字号字重，界面可继续使用。</span>
+              </div>
+              <button class="icon-btn tiny" id="dismissAlert" type="button" aria-label="关闭提示"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg></button>
             </div>
-            <div class="theme-list" id="themeOptions" role="radiogroup" aria-label="主题文件"></div>
-          </section>
-          <section class="setting-section">
-            <div class="section-heading">
-              <h3>配色方案</h3>
-              <p>亮色或暗色由主题文件定义，切换主题时自动跟随。</p>
+            <div class="panel-scroll config-scroll" id="themePane">
+              <section class="setting-section">
+                <div class="section-heading">
+                  <h3>主题文件</h3>
+                  <p>四套内置主题随仓库提供，选中即应用颜色、圆角与阴影令牌。</p>
+                </div>
+                <div class="theme-list" id="themeOptions" role="radiogroup" aria-label="主题文件"></div>
+              </section>
+              <section class="setting-section">
+                <div class="section-heading">
+                  <h3>配色方案</h3>
+                  <p>亮色或暗色由主题文件定义，切换主题时自动跟随。</p>
+                </div>
+                <div class="segmented" id="schemeOptions" role="radiogroup" aria-label="配色方案"></div>
+                <p class="setting-note" id="schemeNote"></p>
+              </section>
+              <section class="setting-section">
+                <div class="section-heading">
+                  <h3>强调色</h3>
+                  <p>强调色用于主按钮、选中态和关键图形，其余层级由主题表面色承担。</p>
+                </div>
+                <div class="accent-row" id="accentRow"></div>
+              </section>
+              <section class="setting-section">
+                <div class="section-heading">
+                  <h3>组件样式</h3>
+                  <p>以下 6 个可编辑字段读取自当前主题令牌；字体字段已移除，统一在「字体配置」中设置。</p>
+                </div>
+                <dl class="component-specs" id="componentSpecs"></dl>
+              </section>
+              <div class="config-callout">
+                <div class="callout-copy">
+                  <strong>字体设置已独立</strong>
+                  <span>主字体、备用字体与字号、字重、字距统一在「字体配置」中设置；切换主题不会覆盖。</span>
+                </div>
+                <button class="chip-btn" type="button" data-config-cat="font">前往字体配置</button>
+              </div>
+              <p class="panel-footnote"><strong>原型提示：</strong>主题文件位于 <code>themes/</code>；切换只改变颜色、形状与材质，字体配置保持不变。</p>
             </div>
-            <div class="segmented" id="schemeOptions" role="radiogroup" aria-label="配色方案"></div>
-            <p class="setting-note" id="schemeNote"></p>
-          </section>
-          <section class="setting-section">
-            <div class="section-heading">
-              <h3>强调色</h3>
-              <p>强调色用于主按钮、选中态和关键图形，其余层级由主题表面色承担。</p>
+            <div class="panel-scroll config-scroll" id="fontPane" hidden>
+              <p class="config-lede">字体配置独立于主题文件，修改后立即生效并保存。面板字体作用于通知中心面板，弹窗字体作用于通知浮层与 OSD。</p>
+              <div class="segmented region-switch" id="regionSwitch" role="radiogroup" aria-label="字体区域"></div>
+              <p class="region-hint">标题与正文的字号、字重、字距始终分别设置；关闭配置视图或切换主题后仍保持。</p>
+              <div id="fontEditor"></div>
             </div>
-            <div class="accent-row" id="accentRow"></div>
-          </section>
-          <section class="setting-section">
-            <div class="section-heading">
-              <h3>组件样式</h3>
-              <p>以下 8 个字段均读取自当前主题令牌。</p>
-            </div>
-            <dl class="component-specs" id="componentSpecs"></dl>
-          </section>
-          <p class="panel-footnote"><strong>原型提示：</strong>主题文件位于 <code>themes/</code>；此处切换会同时更新桌面、通知、OSD 与侧栏。</p>
+          </div>
         </div>
       </div>
+      <div class="font-picker" id="fontPicker" hidden></div>
     </aside>
 
     <nav class="dock" aria-label="程序坞">
@@ -159,7 +195,7 @@
       <button class="dock-app" type="button" data-dock="calendar" aria-label="日历" title="日历"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-calendar-outline"></use></svg></button>
       <button class="dock-app" type="button" data-dock="folder" aria-label="文件" title="文件"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-folder-outline"></use></svg></button>
       <span class="dock-sep" aria-hidden="true"></span>
-      <button class="dock-app" type="button" data-dock="settings" data-open-theme aria-label="主题设置" title="主题设置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
+      <button class="dock-app" type="button" data-dock="settings" data-open-theme aria-label="配置视图" title="配置视图"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
     </nav>
   </main>
 
@@ -183,7 +219,19 @@
       <div class="proto-scenes" role="group" aria-label="切换场景">
         <button type="button" data-proto-scene="notify" aria-pressed="false">通知</button>
         <button type="button" data-proto-scene="center" aria-pressed="false">通知中心</button>
-        <button type="button" data-proto-scene="theme" aria-pressed="false">主题设置</button>
+        <button type="button" data-proto-scene="theme" aria-pressed="false">主题配置</button>
+        <button type="button" data-proto-scene="font" aria-pressed="false">字体配置</button>
+      </div>
+      <p class="proto-label">字体异常</p>
+      <div class="proto-sim">
+        <div class="proto-fallback proto-sim-row">
+          <div class="proto-fallback-copy">
+            <span class="fallback-title">模拟主字体不可用</span>
+            <small>标题主字体 · 回退备用与系统</small>
+          </div>
+          <button class="proto-switch" id="simUnavailableToggle" type="button" role="switch" aria-checked="false" aria-label="模拟主字体不可用"><span></span></button>
+        </div>
+        <button class="proto-corrupt" id="simCorrupt" type="button">模拟配置损坏并回退默认</button>
       </div>
       <div class="proto-fallback" id="fallbackRow">
         <div class="proto-fallback-copy">
