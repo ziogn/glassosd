@@ -49,56 +49,64 @@
             <button class="icon-btn" id="centerClose" type="button" aria-label="关闭通知中心" title="关闭 (Esc)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg></button>
             <div>
               <p class="eyebrow">NOTIFICATION CENTER</p>
-              <h2 class="panel-title">通知中心</h2>
+              <h2 class="panel-title" id="centerTitle">Notifications</h2>
             </div>
           </div>
           <div class="panel-head-actions">
-            <button class="chip-btn" id="markAllRead" type="button">全部已读</button>
-            <button class="icon-btn" type="button" data-open-theme aria-label="打开主题配置" title="主题配置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
+            <button class="chip-btn" id="centerShowAll" type="button" hidden>Show all</button>
+            <button class="chip-btn" id="centerConfigure" type="button" data-open-config>Configure</button>
+            <button class="chip-btn" id="centerClear" type="button">Clear</button>
           </div>
         </header>
-        <div class="panel-search">
-          <label class="search-field">
-            <span class="sr-only">搜索通知</span>
-            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-search-outline"></use></svg>
-            <input class="input" id="notifySearch" type="search" placeholder="搜索通知" autocomplete="off">
-          </label>
-        </div>
-        <div class="panel-scroll" id="panelScroll">
-          <div class="update-banner">
-            <span class="update-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-tabler-refresh-outline"></use></svg></span>
-            <div class="update-copy">
-              <span class="update-title">主题更新已就绪</span>
-              <span class="update-text">4 套内置主题 · 14:20</span>
+        <div class="panel-scroll center-scroll" id="panelScroll">
+          <section class="mpris-card" aria-label="媒体播放">
+            <span class="mpris-cover" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-tabler-moon-outline"></use></svg></span>
+            <div class="mpris-copy">
+              <span class="mpris-title">Midnight City</span>
+              <span class="mpris-artist">M83</span>
             </div>
-            <button class="text-btn" type="button" data-open-theme>查看</button>
-          </div>
-          <div id="notifyList"></div>
-        </div>
-        <footer class="panel-controls">
-          <div class="slider-row" data-kind="volume">
-            <span class="slider-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-tabler-volume-outline"></use></svg></span>
+            <div class="mpris-controls" role="group" aria-label="媒体控制">
+              <button class="icon-btn" type="button" data-mpris="prev" aria-label="上一首" title="上一首"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-player-track-prev-outline"></use></svg></button>
+              <button class="icon-btn mpris-toggle" type="button" data-mpris="toggle" aria-label="暂停" title="播放 / 暂停"><svg class="icon" aria-hidden="true"><use id="mprisPlayUse" href="icons.svg#ic-tabler-player-pause-outline"></use></svg></button>
+              <button class="icon-btn" type="button" data-mpris="next" aria-label="下一首" title="下一首"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-player-track-next-outline"></use></svg></button>
+            </div>
+          </section>
+          <div class="slider-row center-widget" data-kind="volume">
+            <button class="slider-icon" id="volumeMuteButton" type="button" data-mute-volume aria-label="静音" title="静音"><svg class="icon" aria-hidden="true"><use id="volumeMuteUse" href="icons.svg#ic-tabler-volume-outline"></use></svg></button>
             <label class="sr-only" for="volumeSlider">音量</label>
             <input class="slider" id="volumeSlider" type="range" min="0" max="100" step="1" value="65">
             <output class="slider-value" id="volumeValue" for="volumeSlider">65%</output>
           </div>
-          <div class="slider-row" data-kind="brightness">
+          <div class="center-widget">
+            <button class="dnd-toggle" id="dndToggle" type="button" role="switch" aria-checked="false">
+              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+              <span class="switch-label">Do Not Disturb</span>
+            </button>
+          </div>
+          <div class="panel-search center-search">
+            <label class="search-field">
+              <span class="sr-only">Search notifications</span>
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-search-outline"></use></svg>
+              <input class="input" id="notifySearch" type="search" placeholder="Search notifications" autocomplete="off">
+            </label>
+          </div>
+          <div id="notifyList"></div>
+          <div class="slider-row center-widget center-widget-end" data-kind="brightness">
             <span class="slider-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-tabler-sun-outline"></use></svg></span>
-            <label class="sr-only" for="brightnessSlider">亮度</label>
+            <label class="sr-only" for="brightnessSlider">Brightness</label>
             <input class="slider" id="brightnessSlider" type="range" min="0" max="100" step="1" value="85">
             <output class="slider-value" id="brightnessValue" for="brightnessSlider">85%</output>
           </div>
-          <div class="control-row">
-            <button class="dnd-toggle" id="dndToggle" type="button" role="switch" aria-checked="false">
-              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-              <span class="switch-label">勿扰模式</span>
-            </button>
-            <div class="quick-actions" role="group" aria-label="快捷控制">
-              <button class="control-btn" id="wifiQuick" type="button" data-quick="wifi" aria-label="关闭无线网络" aria-pressed="true" title="无线网络"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-wifi-outline"></use></svg></button>
-              <button class="control-btn" type="button" data-quick="lock" aria-label="锁定屏幕" title="锁定屏幕"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-lock-outline"></use></svg></button>
-              <button class="control-btn" type="button" data-quick="theme" aria-label="打开主题配置" title="主题配置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
-              <button class="control-btn" type="button" data-quick="power" aria-label="电源菜单" title="电源菜单"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-power-outline"></use></svg></button>
-            </div>
+        </div>
+        <footer class="panel-controls center-actions">
+          <div class="quick-actions buttons-grid" role="group" aria-label="Quick actions">
+            <button class="control-btn" id="wifiQuick" type="button" data-quick="wifi" aria-label="关闭无线网络" aria-pressed="true" title="Wi-Fi"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-wifi-outline"></use></svg></button>
+            <button class="control-btn" type="button" data-quick="bluetooth" aria-label="关闭蓝牙" aria-pressed="true" title="Bluetooth"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-bluetooth-outline"></use></svg></button>
+            <button class="control-btn" type="button" data-quick="dnd" aria-label="切换勿扰模式" aria-pressed="false" title="Do Not Disturb"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-moon-outline"></use></svg></button>
+            <button class="control-btn" type="button" data-quick="theme" aria-label="打开配置视图" title="Settings"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg></button>
+            <button class="control-btn" type="button" data-quick="lock" aria-label="锁定屏幕" title="Lock"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-lock-outline"></use></svg></button>
+            <button class="control-btn" type="button" data-quick="reboot" aria-label="重启" title="Reboot"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-refresh-outline"></use></svg></button>
+            <button class="control-btn" type="button" data-quick="power" aria-label="电源菜单" title="Power"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-power-outline"></use></svg></button>
           </div>
         </footer>
       </div>
@@ -106,28 +114,31 @@
 
     <aside class="center-panel config-panel" id="themePanel" aria-label="配置视图" hidden>
       <div class="panel-inner">
-        <header class="panel-head">
+        <header class="panel-head config-head">
           <div class="panel-title-group">
-            <button class="icon-btn" id="themeClose" type="button" aria-label="关闭配置视图" title="关闭 (Esc)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg></button>
             <div>
               <p class="eyebrow">CONFIGURATION</p>
-              <h2 class="panel-title">通知设置</h2>
+              <h2 class="panel-title">Notification settings</h2>
+              <p class="config-subtitle">Changes are saved directly to <code>~/.config/glassosdrc</code></p>
+              <span class="pill" id="themePill">玻璃质感</span>
             </div>
           </div>
-          <div class="panel-head-actions">
-            <span class="pill" id="themePill">玻璃质感</span>
+          <div class="panel-head-actions config-head-actions">
+            <button class="chip-btn" id="configTest" type="button">Test</button>
+            <button class="chip-btn" id="configRestart" type="button">Restart</button>
+            <button class="chip-btn" id="themeBack" type="button" aria-label="返回桌面">Back</button>
           </div>
         </header>
         <div class="config-layout">
           <nav class="config-rail" aria-label="配置分类">
-            <button class="config-cat" type="button" data-config-cat="theme" aria-current="page">
-              <span class="cat-name">主题配置</span>
-              <span class="cat-en" lang="en">Theme Configuration</span>
-            </button>
-            <button class="config-cat" type="button" data-config-cat="font">
-              <span class="cat-name">字体配置</span>
-              <span class="cat-en" lang="en">Font Configuration</span>
-            </button>
+            <button class="config-cat" type="button" data-config-cat="basic" aria-current="false"><span class="cat-name">基础显示</span><span class="cat-en" lang="en">Basic display</span></button>
+            <button class="config-cat" type="button" data-config-cat="panel" aria-current="false"><span class="cat-name">面板配置</span><span class="cat-en" lang="en">Panel configuration</span></button>
+            <button class="config-cat" type="button" data-config-cat="popups" aria-current="false"><span class="cat-name">弹窗与超时</span><span class="cat-en" lang="en">Popups &amp; timeouts</span></button>
+            <button class="config-cat" type="button" data-config-cat="grouping" aria-current="false"><span class="cat-name">分组与空闲</span><span class="cat-en" lang="en">Grouping &amp; idle</span></button>
+            <button class="config-cat" type="button" data-config-cat="privacy" aria-current="false"><span class="cat-name">隐私与集成</span><span class="cat-en" lang="en">Privacy &amp; integration</span></button>
+            <button class="config-cat" type="button" data-config-cat="theme" aria-current="page"><span class="cat-name">主题配置</span><span class="cat-en" lang="en">Theme Configuration</span></button>
+            <button class="config-cat" type="button" data-config-cat="font" aria-current="false"><span class="cat-name">字体配置</span><span class="cat-en" lang="en">Font Configuration</span></button>
+            <button class="config-cat" type="button" data-config-cat="apps" aria-current="false"><span class="cat-name">应用管理</span><span class="cat-en" lang="en">Application management</span></button>
           </nav>
           <div class="config-content">
             <div class="config-alert" id="configAlert" role="alert" hidden>
@@ -138,35 +149,53 @@
               </div>
               <button class="icon-btn tiny" id="dismissAlert" type="button" aria-label="关闭提示"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg></button>
             </div>
+            <div class="panel-scroll config-scroll" id="settingsPane" hidden></div>
             <div class="panel-scroll config-scroll" id="themePane">
               <section class="setting-section">
                 <div class="section-heading">
-                  <h3>主题文件</h3>
-                  <p>四套内置主题随仓库提供，选中即应用颜色、圆角与阴影令牌。</p>
+                  <h3>配色方案 <span class="heading-tag" lang="en">Colour scheme</span></h3>
+                  <p>Dark or light determines the program’s default colours; colours explicitly set in a theme file take precedence.</p>
                 </div>
-                <div class="theme-list" id="themeOptions" role="radiogroup" aria-label="主题文件"></div>
-              </section>
-              <section class="setting-section">
-                <div class="section-heading">
-                  <h3>配色方案</h3>
-                  <p>亮色或暗色由主题文件定义，切换主题时自动跟随。</p>
-                </div>
-                <div class="segmented" id="schemeOptions" role="radiogroup" aria-label="配色方案"></div>
+                <div class="segmented" id="schemeOptions" role="radiogroup" aria-label="Colour scheme"></div>
                 <p class="setting-note" id="schemeNote"></p>
               </section>
               <section class="setting-section">
-                <div class="section-heading">
-                  <h3>强调色</h3>
-                  <p>强调色用于主按钮、选中态和关键图形，其余层级由主题表面色承担。</p>
+                <div class="section-heading section-heading-row">
+                  <div>
+                    <h3>主题文件 <span class="heading-tag" lang="en">Theme file</span></h3>
+                    <p>In <code>~/.config/glassosd/themes</code>, <code>~/.local/share/glassosd/themes</code> or <code>/usr/share/glassosd/themes</code>; earlier directories win when names collide. Theme files take effect as soon as they are saved; use Component styles below to edit the selected custom theme.</p>
+                  </div>
+                  <button class="text-btn" id="themeReload" type="button">Reload</button>
                 </div>
-                <div class="accent-row" id="accentRow"></div>
+                <div class="config-warning" id="themePathWarning" role="status" hidden>
+                  <span class="alert-mark" aria-hidden="true">!</span>
+                  <span>The configured theme file is not in the search path: <code id="themePathValue">themes/custom.json</code></span>
+                </div>
+                <div class="theme-list" id="themeOptions" role="radiogroup" aria-label="Theme file"></div>
               </section>
               <section class="setting-section">
                 <div class="section-heading">
-                  <h3>组件样式</h3>
-                  <p>以下 6 个可编辑字段读取自当前主题令牌；字体字段已移除，统一在「字体配置」中设置。</p>
+                  <h3>强调色 <span class="heading-tag" lang="en">Accent colour</span></h3>
+                  <p>Used for progress bars, switches and selection states. It is dimmed automatically in light mode for readability; click “Follow theme” to clear the override and use the theme file’s accent instead.</p>
                 </div>
+                <div class="accent-row accent-row-wide" id="accentRow"></div>
+                <div class="accent-presets" id="accentPresets" role="group" aria-label="Accent colour presets"></div>
+                <div class="accent-editor">
+                  <button class="chip-btn" id="followTheme" type="button">Follow theme</button>
+                  <input class="input accent-hex" id="accentHex" type="text" spellcheck="false" autocomplete="off" placeholder="#rrggbb" aria-label="Accent colour hex">
+                  <button class="chip-btn" id="saveAccentHex" type="button">Save</button>
+                </div>
+                <p class="setting-note">Enter #rgb or #rrggbb and press Enter to save.</p>
+              </section>
+              <section class="setting-section">
+                <div class="section-heading">
+                  <h3>组件样式 <span class="heading-tag" lang="en">Component styles</span></h3>
+                  <p>Edit component colours, corners and typography in the selected theme file. Saving writes only that key to the JSON file and reloads the theme immediately; the built-in default and other theme files are never changed.</p>
+                </div>
+                <p class="component-path" id="componentPath"></p>
+                <p class="setting-note" id="componentLocked" hidden>Component styles can only be edited in a writable custom theme file.</p>
                 <dl class="component-specs" id="componentSpecs"></dl>
+                <p class="panel-footnote">Press Enter to save. Colours accept #rgb, #rrggbb, #rrggbbaa, rgba(r, g, b, a) or an @reference. Numbers accept 0–512. 原型只读展示 6 个字段；字体字段已按 PRD-字体配置 v1.5 移除。</p>
               </section>
               <div class="config-callout">
                 <div class="callout-copy">
@@ -175,14 +204,15 @@
                 </div>
                 <button class="chip-btn" type="button" data-config-cat="font">前往字体配置</button>
               </div>
-              <p class="panel-footnote"><strong>原型提示：</strong>主题文件位于 <code>themes/</code>；切换只改变颜色、形状与材质，字体配置保持不变。</p>
+              <p class="panel-footnote"><strong>原型提示：</strong>四套内置主题文件为 <code>themes/soft-neumorphic.json</code>、<code>glass-light.json</code>、<code>luxury-dark.json</code>、<code>matte-night.json</code>；主题文件选择列表另含 QML 的 Built-in default 入口。</p>
             </div>
             <div class="panel-scroll config-scroll" id="fontPane" hidden>
-              <p class="config-lede">字体配置独立于主题文件，修改后立即生效并保存。面板字体作用于通知中心面板，弹窗字体作用于通知浮层与 OSD。</p>
+              <p class="config-lede">字体配置独立于主题文件，修改后立即生效并保存。面板区域作用于通知中心与配置视图，弹窗区域作用于通知浮层与 OSD。</p>
               <div class="segmented region-switch" id="regionSwitch" role="radiogroup" aria-label="字体区域"></div>
               <p class="region-hint">标题与正文的字号、字重、字距始终分别设置；关闭配置视图或切换主题后仍保持。</p>
               <div id="fontEditor"></div>
             </div>
+            <div class="panel-scroll config-scroll" id="appsPane" hidden></div>
           </div>
         </div>
       </div>
@@ -222,6 +252,16 @@
         <button type="button" data-proto-scene="theme" aria-pressed="false">主题配置</button>
         <button type="button" data-proto-scene="font" aria-pressed="false">字体配置</button>
       </div>
+      <p class="proto-label">OSD 类型</p>
+      <div class="proto-osds" role="group" aria-label="切换 OSD 类型">
+        <button type="button" data-proto-osd="volume" aria-pressed="false">音量</button>
+        <button type="button" data-proto-osd="brightness" aria-pressed="false">亮度</button>
+        <button type="button" data-proto-osd="mute" aria-pressed="false">静音</button>
+        <button type="button" data-proto-osd="mic" aria-pressed="false">麦克风</button>
+        <button type="button" data-proto-osd="caps" aria-pressed="false">Caps</button>
+        <button type="button" data-proto-osd="num" aria-pressed="false">Num</button>
+        <button type="button" data-proto-osd="fn" aria-pressed="false">Fn</button>
+      </div>
       <p class="proto-label">字体异常</p>
       <div class="proto-sim">
         <div class="proto-fallback proto-sim-row">
@@ -232,6 +272,13 @@
           <button class="proto-switch" id="simUnavailableToggle" type="button" role="switch" aria-checked="false" aria-label="模拟主字体不可用"><span></span></button>
         </div>
         <button class="proto-corrupt" id="simCorrupt" type="button">模拟配置损坏并回退默认</button>
+      </div>
+      <div class="proto-fallback proto-sim-row">
+        <div class="proto-fallback-copy">
+          <span class="fallback-title">模拟主题文件不在搜索路径</span>
+          <small>主题配置 · 显示路径外警告</small>
+        </div>
+        <button class="proto-switch" id="simThemePathToggle" type="button" role="switch" aria-checked="false" aria-label="模拟主题文件不在搜索路径"><span></span></button>
       </div>
       <div class="proto-fallback" id="fallbackRow">
         <div class="proto-fallback-copy">
