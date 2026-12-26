@@ -337,13 +337,9 @@ Window {
                 color: Style.hasOsdValueToken
                        ? Style.osdValueColor
                        : (OsdModel.showingProgress ? Style.foregroundDim : Style.foreground)
-                font.family: Style.bodyFamily
-                /* size.osdValue is specified in pixels by the PRD; keep the
-                   legacy point-size path when a theme does not declare it. */
-                font.pointSize: Style.osdValuePixelSize > 0 ? -1 : Style.fontSize
-                font.pixelSize: Style.osdValuePixelSize > 0 ? Style.osdValuePixelSize : -1
-                font.weight: Style.bodyWeight
-                font.features: { "tnum": 1 }   // stop the width jittering per digit
+                font: Style.popupFont("body", 0)
+                /* size.osdValue is retained in the theme parser for
+                   compatibility but no longer overrides the font config. */
                 elide: Text.ElideRight
             }
         }

@@ -13,8 +13,10 @@ gets busy.
 ![A notification over the desktop](screenshots/01-notification.png)
 
 It ships with a glass look because that is what it was built for. It is not
-locked to it — every colour, radius, shadow and font comes from a JSON theme
-file, and the repository includes Material, Nord and flat themes with no
+locked to it — every colour, radius and shadow comes from a JSON theme file,
+while fonts are configured separately in the Configure view and stored
+independently of themes. The repository includes Material, Nord and flat
+themes with no
 translucency at all, plus four curated presets (soft neumorphic, light glass,
 luxury dark and matte night). See [Theming](#configuring-it).
 
@@ -114,7 +116,7 @@ configurable quick-action button grid.
 The notification centre includes a native **Configure** view (the button sits
 immediately left of **Clear**). It edits `~/.config/glassosdrc` and the
 selected theme file directly and saves every control as soon as it changes.
-The left sidebar has six categories:
+The left sidebar has eight categories:
 
 | Category | What it changes |
 |---|---|
@@ -122,7 +124,8 @@ The left sidebar has six categories:
 | **Popups & timeouts** | popup position and margins, normal/low/critical timeouts, hover pause, snooze duration |
 | **Grouping & idle** | merge threshold and window, auto-collapse size, idle threshold, hold-while-busy |
 | **Privacy & integration** | file-operation and taskbar progress cards, lock-screen privacy, portal handling |
-| **Theme** | dark/light palette, theme file, accent colour and component styles in a writable custom theme |
+| **Theme Configuration** | dark/light palette, theme file, accent colour and component styles in a writable custom theme |
+| **Font Configuration** | panel and popup fonts, shared or separate title/body main and fallback fonts, title/body size, weight and letter spacing, saved to `~/.config/glassosd/fonts.json` |
 | **Application management** | per-application and system-service rule groups: popups, ignore, always collapsed, timeouts and snooze |
 
 The header has **Test** to fire a notification through the current popup
@@ -396,14 +399,13 @@ Ten themes ship in [`themes/`](themes/). Four newer presets carry a
   the OSD over fixed radial backdrop spots, with solid content rows; it falls
   back to `#F7F9FC` when compositor blur is unavailable or Solidity is 1.0.
 - `luxury-dark.json` (深色高级) — `#0E0E10` base with `#18181B` cards, sparing
-  champagne-gold accents, serif titles at 500 weight and 0.04em tracking, and
-  roughly 1.25× spacing.
+  champagne-gold accents, and roughly 1.25× spacing.
 - `matte-night.json` (智控哑光夜) — matte dark surfaces, an amber primary with
   ice-blue graphics, no glass or halo, 64px hit targets and a 40px OSD readout.
 
 The new token families are optional: a theme that omits them keeps the old
-behaviour (single `shadow.*` layer, `font.family` for title and body, accent for
-links and graphics, glass on every surface). They cover `accent.on`,
+behaviour (single `shadow.*` layer, accent for links and graphics, glass on
+every surface). They cover `accent.on`,
 `accent.graphic`, `link`, `divider`, `font.title.*` / `font.body.*`,
 `radius.panel` / `radius.settings` / `radius.osd` / `radius.button`,
 `shadow.layers` / `shadow.pressed` / `shadow.cards`, `glass.enabled` / `glass.card` /
@@ -416,13 +418,29 @@ surfaces; the other themes keep plain cards. See
 numbers and progress, never body or button text, and is not replaced by an
 `AccentColor` override.
 
+Theme `font.*` keys (`font.family`, `font.size`, `font.title.*` and
+`font.body.*`) are still accepted and parsed without error, but they no
+longer decide any interface font. The `[Appearance] FontSize` key is also
+parsed and ignored. Old theme fonts are never migrated into the font
+configuration, and switching themes never changes configured fonts.
+
 The notification centre's **Configure** view provides the same controls in the
 GUI. Under **Popups & timeouts** it changes the popup position and margins
-live. Its **Theme** category switches the theme file, dark/light palette and
-accent colour without restarting the daemon, and edits component styles (such
-as `card.background`, `radius.card`, `font.family` or `font.size`) in the
-selected custom theme JSON file with an immediate reload. The built-in default
-has no file to edit, and no other theme file is changed. **Application
+live. Its **Theme Configuration** category switches the theme file, dark/light
+palette and accent colour without restarting the daemon, and edits component
+styles (such as `card.background`, `panel.background`, `osd.background`,
+`accent`, `text.primary` or `radius.card`) in the selected custom theme JSON
+file with an immediate reload. The built-in default has no file to edit, and
+no other theme file is changed. **Font Configuration** sets panel and popup
+fonts independently: a **Shared font** checkbox (on by default) uses one main
+font and fallback list for title and body, or it can be unchecked for separate
+title and body families. Fonts are chosen from a searchable list of installed
+families; fallback fonts can be added, removed, reordered by drag or keyboard,
+or cleared, and saved fonts that are no longer installed stay visible marked
+**Unavailable**. Title and body always have separate font size (10–64 px),
+weight (extraLight, light, regular, medium, bold, heavy) and letter spacing
+(−0.5–2 em). Every change applies immediately and is saved to
+`~/.config/glassosd/fonts.json`. **Application
 management** writes per-app entries to the same `[Rule app-…]` groups that
 `glassosdctl rule-set` uses, so the GUI and a hand-edited file cannot
 disagree. Settings that the rules engine cannot express are offered only in
@@ -511,8 +529,9 @@ routing, asking before each one. It works whether or not you used
 `glassosd-setup` to make the changes in the first place.
 
 Then remove the package however you installed it. Your notification history,
-settings and themes stay in `~/.local/share/glassosd` and
-`~/.config/glassosdrc`; delete those too if you want nothing left.
+settings, font configuration and themes stay in `~/.local/share/glassosd`,
+`~/.config/glassosd/fonts.json` and `~/.config/glassosdrc`; delete those too
+if you want nothing left.
 
 If you have already uninstalled and your volume and brightness popups are
 gone, that is Plasma's own OSD still switched off. One command brings it back:

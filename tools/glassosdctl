@@ -116,9 +116,9 @@ glassosdctl <command>
   edit-theme             Copy the current theme to ~/.config/glassosd/ and open it
   module <name> [on|off] Toggle a half of the daemon on its own:
                          notifications, centre, osd, lockkeys
-  font [6-32]            Text point size. Independent of scale, which also
-                         grows padding and icons; use this for bigger text in
-                         the same layout. 0 or 'auto' derives it from scale.
+  font [6-32]            Legacy [Appearance] FontSize setting, kept for
+                         compatibility but ignored. Configure fonts in the
+                         notification centre's Configure view instead.
   lines [1-20]           Body lines a popup shows before eliding (default 4)
   centre-lines [1-20]    Body lines an entry in the centre shows (default 3)
   lockscreen [show|hide-content|hide]

@@ -133,8 +133,7 @@ Item {
             horizontalAlignment: Text.AlignRight
             text: Math.round(root.value * 100) + "%"
             color: Style.foregroundDim
-            font.family: Style.bodyFamily
-            font.pointSize: Style.fontSize - 1
+            font: Style.panelFont("body", -1)
         }
     }
 }

@@ -168,8 +168,9 @@ Size multiplier for all text and spacing, 0.6 to 2.0. Applied on top of the
 display's own scale factor.
 .TP
 .B FontSize
-Base point size. Wins over the theme's
-.BR font.size .
+Parsed for compatibility but ignored. Font sizes are configured in
+.B FONT CONFIGURATION
+below.
 .TP
 .B NotifyWidth
 Shared width of notification popups and the notification centre (including its
@@ -889,6 +890,60 @@ that opens a settings page. A quick action should do the thing:
 starts the whole System Settings shell, which takes seconds, where
 .B toggle\-wifi
 is immediate.
+.SH FONT CONFIGURATION
+Interface fonts are stored separately from themes in
+.IR ~/.config/glassosd/fonts.json
+and edited live in the notification centre's Configure view under the
+字体配置 (Font Configuration) category. Panel and popup fonts are configured
+independently; each region has a
+.B shared
+flag (on by default) that makes title and body share one main font and
+fallback list. Unchecking it gives title and body separate font families.
+When it is checked again, the title configuration is kept and applied to the
+body. Font size, weight and letter spacing are always configured separately
+for title and body.
+.PP
+The file is a JSON object with
+.B panel
+and
+.B popup
+objects. Each contains
+.BR shared ,
+.BR titleMain ,
+.BR titleFallbacks ,
+.BR bodyMain ,
+.BR bodyFallbacks ,
+.BR titleSize ,
+.BR titleWeight ,
+.BR titleSpacing ,
+.BR bodySize ,
+.BR bodyWeight " and "
+.BR bodySpacing .
+.B titleMain
+and
+.B bodyMain
+are family names (empty means the system default); the fallback keys are
+ordered arrays of family names. When a glyph is missing from the main font,
+the fallback families are tried in order, then the system default, character
+by character. Saved families that are no longer installed stay in the file and
+are shown as 不可用 (Unavailable); rendering falls back to the next entry.
+Sizes are integer pixels from 10 to 64 (defaults: title 14, body 12). Weights
+are one of 200 (extraLight), 300 (light), 400 (regular), 500 (medium), 700
+(bold, title default) or 900 (heavy); body defaults to 400. Letter spacing is
+from -0.5 to 2 (default 1 for both); 1 is normal tracking and the value maps
+to
+.RI ( spacing " - 1) * 0.1"
+em.
+.PP
+Every change applies immediately and is written to
+.IR ~/.config/glassosd/fonts.json .
+Invalid input is rejected, the old value is kept, and the Configure view shows
+the error. Theme
+.B font.*
+keys and
+.B [Appearance] FontSize
+are parsed but ignored, are not migrated, and switching themes never changes
+configured fonts.
 .SH THEMES
 glassosd does not parse CSS. Its surfaces are QML, which has no CSS engine, and
 pretending otherwise would mean shipping a fake one. What it has instead is a
@@ -896,7 +951,10 @@ JSON theme file covering the part of a swaync
 .I style.css
 people actually edit: the
 .B @define\-color
-block, the radii, the shadows and the font.
+block, the radii, the shadows and the component styles. Fonts are configured
+separately; see
+.B FONT CONFIGURATION
+above.
 .PP
 .nf
 glassosdctl themes
@@ -905,17 +963,15 @@ glassosdctl edit\-theme
 .fi
 .PP
 The same three settings can be changed live from the notification centre's
-Configure view: its 主题 category offers the built\-in or a discovered theme
+Configure view: its 主题配置 (Theme Configuration) category offers the built\-in or a discovered theme
 file, the dark/light palette and an accent colour override. When a custom
 theme file is selected, its Component styles section can also edit
 .BR card.background ,
 .BR panel.background ,
 .BR osd.background ,
 .BR accent ,
-.BR text.primary ,
-.BR radius.card ,
-.BR font.family " and "
-.B font.size
+.BR text.primary " and "
+.B radius.card
 in that file and reloads the theme immediately. The built\-in default has no
 file to edit, and no other theme file is changed.
 .PP
@@ -950,8 +1006,7 @@ unavailable, or Solidity reaches 1.0, every glass surface falls back to
 .B #0E0E10
 base with
 .B #18181B
-cards, sparing champagne\-gold accents, serif titles at weight 500 with 0.04em
-tracking, and roughly 1.25x spacing.
+cards, sparing champagne\-gold accents, and roughly 1.25x spacing.
 .TP
 .I matte\-night.json
 智控哑光夜: matte dark surfaces, an amber primary with ice\-blue graphics, no
@@ -968,9 +1023,7 @@ and
 themes are unchanged. New token families are optional: omitting them keeps
 the old behaviour (one
 .B shadow.*
-layer, one
-.B font.family
-for titles and body, accent for links and graphics, and glass on every
+layer, accent for links and graphics, and glass on every
 surface).
 .SS Colours
 Accepting
@@ -1177,24 +1230,23 @@ how long a swipe that did not go far enough takes to settle back, ms.
 Default 200.
 .TP
 .B font.family
-typeface. Default Noto Sans.
+Parsed for compatibility but ignored; it no longer decides the interface
+typeface. Configure fonts in the Configure view instead.
 .TP
 .BR font.title.family ", " font.title.generic ,
 .BR font.title.weight ", " font.title.letterSpacing
-Title typeface chain, the generic family used when none of its names is
-installed ("serif" or sans), weight, and tracking in em. Each listed family
-falls back to the next installed one; with no match the system serif or sans
-font is used. Absent keys keep
-.BR font.family .
+Parsed for compatibility but ignored; they no longer decide title fonts,
+weight or letter spacing.
 .TP
 .BR font.body.family ", " font.body.generic ,
 .BR font.body.weight ", " font.body.letterSpacing
-Body typeface chain, generic fallback, weight and tracking in em. Absent keys
-keep
-.BR font.family .
+Parsed for compatibility but ignored; they no longer decide body fonts,
+weight or letter spacing.
 .TP
 .B font.size
-base point size. Default 11.
+Parsed for compatibility but ignored; font sizes are configured in
+.B FONT CONFIGURATION
+above.
 .TP
 .B size.barHeight
 height of the continuous level bar. Default 6.
@@ -1326,6 +1378,11 @@ for it with
 .TP
 .I ~/.config/glassosdrc
 This file.
+.TP
+.I ~/.config/glassosd/fonts.json
+Panel and popup font configuration; see
+.B FONT CONFIGURATION
+above.
 .TP
 .I ~/.config/glassosd/themes/
 Themes, highest priority.

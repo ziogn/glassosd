@@ -390,15 +390,14 @@ private Q_SLOTS:
         QVERIFY(config.setStyleValue(QStringLiteral("card.background"), QStringLiteral("#112233")));
         QVERIFY(config.setStyleValue(QStringLiteral("panel.background"), QStringLiteral("rgba(1, 2, 3, 0.5)")));
         QVERIFY(config.setStyleValue(QStringLiteral("radius.card"), QStringLiteral("24")));
-        QVERIFY(config.setStyleValue(QStringLiteral("font.family"), QStringLiteral("Inter")));
-        QVERIFY(config.setStyleValue(QStringLiteral("font.size"), QStringLiteral("13")));
         QVERIFY(config.setStyleValue(QStringLiteral("accent"), QStringLiteral("#abcdef")));
         QVERIFY(config.error().isEmpty());
-        QCOMPARE(styleChanged.count(), 6);
+        QCOMPARE(styleChanged.count(), 4);
         QCOMPARE(config.styleValues().value("card.background").toString(), QStringLiteral("#112233"));
         QCOMPARE(config.styleValues().value("accent").toString(), QStringLiteral("#abcdef"));
         QCOMPARE(config.styleValues().value("radius.card").toString(), QStringLiteral("24"));
-        QCOMPARE(config.styleValues().value("font.family").toString(), QStringLiteral("Inter"));
+        QVERIFY(!config.styleValues().contains(QStringLiteral("font.family")));
+        QVERIFY(!config.styleValues().contains(QStringLiteral("font.size")));
 
         QFile saved(rose);
         QVERIFY(saved.open(QIODevice::ReadOnly));
@@ -409,8 +408,8 @@ private Q_SLOTS:
         QCOMPARE(root.value(QStringLiteral("panel.background")).toString(), QStringLiteral("rgba(1, 2, 3, 0.5)"));
         QCOMPARE(root.value(QStringLiteral("accent")).toString(), QStringLiteral("#abcdef"));
         QCOMPARE(root.value(QStringLiteral("radius.card")).toDouble(), 24.0);
-        QCOMPARE(root.value(QStringLiteral("font.family")).toString(), QStringLiteral("Inter"));
-        QCOMPARE(root.value(QStringLiteral("font.size")).toDouble(), 13.0);
+        QVERIFY(!root.contains(QStringLiteral("font.family")));
+        QVERIFY(!root.contains(QStringLiteral("font.size")));
         QCOMPARE(root.value(QStringLiteral("text.primary")).toString(), QStringLiteral("#eeeeee"));
 
         QCOMPARE(rawFile(nord), nordBefore);
@@ -418,7 +417,8 @@ private Q_SLOTS:
 
         ThemeConfig reread;
         QCOMPARE(reread.styleValues().value("accent").toString(), QStringLiteral("#abcdef"));
-        QCOMPARE(reread.styleValues().value("font.size").toString(), QStringLiteral("13"));
+        QVERIFY(!reread.styleValues().contains(QStringLiteral("font.family")));
+        QVERIFY(!reread.styleValues().contains(QStringLiteral("font.size")));
     }
 
     void styleEditsKeepNestedThemeStructure()
@@ -460,16 +460,15 @@ private Q_SLOTS:
         QVERIFY(!config.setStyleValue(QStringLiteral("radius.card"), QStringLiteral("-1")));
         QVERIFY(!config.setStyleValue(QStringLiteral("radius.card"), QStringLiteral("513")));
         QVERIFY(!config.setStyleValue(QStringLiteral("radius.card"), QStringLiteral("wide")));
-        QVERIFY(!config.setStyleValue(QStringLiteral("font.size"), QStringLiteral("0")));
-        QVERIFY(!config.setStyleValue(QStringLiteral("font.size"), QStringLiteral("513")));
-        QVERIFY(!config.setStyleValue(QStringLiteral("font.family"), QString()));
-        QVERIFY(!config.setStyleValue(QStringLiteral("font.family"), QStringLiteral("a\nb")));
+        /* Fonts moved out of the theme editor; both old keys are rejected. */
+        QVERIFY(!config.setStyleValue(QStringLiteral("font.size"), QStringLiteral("13")));
+        QVERIFY(!config.setStyleValue(QStringLiteral("font.family"), QStringLiteral("Inter")));
 
         QVERIFY(!config.error().isEmpty());
         QCOMPARE(rawFile(rose), before);
         QCOMPARE(config.styleValues().value("accent").toString(), QStringLiteral("#123456"));
         QCOMPARE(config.styleValues().value("radius.card").toString(), QStringLiteral("16"));
-        QCOMPARE(config.styleValues().value("font.family").toString(), QStringLiteral("Noto Sans"));
+        QVERIFY(!config.styleValues().contains(QStringLiteral("font.family")));
         QCOMPARE(styleChanged.count(), 0);
     }
 

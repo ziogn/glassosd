@@ -861,3 +861,144 @@ msgstr "通知弹窗与通知中心共用的宽度，单位为像素（240-900�
 
 msgid "Reset"
 msgstr "重置"
+
+msgid "%1 is already in the fallback font list"
+msgstr "%1 已在备用字体列表中"
+
+msgid "A fallback font must not be empty"
+msgstr "备用字体不能为空"
+
+msgid "A font name must not contain line breaks"
+msgstr "字体名称不能包含换行符"
+
+msgid "Add fallback"
+msgstr "添加备用字体"
+
+msgid "Add fallback font"
+msgstr "添加备用字体"
+
+msgid "Body"
+msgstr "正文"
+
+msgid "Change"
+msgstr "更改"
+
+msgid "Choose main font"
+msgstr "选择主字体"
+
+msgid "Could not read font configuration file: %1. Using defaults."
+msgstr "无法读取字体配置文件：%1。将使用默认值。"
+
+msgid "Could not save the font size"
+msgstr "无法保存字号"
+
+msgid "Could not save the letter spacing"
+msgstr "无法保存字距"
+
+msgid "Could not write font configuration file: %1"
+msgstr "无法写入字体配置文件：%1"
+
+msgid "Done"
+msgstr "完成"
+
+msgid "Fallback font index is out of range"
+msgstr "备用字体索引超出范围"
+
+msgid "Fallback fonts"
+msgstr "备用字体"
+
+msgid "Font Configuration"
+msgstr "字体配置"
+
+msgid "Font configuration file is invalid: %1. Some values were reset to defaults."
+msgstr "字体配置文件无效：%1。部分值已重置为默认值。"
+
+msgid "Font configuration file is not valid JSON: %1. Using defaults."
+msgstr "字体配置文件不是有效的 JSON：%1。将使用默认值。"
+
+msgid "Font configuration file not found: %1. Using defaults."
+msgstr "未找到字体配置文件：%1。将使用默认值。"
+
+msgid "Font region"
+msgstr "字体区域"
+
+msgid "Font size must be an integer between %1 and %2 px"
+msgstr "字号必须是 %1 到 %2 px 之间的整数"
+
+msgid "Installed fonts"
+msgstr "已安装字体"
+
+msgid "Letter spacing"
+msgstr "字距"
+
+msgid "Letter spacing must be between %1 and %2 em"
+msgstr "字距必须在 %1 到 %2 em 之间"
+
+msgid "Main font"
+msgstr "主字体"
+
+msgid "Move %1 down"
+msgstr "下移 %1"
+
+msgid "Move %1 up"
+msgstr "上移 %1"
+
+msgid "No fallback fonts. Missing glyphs use the system default font."
+msgstr "暂无备用字体。缺字时使用系统默认字体。"
+
+msgid "No fonts match"
+msgstr "没有匹配的字体"
+
+msgid "Panel fonts"
+msgstr "面板字体"
+
+msgid "Panel fonts cover the notification centre and this settings view. Popup fonts cover notifications and on-screen displays. Each region is stored independently."
+msgstr "面板字体用于通知中心及此设置视图；弹窗字体用于通知弹窗与屏幕显示（OSD）。两个区域分别保存，互不影响。"
+
+msgid "Popup fonts"
+msgstr "弹窗字体"
+
+msgid "Remove %1"
+msgstr "移除 %1"
+
+msgid "Search fonts"
+msgstr "搜索字体"
+
+msgid "Shared font"
+msgstr "共用字体"
+
+msgid "Size, weight and letter spacing are always configured separately for title and body."
+msgstr "标题与正文的字号、字重和字距始终分别配置。"
+
+msgid "System default"
+msgstr "系统默认"
+
+msgid "System default (%1)"
+msgstr "系统默认（%1）"
+
+msgid "Theme Configuration"
+msgstr "主题配置"
+
+msgid "Title"
+msgstr "标题"
+
+msgid "Typography"
+msgstr "排版"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Unknown font region: %1"
+msgstr "未知字体区域：%1"
+
+msgid "Unknown font role: %1"
+msgstr "未知字体角色：%1"
+
+msgid "Use one main font and fallback list for both title and body text."
+msgstr "标题与正文共用一套主字体和备用字体列表。"
+
+msgid "Weight"
+msgstr "字重"
+
+msgid "Weight must be one of 200, 300, 400, 500, 700 or 900"
+msgstr "字重必须是 200、300、400、500、700 或 900"
