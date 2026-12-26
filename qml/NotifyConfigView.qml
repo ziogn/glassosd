@@ -2296,7 +2296,7 @@ Item {
                                 /* Panel or popup region. */
                                 Item {
                                     width: parent.width
-                                    implicitHeight: regionContent.implicitHeight
+                                    implicitHeight: regionContent.implicitHeight + Style.px(20)
                                     CardBackground { anchors.fill: parent }
 
                                     ColumnLayout {
@@ -2345,7 +2345,7 @@ Item {
                                 /* Main and fallback fonts for the selected region. */
                                 Item {
                                     width: parent.width
-                                    implicitHeight: fontsContent.implicitHeight
+                                    implicitHeight: fontsContent.implicitHeight + Style.px(20)
                                     CardBackground { anchors.fill: parent }
 
                                     ColumnLayout {
@@ -2426,7 +2426,7 @@ Item {
                                 /* Size, weight and spacing are always per role. */
                                 Item {
                                     width: parent.width
-                                    implicitHeight: typographyContent.implicitHeight
+                                    implicitHeight: typographyContent.implicitHeight + Style.px(20)
                                     CardBackground { anchors.fill: parent }
 
                                     ColumnLayout {

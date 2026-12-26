@@ -927,10 +927,11 @@ ordered arrays of family names. When a glyph is missing from the main font,
 the fallback families are tried in order, then the system default, character
 by character. Saved families that are no longer installed stay in the file and
 are shown as 不可用 (Unavailable); rendering falls back to the next entry.
-Sizes are integer pixels from 10 to 64 (defaults: title 14, body 12). Weights
+Sizes are integer pixels from 10 to 64 (defaults: title 20, body 14). Weights
 are one of 200 (extraLight), 300 (light), 400 (regular), 500 (medium), 700
 (bold, title default) or 900 (heavy); body defaults to 400. Letter spacing is
-from -0.5 to 2 (default 1 for both); 1 is normal tracking and the value maps
+from -0.5 to 2 (defaults: title 1.4, body 1); 1 is normal tracking and the
+value maps
 to
 .RI ( spacing " - 1) * 0.1"
 em.

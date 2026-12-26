@@ -61,20 +61,20 @@ private Q_SLOTS:
             QCOMPARE(region.value(QStringLiteral("titleMain")).toString(), QString());
             QVERIFY(region.value(QStringLiteral("titleFallbacks")).toStringList().isEmpty());
             QCOMPARE(region.value(QStringLiteral("bodyMain")).toString(), QString());
-            QCOMPARE(region.value(QStringLiteral("titleSize")).toInt(), 14);
+            QCOMPARE(region.value(QStringLiteral("titleSize")).toInt(), 20);
             QCOMPARE(region.value(QStringLiteral("titleWeight")).toInt(), 700);
-            QCOMPARE(region.value(QStringLiteral("titleSpacing")).toDouble(), 1.0);
-            QCOMPARE(region.value(QStringLiteral("bodySize")).toInt(), 12);
+            QCOMPARE(region.value(QStringLiteral("titleSpacing")).toDouble(), 1.4);
+            QCOMPARE(region.value(QStringLiteral("bodySize")).toInt(), 14);
             QCOMPARE(region.value(QStringLiteral("bodyWeight")).toInt(), 400);
             QCOMPARE(region.value(QStringLiteral("bodySpacing")).toDouble(), 1.0);
         }
         const QFont title = config.font(QStringLiteral("panel"), QStringLiteral("title"));
-        QCOMPARE(title.pixelSize(), 14);
+        QCOMPARE(title.pixelSize(), 20);
         QCOMPARE(title.weight(), QFont::Bold);
         const QFont body = config.font(QStringLiteral("panel"), QStringLiteral("body"));
-        QCOMPARE(body.pixelSize(), 12);
+        QCOMPARE(body.pixelSize(), 14);
         QCOMPARE(body.weight(), QFont::Normal);
-        QCOMPARE(config.font(QStringLiteral("panel"), QStringLiteral("title"), -2).pixelSize(), 12);
+        QCOMPARE(config.font(QStringLiteral("panel"), QStringLiteral("title"), -2).pixelSize(), 18);
     }
 
     void corruptFileFallsBackToDefaultsAndPersists()
@@ -82,19 +82,19 @@ private Q_SLOTS:
         seed("{ not json");
         FontConfig config;
         QVERIFY(!config.error().isEmpty());
-        QCOMPARE(config.panel().value(QStringLiteral("titleSize")).toInt(), 14);
-        QCOMPARE(config.panel().value(QStringLiteral("bodySize")).toInt(), 12);
+        QCOMPARE(config.panel().value(QStringLiteral("titleSize")).toInt(), 20);
+        QCOMPARE(config.panel().value(QStringLiteral("bodySize")).toInt(), 14);
 
         seed("{\"panel\":{\"shared\":true,\"titleSize\":999,"
              "\"titleWeight\":600,\"titleSpacing\":3,"
              "\"titleFallbacks\":[\"A\",\"A\"]},\"popup\":\"bad\"}");
         config.reload();
         QVERIFY(!config.error().isEmpty());
-        QCOMPARE(config.panel().value(QStringLiteral("titleSize")).toInt(), 14);
+        QCOMPARE(config.panel().value(QStringLiteral("titleSize")).toInt(), 20);
         QCOMPARE(config.panel().value(QStringLiteral("titleWeight")).toInt(), 700);
-        QCOMPARE(config.panel().value(QStringLiteral("titleSpacing")).toDouble(), 1.0);
+        QCOMPARE(config.panel().value(QStringLiteral("titleSpacing")).toDouble(), 1.4);
         QVERIFY(config.panel().value(QStringLiteral("titleFallbacks")).toStringList().isEmpty());
-        QCOMPARE(config.popup().value(QStringLiteral("bodySize")).toInt(), 12);
+        QCOMPARE(config.popup().value(QStringLiteral("bodySize")).toInt(), 14);
     }
 
     void settersPersistAndReload()
@@ -112,7 +112,7 @@ private Q_SLOTS:
         QVERIFY(config.setFontSize(QStringLiteral("panel"), QStringLiteral("body"), 18));
         QVERIFY(changed.count() >= 5);
 
-        QCOMPARE(config.popup().value(QStringLiteral("titleSize")).toInt(), 14);
+        QCOMPARE(config.popup().value(QStringLiteral("titleSize")).toInt(), 20);
         QCOMPARE(config.popup().value(QStringLiteral("titleMain")).toString(), QString());
         QCOMPARE(config.panel().value(QStringLiteral("bodyMain")).toString(),
                  QStringLiteral("Panel Main"));
@@ -134,7 +134,7 @@ private Q_SLOTS:
         QCOMPARE(reread.panel().value(QStringLiteral("titleWeight")).toInt(), 400);
         QCOMPARE(reread.panel().value(QStringLiteral("titleSpacing")).toDouble(), 1.5);
         QCOMPARE(reread.panel().value(QStringLiteral("bodySize")).toInt(), 18);
-        QCOMPARE(reread.popup().value(QStringLiteral("bodySize")).toInt(), 12);
+        QCOMPARE(reread.popup().value(QStringLiteral("bodySize")).toInt(), 14);
 
         const QFont font = reread.font(QStringLiteral("panel"), QStringLiteral("title"));
         QCOMPARE(font.pixelSize(), 20);
@@ -227,7 +227,7 @@ private Q_SLOTS:
         QVERIFY(!config.error().isEmpty());
         QCOMPARE(rawConfig(), before);
         QCOMPARE(changed.count(), 0);
-        QCOMPARE(config.popup().value(QStringLiteral("bodySize")).toInt(), 12);
+        QCOMPARE(config.popup().value(QStringLiteral("bodySize")).toInt(), 14);
         QCOMPARE(config.popup().value(QStringLiteral("bodyWeight")).toInt(), 400);
         QCOMPARE(config.popup().value(QStringLiteral("bodySpacing")).toDouble(), 1.0);
     }
@@ -297,10 +297,10 @@ private Q_SLOTS:
 
         FontConfig config;
         /* Missing fonts.json means defaults, never values migrated from old keys. */
-        QCOMPARE(config.panel().value(QStringLiteral("titleSize")).toInt(), 14);
-        QCOMPARE(config.panel().value(QStringLiteral("bodySize")).toInt(), 12);
+        QCOMPARE(config.panel().value(QStringLiteral("titleSize")).toInt(), 20);
+        QCOMPARE(config.panel().value(QStringLiteral("bodySize")).toInt(), 14);
         QCOMPARE(config.panel().value(QStringLiteral("titleMain")).toString(), QString());
-        QCOMPARE(config.font(QStringLiteral("panel"), QStringLiteral("title")).pixelSize(), 14);
+        QCOMPARE(config.font(QStringLiteral("panel"), QStringLiteral("title")).pixelSize(), 20);
         QCOMPARE(config.font(QStringLiteral("panel"), QStringLiteral("title")).weight(),
                  QFont::Bold);
     }

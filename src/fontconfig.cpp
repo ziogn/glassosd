@@ -101,10 +101,10 @@ FontConfig::RegionMap FontConfig::defaults() const
     panel.insert(QStringLiteral("titleFallbacks"), QStringList());
     panel.insert(QStringLiteral("bodyMain"), QString());
     panel.insert(QStringLiteral("bodyFallbacks"), QStringList());
-    panel.insert(QStringLiteral("titleSize"), 14);
+    panel.insert(QStringLiteral("titleSize"), 20);
     panel.insert(QStringLiteral("titleWeight"), 700);
-    panel.insert(QStringLiteral("titleSpacing"), 1.0);
-    panel.insert(QStringLiteral("bodySize"), 12);
+    panel.insert(QStringLiteral("titleSpacing"), 1.4);
+    panel.insert(QStringLiteral("bodySize"), 14);
     panel.insert(QStringLiteral("bodyWeight"), 400);
     panel.insert(QStringLiteral("bodySpacing"), 1.0);
 

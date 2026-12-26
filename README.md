@@ -439,7 +439,8 @@ families; fallback fonts can be added, removed, reordered by drag or keyboard,
 or cleared, and saved fonts that are no longer installed stay visible marked
 **Unavailable**. Title and body always have separate font size (10–64 px),
 weight (extraLight, light, regular, medium, bold, heavy) and letter spacing
-(−0.5–2 em). Every change applies immediately and is saved to
+(−0.5–2 em). Defaults are title 20 px bold at 1.4 em letter spacing and body
+14 px regular at 1 em. Every change applies immediately and is saved to
 `~/.config/glassosd/fonts.json`. **Application
 management** writes per-app entries to the same `[Rule app-…]` groups that
 `glassosdctl rule-set` uses, so the GUI and a hand-edited file cannot
