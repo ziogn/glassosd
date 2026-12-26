@@ -1,4 +1,5 @@
-/* glassosd 四套主题原型 · 令牌来源：docs/prd/PRD-四套内置主题.md 附录 A */
+/* glassosd 四套主题原型 · 令牌来源：docs/prd/PRD-四套内置主题.md 附录 A
+   字体族/字重/字距不再随主题变化，改由 docs/prd/PRD-字体配置.md 的字体配置统一提供。 */
 :root {
   --radius: 16px;
   --radius-sm: 12px;
@@ -75,11 +76,6 @@
   --graphic: #22A06B;
   --link: #3E5BD8;
   --danger: #B83A31;
-  --font-head: "SF Pro Rounded", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
-  --font-body: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
-  --head-weight: 700;
-  --head-tracking: 0em;
-  --body-weight: 400;
   --radius: 18px;
   --radius-sm: 14px;
   --radius-xs: 10px;
@@ -153,11 +149,6 @@
   --graphic: #2B6CB0;
   --link: #2B6CB0;
   --danger: #B4372A;
-  --font-head: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
-  --font-body: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
-  --head-weight: 600;
-  --head-tracking: 0em;
-  --body-weight: 400;
   --radius: 18px;
   --radius-sm: 14px;
   --radius-xs: 10px;
@@ -243,11 +234,6 @@
   --graphic: #E8E2D6;
   --link: #C9A86A;
   --danger: #E07A6A;
-  --font-head: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", Georgia, serif;
-  --font-body: "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
-  --head-weight: 500;
-  --head-tracking: .04em;
-  --body-weight: 400;
   --radius: 12px;
   --radius-sm: 10px;
   --radius-xs: 6px;
@@ -315,11 +301,6 @@
   --graphic: #7EC4D6;
   --link: #F4B57A;
   --danger: #E26D5A;
-  --font-head: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
-  --font-body: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
-  --head-weight: 600;
-  --head-tracking: 0em;
-  --body-weight: 400;
   --radius: 20px;
   --radius-sm: 16px;
   --radius-xs: 12px;
