@@ -11,15 +11,16 @@ import org.glassosd.ui
     The built-in notification settings view. It lives inside the notification
     centre so Configure never needs a browser or a separately installed UI.
 
-    Left is one of seven categories; right shows that category's controls,
+    Left is one of eight categories; right shows that category's controls,
     key names and explanations. The first five write through NotifyConfig
     (the popup position and margins live in [Appearance]) and the theme
     category through ThemeConfig; NotifyConfig touches only its own keys in
     ~/.config/glassosdrc, ThemeConfig edits the selected custom theme file or
-    AccentColor, and both read the file again before writing. Application
-    management lists applications and services from AppCatalog and edits each
-    app's [Rule app-<id>] group through AppSettings, with the same controls
-    and validation as the global rows.
+    AccentColor, and both read the file again before writing. Fonts live in
+    FontConfig (~/.config/glassosd/fonts.json), independently of the theme.
+    Application management lists applications and services from AppCatalog and
+    edits each app's [Rule app-<id>] group through AppSettings, with the same
+    controls and validation as the global rows.
 */
 Item {
     id: view
@@ -113,8 +114,13 @@ Item {
             ]
         },
         {
-            label: i18n("Theme"),
+            label: i18n("Theme Configuration"),
             theme: true,
+            items: []
+        },
+        {
+            label: i18n("Font Configuration"),
+            font: true,
             items: []
         },
         {
@@ -125,12 +131,35 @@ Item {
     ]
     readonly property var currentItems: categories[categoryIndex].items
     readonly property bool themeCategory: categories[categoryIndex].theme === true
+    readonly property bool fontCategory: categories[categoryIndex].font === true
     readonly property bool appsCategory: categories[categoryIndex].apps === true
+    property string fontRegionName: "panel"
+    readonly property var fontRegionMap: fontRegionName === "popup" ? FontConfig.popup : FontConfig.panel
 
     readonly property var accentPresets: [
         "#3daee9", "#2ecc71", "#f1c40f", "#e67e22",
         "#e91e63", "#9b59b6", "#e74c3c"
     ]
+    readonly property var weightChoices: [
+        { value: 200, label: "extraLight" },
+        { value: 300, label: "light" },
+        { value: 400, label: "regular" },
+        { value: 500, label: "medium" },
+        { value: 700, label: "bold" },
+        { value: 900, label: "heavy" }
+    ]
+
+    property string titleSizeError: ""
+    property string titleSpacingError: ""
+    property string bodySizeError: ""
+    property string bodySpacingError: ""
+
+    onFontRegionNameChanged: {
+        titleSizeError = ""
+        titleSpacingError = ""
+        bodySizeError = ""
+        bodySpacingError = ""
+    }
 
     readonly property string errorText: {
         const parts = []
@@ -138,6 +167,8 @@ Item {
             parts.push(NotifyConfig.error)
         if (ThemeConfig.error !== "")
             parts.push(ThemeConfig.error)
+        if (FontConfig.error !== "")
+            parts.push(FontConfig.error)
         if (AppSettings.error !== "")
             parts.push(AppSettings.error)
         return parts.join("\n")
@@ -272,10 +303,10 @@ Item {
             color: Style.foreground
             selectionColor: Style.accent
             selectedTextColor: Style.onAccent
-            font.family: Style.bodyFamily
-            font.pointSize: Style.fontSize - 1
+            font: Style.panelFont("body", -1)
             inputMethodHints: Qt.ImhDigitsOnly
             selectByMouse: true
+            activeFocusOnTab: true
             onEditingFinished: field.commit()
         }
 
@@ -287,8 +318,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: field.unit
             color: Style.foregroundDim
-            font.family: Style.bodyFamily
-            font.pointSize: Style.fontSize - 3
+            font: Style.panelFont("body", -3)
         }
 
         onCurrentValueChanged: {
@@ -430,9 +460,7 @@ Item {
                         Layout.fillWidth: true
                         text: row.setting.title
                         color: Style.foreground
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 1
-                        font.weight: Style.titleWeight
+                        font: Style.panelFont("title", -1)
                         wrapMode: Text.WordWrap
                     }
 
@@ -444,8 +472,7 @@ Item {
                             Layout.fillWidth: true
                             text: row.fieldKey
                             color: Style.foregroundDim
-                            font.family: Style.bodyFamily
-                            font.pointSize: Style.fontSize - 3
+                            font: Style.panelFont("body", -3)
                             elide: Text.ElideRight
                         }
 
@@ -463,8 +490,7 @@ Item {
                                 anchors.centerIn: parent
                                 text: i18n("Restart required")
                                 color: Style.accent
-                                font.family: Style.bodyFamily
-                                font.pointSize: Style.fontSize - 4
+                                font: Style.panelFont("body", -4)
                             }
                         }
                     }
@@ -499,8 +525,7 @@ Item {
                 Layout.fillWidth: true
                 text: row.setting.detail
                 color: Style.foregroundDim
-                font.family: Style.bodyFamily
-                font.pointSize: Style.fontSize - 3
+                font: Style.panelFont("body", -3)
                 wrapMode: Text.WordWrap
             }
 
@@ -571,8 +596,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             text: row.choiceLabel(option.modelData)
                             color: Style.foreground
-                            font.family: Style.bodyFamily
-                            font.pointSize: Style.fontSize - 2
+                            font: Style.panelFont("body", -2)
                             wrapMode: Text.WordWrap
                         }
 
@@ -591,8 +615,7 @@ Item {
                 visible: row.errorText !== ""
                 text: row.errorText
                 color: Style.critical
-                font.family: Style.bodyFamily
-                font.pointSize: Style.fontSize - 3
+                font: Style.panelFont("body", -3)
                 wrapMode: Text.WordWrap
             }
         }
@@ -652,8 +675,7 @@ Item {
             color: Style.foreground
             selectionColor: Style.accent
             selectedTextColor: Style.onAccent
-            font.family: Style.bodyFamily
-            font.pointSize: Style.fontSize - 1
+            font: Style.panelFont("body", -1)
             inputMethodHints: Qt.ImhNoPredictiveText
             maximumLength: 7
             selectByMouse: true
@@ -763,9 +785,7 @@ Item {
                         Layout.fillWidth: true
                         text: field.title
                         color: Style.foreground
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 1
-                        font.weight: Style.titleWeight
+                        font: Style.panelFont("title", -1)
                         wrapMode: Text.WordWrap
                     }
 
@@ -773,8 +793,7 @@ Item {
                         Layout.fillWidth: true
                         text: field.styleKey
                         color: Style.foregroundDim
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 3
+                        font: Style.panelFont("body", -3)
                         elide: Text.ElideRight
                     }
                 }
@@ -802,8 +821,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: field.placeholder
                         color: Style.foregroundDim
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 1
+                        font: Style.panelFont("body", -1)
                         elide: Text.ElideRight
                     }
 
@@ -821,8 +839,7 @@ Item {
                         color: Style.foreground
                         selectionColor: Style.accent
                         selectedTextColor: Style.onAccent
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 1
+                        font: Style.panelFont("body", -1)
                         inputMethodHints: field.kind === "number" ? Qt.ImhFormattedNumbersOnly : Qt.ImhNoPredictiveText
                         maximumLength: field.maximumLength
                         selectByMouse: true
@@ -840,8 +857,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: field.unit
                         color: Style.foregroundDim
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 3
+                        font: Style.panelFont("body", -3)
                     }
                 }
             }
@@ -850,8 +866,7 @@ Item {
                 Layout.fillWidth: true
                 text: field.detail
                 color: Style.foregroundDim
-                font.family: Style.bodyFamily
-                font.pointSize: Style.fontSize - 3
+                font: Style.panelFont("body", -3)
                 wrapMode: Text.WordWrap
             }
 
@@ -860,9 +875,627 @@ Item {
                 visible: field.errorText !== ""
                 text: field.errorText
                 color: Style.critical
-                font.family: Style.bodyFamily
-                font.pointSize: Style.fontSize - 3
+                font: Style.panelFont("body", -3)
                 wrapMode: Text.WordWrap
+            }
+        }
+    }
+
+    /* Small focusable button for font rows (reorder and remove). */
+    component FontMiniButton: Rectangle {
+        id: root
+        property string label: ""
+        property string accessibleName: ""
+        signal activated()
+
+        implicitWidth: Math.max(Style.px(24), labelText.implicitWidth + Style.px(12))
+        implicitHeight: Style.px(24)
+        radius: Style.buttonRadius >= 0 ? Style.buttonRadius : Style.px(6)
+        opacity: root.enabled ? 1.0 : 0.4
+        color: hover.pressed && root.enabled ? Style.controlFillActive
+               : (hover.containsMouse && root.enabled ? Style.controlFillHover : Style.controlFill)
+        border.color: root.activeFocus ? Style.focusColor : Style.controlEdge
+        border.width: root.activeFocus ? Style.focusWidth : 1
+        activeFocusOnTab: true
+        Keys.onSpacePressed: if (root.enabled) root.activated()
+        Keys.onReturnPressed: if (root.enabled) root.activated()
+        Keys.onEnterPressed: if (root.enabled) root.activated()
+        Accessible.name: root.accessibleName !== "" ? root.accessibleName : root.label
+        Accessible.role: Accessible.Button
+
+        Text {
+            id: labelText
+            anchors.centerIn: parent
+            text: root.label
+            color: Style.foreground
+            font: Style.panelFont("body", -2)
+        }
+
+        MouseArea {
+            id: hover
+            anchors.fill: parent
+            hoverEnabled: true
+            enabled: root.enabled
+            onPressed: root.forceActiveFocus()
+            onClicked: root.activated()
+        }
+    }
+
+    /* Decimal field for letter spacing (-0.5 to 2 em). Invalid input is
+       rejected locally, the old value is restored and the hint stays read-
+       able under the field until the next valid edit. */
+    component FontDecimalField: Rectangle {
+        id: field
+        property real currentValue: 1
+        property real minimum: -0.5
+        property real maximum: 2
+        property string unit: "em"
+        signal valueCommitted(real value)
+        signal validationFailed(string message)
+
+        readonly property bool hasUnit: unit !== ""
+        implicitWidth: Style.px(78) + (hasUnit ? unitText.implicitWidth + Style.px(8) : 0)
+        implicitHeight: Style.px(32)
+        radius: Style.px(8)
+        color: Style.hasInputTokens
+               ? Style.inputBackground
+               : (decimalInput.activeFocus ? Style.controlFillHover : Style.controlFill)
+        border.color: decimalInput.activeFocus
+                      ? Style.focusColor
+                      : (Style.hasInputTokens ? Style.inputEdge : Style.controlEdge)
+        border.width: decimalInput.activeFocus ? Style.focusWidth : 1
+        Behavior on color { ColorAnimation { duration: 100 } }
+
+        function displayValue() {
+            return String(Number(currentValue))
+        }
+
+        function resetText() {
+            decimalInput.text = displayValue()
+        }
+
+        onCurrentValueChanged: {
+            if (!decimalInput.activeFocus)
+                resetText()
+        }
+
+        Component.onCompleted: resetText()
+
+        function commit() {
+            const raw = decimalInput.text.trim()
+            if (raw === displayValue()) {
+                resetText()
+                return
+            }
+            if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(raw)) {
+                validationFailed(i18n("Please enter a number"))
+                resetText()
+                return
+            }
+            const value = Number(raw)
+            if (!Number.isFinite(value) || value < minimum || value > maximum) {
+                validationFailed(i18n("Must be between %1 and %2", minimum, maximum))
+                resetText()
+                return
+            }
+            decimalInput.text = String(value)
+            valueCommitted(value)
+        }
+
+        TextInput {
+            id: decimalInput
+            anchors.left: parent.left
+            anchors.leftMargin: Style.px(8)
+            anchors.right: unitText.visible ? unitText.left : parent.right
+            anchors.rightMargin: unitText.visible ? Style.px(5) : Style.px(8)
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            horizontalAlignment: TextInput.AlignRight
+            verticalAlignment: TextInput.AlignVCenter
+            color: Style.foreground
+            selectionColor: Style.accent
+            selectedTextColor: Style.onAccent
+            font: Style.panelFont("body", -1)
+            inputMethodHints: Qt.ImhFormattedNumbersOnly
+            selectByMouse: true
+            activeFocusOnTab: true
+            onEditingFinished: field.commit()
+            Keys.onReturnPressed: field.commit()
+            Keys.onEnterPressed: field.commit()
+        }
+
+        Text {
+            id: unitText
+            visible: field.hasUnit
+            anchors.right: parent.right
+            anchors.rightMargin: Style.px(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: field.unit
+            color: Style.foregroundDim
+            font: Style.panelFont("body", -3)
+        }
+    }
+
+    /* Main + fallback fonts for one role of one region. When the region
+       shares fonts the caller always passes role "title"; FontConfig mirrors
+       it to body. The picker is inline (no QtQuick.Controls) and fully
+       keyboard reachable: search box, font list and every row action. */
+    component FontFamilyEditor: Item {
+        id: editor
+        property string region: "panel"
+        property string role: "title"
+        property string heading: ""
+        property string pickerTarget: ""
+        property string searchText: ""
+        property bool dragging: false
+
+        readonly property var fontMap: region === "popup" ? FontConfig.popup : FontConfig.panel
+        readonly property string mainFamily: role === "title" ? (fontMap.titleMain || "") : (fontMap.bodyMain || "")
+        readonly property var fallbacks: role === "title" ? (fontMap.titleFallbacks || []) : (fontMap.bodyFallbacks || [])
+        readonly property string mainDisplay: {
+            if (mainFamily === "") {
+                const system = FontConfig.systemFontFamily()
+                return system !== "" ? i18n("System default (%1)", system) : i18n("System default")
+            }
+            if (FontConfig.familyAvailable(mainFamily))
+                return mainFamily
+            return mainFamily + " — " + i18n("Unavailable")
+        }
+        readonly property var filteredFonts: {
+            const query = searchText.trim().toLowerCase()
+            const installed = FontConfig.installedFonts
+            const out = []
+            for (let i = 0; i < installed.length; ++i) {
+                const family = installed[i]
+                if (query === "" || family.toLowerCase().indexOf(query) >= 0)
+                    out.push(family)
+            }
+            return out
+        }
+
+        implicitHeight: editorContent.implicitHeight
+        onRegionChanged: pickerTarget = ""
+        onRoleChanged: pickerTarget = ""
+
+        function openPicker(target) {
+            if (pickerTarget === target) {
+                pickerTarget = ""
+                return
+            }
+            pickerTarget = target
+            searchText = ""
+            searchInput.text = ""
+            fontList.currentIndex = -1
+            Qt.callLater(function() { searchInput.forceActiveFocus() })
+        }
+
+        function chooseFamily(family) {
+            if (pickerTarget === "main") {
+                if (FontConfig.setMainFont(editor.region, editor.role, family))
+                    pickerTarget = ""
+            } else if (pickerTarget === "fallback") {
+                if (editor.fallbacks.indexOf(family) >= 0)
+                    return
+                FontConfig.addFallbackFont(editor.region, editor.role, family)
+            }
+        }
+
+        function clearFallbacks() {
+            const count = editor.fallbacks.length
+            for (let i = count - 1; i >= 0; --i) {
+                if (!FontConfig.removeFallbackFont(editor.region, editor.role, i))
+                    break
+            }
+        }
+
+        ColumnLayout {
+            id: editorContent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            spacing: Style.px(6)
+
+            Text {
+                visible: editor.heading !== ""
+                Layout.fillWidth: true
+                text: editor.heading
+                color: Style.foreground
+                font: Style.panelFont("title", -1)
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Style.px(6)
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Style.px(1)
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: i18n("Main font")
+                        color: Style.foregroundDim
+                        font: Style.panelFont("body", -3)
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: editor.mainDisplay
+                        color: Style.foreground
+                        font: Style.panelFont("body", -2)
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                PanelButton {
+                    Layout.alignment: Qt.AlignVCenter
+                    label: i18n("Change")
+                    accented: editor.pickerTarget === "main"
+                    onActivated: editor.openPicker("main")
+                }
+
+                PanelButton {
+                    Layout.alignment: Qt.AlignVCenter
+                    label: i18n("System default")
+                    enabled: editor.mainFamily !== ""
+                    onActivated: {
+                        editor.pickerTarget = ""
+                        FontConfig.setMainFont(editor.region, editor.role, "")
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Style.px(6)
+
+                Text {
+                    Layout.fillWidth: true
+                    text: i18n("Fallback fonts")
+                    color: Style.foregroundDim
+                    font: Style.panelFont("body", -3)
+                }
+
+                PanelButton {
+                    label: i18n("Add fallback")
+                    accented: editor.pickerTarget === "fallback"
+                    onActivated: editor.openPicker("fallback")
+                }
+
+                PanelButton {
+                    label: i18n("Clear all")
+                    enabled: editor.fallbacks.length > 0
+                    onActivated: editor.clearFallbacks()
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: editor.fallbacks.length === 0
+                text: i18n("No fallback fonts. Missing glyphs use the system default font.")
+                color: Style.foregroundDim
+                font: Style.panelFont("body", -3)
+                wrapMode: Text.WordWrap
+            }
+
+            Column {
+                id: fallbackColumn
+                Layout.fillWidth: true
+                spacing: Style.px(4)
+                visible: editor.fallbacks.length > 0
+
+                Repeater {
+                    model: editor.fallbacks
+                    delegate: Rectangle {
+                        id: fallbackRow
+                        required property string modelData
+                        required property int index
+                        readonly property bool available: FontConfig.familyAvailable(modelData)
+
+                        width: fallbackColumn.width
+                        height: Style.px(34)
+                        radius: Style.px(6)
+                        color: Style.controlFill
+                        border.color: Style.controlEdge
+                        border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: Style.px(4)
+                            anchors.rightMargin: Style.px(4)
+                            spacing: Style.px(3)
+
+                            Rectangle {
+                                Layout.preferredWidth: Style.px(20)
+                                Layout.fillHeight: true
+                                radius: Style.px(4)
+                                color: dragArea.containsMouse ? Style.controlFillHover : "transparent"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "≡"
+                                    color: Style.foregroundDim
+                                    font: Style.panelFont("body", -1)
+                                }
+
+                                MouseArea {
+                                    id: dragArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.SizeVerCursor
+                                    preventStealing: true
+                                    property real pressY: 0
+                                    property real baseY: 0
+                                    property bool moved: false
+                                    onPressed: (mouse) => {
+                                        const point = mapToItem(fallbackColumn, mouse.x, mouse.y)
+                                        pressY = point.y
+                                        baseY = fallbackRow.y
+                                        moved = false
+                                        editor.dragging = true
+                                    }
+                                    onPositionChanged: (mouse) => {
+                                        if (!pressed)
+                                            return
+                                        const point = mapToItem(fallbackColumn, mouse.x, mouse.y)
+                                        const dy = point.y - pressY
+                                        if (Math.abs(dy) > Style.px(4))
+                                            moved = true
+                                        if (moved)
+                                            fallbackRow.y = Math.max(0, baseY + dy)
+                                    }
+                                    onReleased: {
+                                        editor.dragging = false
+                                        if (moved) {
+                                            const step = fallbackRow.height + fallbackColumn.spacing
+                                            const delta = Math.round((fallbackRow.y - baseY) / step)
+                                            const target = Math.max(0, Math.min(editor.fallbacks.length - 1, fallbackRow.index + delta))
+                                            const from = fallbackRow.index
+                                            fallbackRow.y = baseY
+                                            if (target !== from)
+                                                FontConfig.moveFallbackFont(editor.region, editor.role, from, target)
+                                        }
+                                        fallbackRow.y = baseY
+                                    }
+                                    onCanceled: {
+                                        editor.dragging = false
+                                        fallbackRow.y = baseY
+                                    }
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: fallbackRow.modelData
+                                color: Style.foreground
+                                font: Style.panelFont("body", -2)
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                visible: !fallbackRow.available
+                                text: i18n("Unavailable")
+                                color: Style.critical
+                                font: Style.panelFont("body", -3)
+                            }
+
+                            FontMiniButton {
+                                label: "↑"
+                                accessibleName: i18n("Move %1 up", fallbackRow.modelData)
+                                enabled: fallbackRow.index > 0
+                                onActivated: FontConfig.moveFallbackFont(editor.region, editor.role, fallbackRow.index, fallbackRow.index - 1)
+                            }
+
+                            FontMiniButton {
+                                label: "↓"
+                                accessibleName: i18n("Move %1 down", fallbackRow.modelData)
+                                enabled: fallbackRow.index < editor.fallbacks.length - 1
+                                onActivated: FontConfig.moveFallbackFont(editor.region, editor.role, fallbackRow.index, fallbackRow.index + 1)
+                            }
+
+                            FontMiniButton {
+                                label: "×"
+                                accessibleName: i18n("Remove %1", fallbackRow.modelData)
+                                onActivated: FontConfig.removeFallbackFont(editor.region, editor.role, fallbackRow.index)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: editor.pickerTarget !== ""
+                Layout.fillWidth: true
+                implicitHeight: pickerContent.implicitHeight + Style.px(12)
+                radius: Style.px(8)
+                color: Style.hasInputTokens ? Style.inputBackground : Style.controlFill
+                border.color: Style.controlEdge
+                border.width: 1
+
+                ColumnLayout {
+                    id: pickerContent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: Style.px(6)
+                    spacing: Style.px(5)
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Style.px(6)
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: editor.pickerTarget === "main" ? i18n("Choose main font") : i18n("Add fallback font")
+                            color: Style.foreground
+                            font: Style.panelFont("body", -2)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        PanelButton {
+                            label: i18n("Done")
+                            onActivated: editor.pickerTarget = ""
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: i18n("Search fonts")
+                        color: Style.foregroundDim
+                        font: Style.panelFont("body", -3)
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: Style.px(32)
+                        radius: Style.px(6)
+                        color: searchInput.activeFocus ? Style.controlFillHover : Style.controlFill
+                        border.color: searchInput.activeFocus ? Style.focusColor : Style.controlEdge
+                        border.width: searchInput.activeFocus ? Style.focusWidth : 1
+
+                        TextInput {
+                            id: searchInput
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: Style.px(8)
+                            anchors.rightMargin: Style.px(8)
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: Style.foreground
+                            selectionColor: Style.accent
+                            selectedTextColor: Style.onAccent
+                            font: Style.panelFont("body", -1)
+                            activeFocusOnTab: true
+                            selectByMouse: true
+                            Accessible.name: i18n("Search fonts")
+                            onTextChanged: if (editor.searchText !== text) editor.searchText = text
+                            Keys.onDownPressed: {
+                                if (fontList.count > 0) {
+                                    fontList.currentIndex = 0
+                                    fontList.forceActiveFocus()
+                                }
+                            }
+                            Keys.onReturnPressed: {
+                                if (editor.filteredFonts.length > 0)
+                                    editor.chooseFamily(editor.filteredFonts[0])
+                            }
+                            Keys.onEnterPressed: {
+                                if (editor.filteredFonts.length > 0)
+                                    editor.chooseFamily(editor.filteredFonts[0])
+                            }
+                            Keys.onEscapePressed: editor.pickerTarget = ""
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(Style.px(180), Math.max(Style.px(34), fontList.count * Style.px(30)))
+                        radius: Style.px(6)
+                        color: "transparent"
+                        border.color: fontList.activeFocus ? Style.focusColor : Style.controlEdge
+                        border.width: fontList.activeFocus ? Style.focusWidth : 1
+                        clip: true
+
+                        ListView {
+                            id: fontList
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            clip: true
+                            activeFocusOnTab: true
+                            model: editor.filteredFonts
+                            currentIndex: count > 0 ? 0 : -1
+                            boundsBehavior: Flickable.StopAtBounds
+                            Accessible.name: i18n("Installed fonts")
+                            onCountChanged: {
+                                if (count === 0)
+                                    currentIndex = -1
+                                else if (currentIndex < 0 || currentIndex >= count)
+                                    currentIndex = 0
+                            }
+                            Keys.onUpPressed: {
+                                if (currentIndex > 0)
+                                    currentIndex -= 1
+                                else if (count > 0)
+                                    currentIndex = 0
+                                positionViewAtIndex(currentIndex, ListView.Contain)
+                            }
+                            Keys.onDownPressed: {
+                                if (currentIndex < count - 1)
+                                    currentIndex += 1
+                                else if (count > 0)
+                                    currentIndex = count - 1
+                                positionViewAtIndex(currentIndex, ListView.Contain)
+                            }
+                            Keys.onReturnPressed: {
+                                if (currentIndex >= 0 && currentIndex < editor.filteredFonts.length)
+                                    editor.chooseFamily(editor.filteredFonts[currentIndex])
+                            }
+                            Keys.onEnterPressed: {
+                                if (currentIndex >= 0 && currentIndex < editor.filteredFonts.length)
+                                    editor.chooseFamily(editor.filteredFonts[currentIndex])
+                            }
+                            Keys.onEscapePressed: editor.pickerTarget = ""
+
+                            delegate: Rectangle {
+                                id: fontRow
+                                required property string modelData
+                                required property int index
+                                readonly property bool current: fontRow.index === fontList.currentIndex
+                                readonly property bool added: editor.pickerTarget === "fallback"
+                                    && editor.fallbacks.indexOf(fontRow.modelData) >= 0
+
+                                width: fontList.width
+                                height: Style.px(30)
+                                color: fontRow.current ? Style.controlFillHover
+                                       : (fontHover.containsMouse ? Style.controlFillHover : "transparent")
+
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: Style.px(8)
+                                    anchors.right: addedMark.left
+                                    anchors.rightMargin: Style.px(4)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: fontRow.modelData
+                                    color: fontRow.added ? Style.foregroundDim : Style.foreground
+                                    font: Style.panelFont("body", -2)
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    id: addedMark
+                                    visible: fontRow.added
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: Style.px(8)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "✓"
+                                    color: Style.accent
+                                    font: Style.panelFont("body", -2)
+                                }
+
+                                MouseArea {
+                                    id: fontHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: {
+                                        fontList.currentIndex = fontRow.index
+                                        fontList.forceActiveFocus()
+                                        editor.chooseFamily(fontRow.modelData)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            visible: fontList.count === 0
+                            text: i18n("No fonts match")
+                            color: Style.foregroundDim
+                            font: Style.panelFont("body", -3)
+                        }
+                    }
+                }
             }
         }
     }
@@ -889,6 +1522,8 @@ Item {
         flick.contentY = 0
         if (categories[index].theme === true)
             ThemeConfig.reload()
+        if (categories[index].font === true)
+            FontConfig.reload()
         if (categories[index].apps === true) {
             selectedApp = ""
             AppCatalog.reload()
@@ -911,18 +1546,14 @@ Item {
                     Layout.fillWidth: true
                     text: i18n("Notification settings")
                     color: Style.foreground
-                    font.family: Style.titleFamily
-                    font.pointSize: Style.fontSize + 3
-                    font.weight: Style.titleWeight
-                    font.letterSpacing: Style.titleLetterSpacing
+                    font: Style.panelFont("title", 3)
                 }
 
                 Text {
                     Layout.fillWidth: true
                     text: i18n("Changes are saved directly to ~/.config/glassosdrc")
                     color: Style.foregroundDim
-                    font.family: Style.bodyFamily
-                    font.pointSize: Style.fontSize - 3
+                    font: Style.panelFont("body", -3)
                     elide: Text.ElideRight
                 }
             }
@@ -979,8 +1610,7 @@ Item {
                 anchors.margins: Style.px(7)
                 text: view.errorText
                 color: Style.foreground
-                font.family: Style.bodyFamily
-                font.pointSize: Style.fontSize - 2
+                font: Style.panelFont("body", -2)
                 wrapMode: Text.WordWrap
             }
         }
@@ -1008,8 +1638,13 @@ Item {
                         radius: Style.px(9)
                         color: selected ? Style.controlFillHover
                                         : (categoryHover.containsMouse ? Style.controlFill : "transparent")
-                        border.color: selected ? Style.controlEdge : "transparent"
-                        border.width: 1
+                        border.color: categoryButton.activeFocus ? Style.focusColor
+                                      : (selected ? Style.controlEdge : "transparent")
+                        border.width: categoryButton.activeFocus ? Style.focusWidth : 1
+                        activeFocusOnTab: true
+                        Keys.onReturnPressed: view.selectCategory(categoryButton.index)
+                        Keys.onEnterPressed: view.selectCategory(categoryButton.index)
+                        Keys.onSpacePressed: view.selectCategory(categoryButton.index)
 
                         Rectangle {
                             visible: categoryButton.selected
@@ -1031,9 +1666,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             text: categoryButton.modelData.label
                             color: categoryButton.selected ? Style.foreground : Style.foregroundDim
-                            font.family: Style.bodyFamily
-                            font.pointSize: Style.fontSize - 2
-                            font.bold: categoryButton.selected
+                            font: Style.panelFont("body", -2)
                             wrapMode: Text.WordWrap
                         }
 
@@ -1041,6 +1674,7 @@ Item {
                             id: categoryHover
                             anchors.fill: parent
                             hoverEnabled: true
+                            onPressed: categoryButton.forceActiveFocus()
                             onClicked: view.selectCategory(categoryButton.index)
                         }
                     }
@@ -1056,10 +1690,7 @@ Item {
                     Layout.fillWidth: true
                     text: view.categories[view.categoryIndex].label
                     color: Style.foreground
-                    font.family: Style.titleFamily
-                    font.pointSize: Style.fontSize + 1
-                    font.weight: Style.titleWeight
-                    font.letterSpacing: Style.titleLetterSpacing
+                    font: Style.panelFont("title", 1)
                 }
 
                 Item {
@@ -1142,25 +1773,21 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Colour scheme")
                                         color: Style.foreground
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 1
-                                        font.weight: Style.titleWeight
+                                        font: Style.panelFont("title", -1)
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
                                         text: i18n("Theme")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
                                         text: i18n("Dark or light determines the program's default colours; colours explicitly set in a theme file take precedence. Most built-in themes are designed for dark mode, so light mode mainly affects the parts not overridden by a theme.")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                         wrapMode: Text.WordWrap
                                     }
 
@@ -1213,8 +1840,7 @@ Item {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 text: schemeOption.modelData.label
                                                 color: Style.foreground
-                                                font.family: Style.bodyFamily
-                                                font.pointSize: Style.fontSize - 2
+                                                font: Style.panelFont("body", -2)
                                                 wrapMode: Text.WordWrap
                                             }
 
@@ -1257,17 +1883,14 @@ Item {
                                                 Layout.fillWidth: true
                                                 text: i18n("Theme file")
                                                 color: Style.foreground
-                                                font.family: Style.bodyFamily
-                                                font.pointSize: Style.fontSize - 1
-                                                font.weight: Style.titleWeight
+                                                font: Style.panelFont("title", -1)
                                             }
 
                                             Text {
                                                 Layout.fillWidth: true
                                                 text: i18n("ThemeFile")
                                                 color: Style.foregroundDim
-                                                font.family: Style.bodyFamily
-                                                font.pointSize: Style.fontSize - 3
+                                                font: Style.panelFont("body", -3)
                                             }
                                         }
 
@@ -1282,8 +1905,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("In ~/.config/glassosd/themes, ~/.local/share/glassosd/themes or /usr/share/glassosd/themes; earlier directories win when names collide. Theme files take effect as soon as they are saved; use Component styles below to edit the selected custom theme.")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                         wrapMode: Text.WordWrap
                                     }
 
@@ -1305,8 +1927,7 @@ Item {
                                             anchors.rightMargin: Style.px(8)
                                             text: i18n("The configured theme file is not in the search path: %1", ThemeConfig.currentTheme)
                                             color: Style.foreground
-                                            font.family: Style.bodyFamily
-                                            font.pointSize: Style.fontSize - 3
+                                            font: Style.panelFont("body", -3)
                                             wrapMode: Text.WordWrap
                                         }
                                     }
@@ -1361,9 +1982,7 @@ Item {
                                                     Layout.fillWidth: true
                                                     text: themeOption.modelData.title
                                                     color: Style.foreground
-                                                    font.family: Style.bodyFamily
-                                                    font.pointSize: Style.fontSize - 2
-                                                    font.bold: themeOption.selected
+                                                    font: Style.panelFont("body", -2)
                                                     elide: Text.ElideRight
                                                 }
 
@@ -1371,8 +1990,7 @@ Item {
                                                     Layout.fillWidth: true
                                                     text: themeOption.modelData.path
                                                     color: Style.foregroundDim
-                                                    font.family: Style.bodyFamily
-                                                    font.pointSize: Style.fontSize - 4
+                                                    font: Style.panelFont("body", -4)
                                                     elide: Text.ElideMiddle
                                                 }
                                             }
@@ -1391,8 +2009,7 @@ Item {
                                         visible: ThemeConfig.themes.length === 0
                                         text: i18n("No theme files found in the search path; using only the built-in colours.")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -1426,17 +2043,14 @@ Item {
                                                 Layout.fillWidth: true
                                                 text: i18n("Accent colour")
                                                 color: Style.foreground
-                                                font.family: Style.bodyFamily
-                                                font.pointSize: Style.fontSize - 1
-                                                font.weight: Style.titleWeight
+                                                font: Style.panelFont("title", -1)
                                             }
 
                                             Text {
                                                 Layout.fillWidth: true
                                                 text: i18n("AccentColor")
                                                 color: Style.foregroundDim
-                                                font.family: Style.bodyFamily
-                                                font.pointSize: Style.fontSize - 3
+                                                font: Style.panelFont("body", -3)
                                             }
                                         }
 
@@ -1444,8 +2058,7 @@ Item {
                                             Layout.alignment: Qt.AlignTop | Qt.AlignRight
                                             text: ThemeConfig.accentOverridden ? i18n("Overrides the theme accent colour") : i18n("Follows the theme accent colour")
                                             color: Style.foregroundDim
-                                            font.family: Style.bodyFamily
-                                            font.pointSize: Style.fontSize - 4
+                                            font: Style.panelFont("body", -4)
                                         }
                                     }
 
@@ -1453,8 +2066,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Used for progress bars, switches and selection states. It is dimmed automatically in light mode for readability; click \"Follow theme\" to clear the override and use the theme file's accent instead.")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                         wrapMode: Text.WordWrap
                                     }
 
@@ -1525,8 +2137,7 @@ Item {
                                         visible: accentField.errorText !== ""
                                         text: accentField.errorText
                                         color: Style.critical
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                         wrapMode: Text.WordWrap
                                     }
 
@@ -1534,8 +2145,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Enter #rgb or #rrggbb and press Enter to save.")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 4
+                                        font: Style.panelFont("body", -4)
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -1561,17 +2171,14 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Component styles")
                                         color: Style.foreground
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 1
-                                        font.weight: Style.titleWeight
+                                        font: Style.panelFont("title", -1)
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
                                         text: ThemeConfig.stylePath !== "" ? ThemeConfig.stylePath : i18n("No custom theme file selected")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                         elide: Text.ElideMiddle
                                     }
 
@@ -1579,8 +2186,7 @@ Item {
                                         Layout.fillWidth: true
                                         text: i18n("Edit component colours, corners and typography in the selected theme file. Saving writes only that key to the JSON file and reloads the theme immediately; the built-in default and other theme files are never changed.")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                         wrapMode: Text.WordWrap
                                     }
 
@@ -1603,8 +2209,7 @@ Item {
                                             text: ThemeConfig.styleMessage !== "" ? ThemeConfig.styleMessage
                                                 : i18n("Component styles can only be edited in a writable custom theme file.")
                                             color: Style.foreground
-                                            font.family: Style.bodyFamily
-                                            font.pointSize: Style.fontSize - 3
+                                            font: Style.panelFont("body", -3)
                                             wrapMode: Text.WordWrap
                                         }
                                     }
@@ -1670,35 +2275,415 @@ Item {
                                             placeholder: "16"
                                         }
 
-                                        StyleField {
-                                            Layout.fillWidth: true
-                                            styleKey: "font.family"
-                                            title: i18n("Font family")
-                                            detail: i18n("Font family used for glassosd text.")
-                                            kind: "text"
-                                            placeholder: "Noto Sans"
-                                        }
-
-                                        StyleField {
-                                            Layout.fillWidth: true
-                                            styleKey: "font.size"
-                                            title: i18n("Font size")
-                                            detail: i18n("Base font size in points (1–512). An Appearance FontSize value overrides this when set.")
-                                            kind: "number"
-                                            minimum: 1
-                                            maximum: 512
-                                            unit: i18n("pt")
-                                            placeholder: "11"
-                                        }
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
                                         text: i18n("Press Enter to save. Colours accept #rgb, #rrggbb, #rrggbbaa, rgba(r, g, b, a) or an @reference. Numbers accept 0–512.")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 4
+                                        font: Style.panelFont("body", -4)
                                         wrapMode: Text.WordWrap
+                                    }
+                                }
+                            }
+
+                            /* ---- Font configuration ------------------------ */
+                            Column {
+                                visible: view.fontCategory
+                                width: settingsColumn.width
+                                spacing: Style.px(8)
+
+                                /* Panel or popup region. */
+                                Item {
+                                    width: parent.width
+                                    implicitHeight: regionContent.implicitHeight + Style.px(20)
+                                    CardBackground { anchors.fill: parent }
+
+                                    ColumnLayout {
+                                        id: regionContent
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: Style.px(10)
+                                        spacing: Style.px(6)
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: i18n("Font region")
+                                            color: Style.foreground
+                                            font: Style.panelFont("title", -1)
+                                            wrapMode: Text.WordWrap
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: Style.px(6)
+
+                                            PanelButton {
+                                                label: i18n("Panel fonts")
+                                                accented: view.fontRegionName === "panel"
+                                                onActivated: view.fontRegionName = "panel"
+                                            }
+
+                                            PanelButton {
+                                                label: i18n("Popup fonts")
+                                                accented: view.fontRegionName === "popup"
+                                                onActivated: view.fontRegionName = "popup"
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: i18n("Panel fonts cover the notification centre and this settings view. Popup fonts cover notifications and on-screen displays. Each region is stored independently.")
+                                            color: Style.foregroundDim
+                                            font: Style.panelFont("body", -3)
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+                                }
+
+                                /* Main and fallback fonts for the selected region. */
+                                Item {
+                                    width: parent.width
+                                    implicitHeight: fontsContent.implicitHeight + Style.px(20)
+                                    CardBackground { anchors.fill: parent }
+
+                                    ColumnLayout {
+                                        id: fontsContent
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: Style.px(10)
+                                        spacing: Style.px(8)
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: Style.px(8)
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: Style.px(2)
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: i18n("Shared font")
+                                                    color: Style.foreground
+                                                    font: Style.panelFont("title", -1)
+                                                    wrapMode: Text.WordWrap
+                                                }
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: i18n("Use one main font and fallback list for both title and body text.")
+                                                    color: Style.foregroundDim
+                                                    font: Style.panelFont("body", -3)
+                                                    wrapMode: Text.WordWrap
+                                                }
+                                            }
+
+                                            Toggle {
+                                                Layout.alignment: Qt.AlignVCenter
+                                                checked: view.fontRegionMap.shared === true
+                                                onToggled: FontConfig.setShared(view.fontRegionName, !(view.fontRegionMap.shared === true))
+                                            }
+                                        }
+
+                                        FontFamilyEditor {
+                                            visible: view.fontRegionMap.shared === true
+                                            Layout.fillWidth: true
+                                            region: view.fontRegionName
+                                            role: "title"
+                                        }
+
+                                        Column {
+                                            visible: view.fontRegionMap.shared !== true
+                                            Layout.fillWidth: true
+                                            spacing: Style.px(10)
+
+                                            FontFamilyEditor {
+                                                width: parent.width
+                                                region: view.fontRegionName
+                                                role: "title"
+                                                heading: i18n("Title")
+                                            }
+
+                                            Rectangle {
+                                                width: parent.width
+                                                height: 1
+                                                color: Style.controlEdge
+                                            }
+
+                                            FontFamilyEditor {
+                                                width: parent.width
+                                                region: view.fontRegionName
+                                                role: "body"
+                                                heading: i18n("Body")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                /* Size, weight and spacing are always per role. */
+                                Item {
+                                    width: parent.width
+                                    implicitHeight: typographyContent.implicitHeight + Style.px(20)
+                                    CardBackground { anchors.fill: parent }
+
+                                    ColumnLayout {
+                                        id: typographyContent
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: Style.px(10)
+                                        spacing: Style.px(6)
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: i18n("Typography")
+                                            color: Style.foreground
+                                            font: Style.panelFont("title", -1)
+                                            wrapMode: Text.WordWrap
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: i18n("Size, weight and letter spacing are always configured separately for title and body.")
+                                            color: Style.foregroundDim
+                                            font: Style.panelFont("body", -3)
+                                            wrapMode: Text.WordWrap
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: i18n("Title")
+                                            color: Style.foreground
+                                            font: Style.panelFont("title", -1)
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: Style.px(8)
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: Style.px(3)
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: i18n("Font size")
+                                                    color: Style.foregroundDim
+                                                    font: Style.panelFont("body", -3)
+                                                }
+
+                                                NumberField {
+                                                    id: titleSizeField
+                                                    Layout.alignment: Qt.AlignLeft
+                                                    currentValue: Number(view.fontRegionMap.titleSize)
+                                                    minimum: 10
+                                                    maximum: 64
+                                                    unit: "px"
+                                                    onNumberCommitted: (value) => {
+                                                        if (FontConfig.setFontSize(view.fontRegionName, "title", value))
+                                                            view.titleSizeError = ""
+                                                        else {
+                                                            view.titleSizeError = FontConfig.error !== "" ? FontConfig.error : i18n("Could not save the font size")
+                                                            titleSizeField.resetText()
+                                                        }
+                                                    }
+                                                    onValidationFailed: (message) => view.titleSizeError = message
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: Style.px(3)
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: i18n("Letter spacing")
+                                                    color: Style.foregroundDim
+                                                    font: Style.panelFont("body", -3)
+                                                }
+
+                                                FontDecimalField {
+                                                    id: titleSpacingField
+                                                    Layout.alignment: Qt.AlignLeft
+                                                    currentValue: Number(view.fontRegionMap.titleSpacing)
+                                                    minimum: -0.5
+                                                    maximum: 2
+                                                    unit: "em"
+                                                    onValueCommitted: (value) => {
+                                                        if (FontConfig.setLetterSpacing(view.fontRegionName, "title", value))
+                                                            view.titleSpacingError = ""
+                                                        else {
+                                                            view.titleSpacingError = FontConfig.error !== "" ? FontConfig.error : i18n("Could not save the letter spacing")
+                                                            titleSpacingField.resetText()
+                                                        }
+                                                    }
+                                                    onValidationFailed: (message) => view.titleSpacingError = message
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: i18n("Weight")
+                                            color: Style.foregroundDim
+                                            font: Style.panelFont("body", -3)
+                                        }
+
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: Style.px(4)
+
+                                            Repeater {
+                                                model: view.weightChoices
+                                                delegate: PanelButton {
+                                                    required property var modelData
+                                                    label: modelData.label
+                                                    accented: Number(view.fontRegionMap.titleWeight) === modelData.value
+                                                    onActivated: FontConfig.setFontWeight(view.fontRegionName, "title", modelData.value)
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: view.titleSizeError !== ""
+                                            text: view.titleSizeError
+                                            color: Style.critical
+                                            font: Style.panelFont("body", -3)
+                                            wrapMode: Text.WordWrap
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: view.titleSpacingError !== ""
+                                            text: view.titleSpacingError
+                                            color: Style.critical
+                                            font: Style.panelFont("body", -3)
+                                            wrapMode: Text.WordWrap
+                                        }
+
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.topMargin: Style.px(2)
+                                            Layout.bottomMargin: Style.px(2)
+                                            Layout.preferredHeight: 1
+                                            color: Style.controlEdge
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: i18n("Body")
+                                            color: Style.foreground
+                                            font: Style.panelFont("title", -1)
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: Style.px(8)
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: Style.px(3)
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: i18n("Font size")
+                                                    color: Style.foregroundDim
+                                                    font: Style.panelFont("body", -3)
+                                                }
+
+                                                NumberField {
+                                                    id: bodySizeField
+                                                    Layout.alignment: Qt.AlignLeft
+                                                    currentValue: Number(view.fontRegionMap.bodySize)
+                                                    minimum: 10
+                                                    maximum: 64
+                                                    unit: "px"
+                                                    onNumberCommitted: (value) => {
+                                                        if (FontConfig.setFontSize(view.fontRegionName, "body", value))
+                                                            view.bodySizeError = ""
+                                                        else {
+                                                            view.bodySizeError = FontConfig.error !== "" ? FontConfig.error : i18n("Could not save the font size")
+                                                            bodySizeField.resetText()
+                                                        }
+                                                    }
+                                                    onValidationFailed: (message) => view.bodySizeError = message
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: Style.px(3)
+
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: i18n("Letter spacing")
+                                                    color: Style.foregroundDim
+                                                    font: Style.panelFont("body", -3)
+                                                }
+
+                                                FontDecimalField {
+                                                    id: bodySpacingField
+                                                    Layout.alignment: Qt.AlignLeft
+                                                    currentValue: Number(view.fontRegionMap.bodySpacing)
+                                                    minimum: -0.5
+                                                    maximum: 2
+                                                    unit: "em"
+                                                    onValueCommitted: (value) => {
+                                                        if (FontConfig.setLetterSpacing(view.fontRegionName, "body", value))
+                                                            view.bodySpacingError = ""
+                                                        else {
+                                                            view.bodySpacingError = FontConfig.error !== "" ? FontConfig.error : i18n("Could not save the letter spacing")
+                                                            bodySpacingField.resetText()
+                                                        }
+                                                    }
+                                                    onValidationFailed: (message) => view.bodySpacingError = message
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: i18n("Weight")
+                                            color: Style.foregroundDim
+                                            font: Style.panelFont("body", -3)
+                                        }
+
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: Style.px(4)
+
+                                            Repeater {
+                                                model: view.weightChoices
+                                                delegate: PanelButton {
+                                                    required property var modelData
+                                                    label: modelData.label
+                                                    accented: Number(view.fontRegionMap.bodyWeight) === modelData.value
+                                                    onActivated: FontConfig.setFontWeight(view.fontRegionName, "body", modelData.value)
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: view.bodySizeError !== ""
+                                            text: view.bodySizeError
+                                            color: Style.critical
+                                            font: Style.panelFont("body", -3)
+                                            wrapMode: Text.WordWrap
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: view.bodySpacingError !== ""
+                                            text: view.bodySpacingError
+                                            color: Style.critical
+                                            font: Style.panelFont("body", -3)
+                                            wrapMode: Text.WordWrap
+                                        }
                                     }
                                 }
                             }
@@ -1725,8 +2710,7 @@ Item {
                                                 ? i18n("Refreshing the application list…")
                                                 : i18n("Choose an application or system service to configure its notifications.")
                                             color: Style.foregroundDim
-                                            font.family: Style.bodyFamily
-                                            font.pointSize: Style.fontSize - 3
+                                            font: Style.panelFont("body", -3)
                                             wrapMode: Text.WordWrap
                                         }
 
@@ -1740,9 +2724,7 @@ Item {
                                         width: parent.width
                                         text: i18n("Applications")
                                         color: Style.foreground
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 1
-                                        font.weight: Style.titleWeight
+                                        font: Style.panelFont("title", -1)
                                     }
 
                                     Text {
@@ -1750,8 +2732,7 @@ Item {
                                         width: parent.width
                                         text: i18n("No applications found.")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                         wrapMode: Text.WordWrap
                                     }
 
@@ -1801,9 +2782,7 @@ Item {
                                                         Layout.fillWidth: true
                                                         text: appRow.modelData.name
                                                         color: Style.foreground
-                                                        font.family: Style.bodyFamily
-                                                        font.pointSize: Style.fontSize - 1
-                                                        font.weight: Style.titleWeight
+                                                        font: Style.panelFont("title", -1)
                                                         elide: Text.ElideRight
                                                     }
 
@@ -1811,8 +2790,7 @@ Item {
                                                         Layout.fillWidth: true
                                                         text: appRow.modelData.detail
                                                         color: Style.foregroundDim
-                                                        font.family: Style.bodyFamily
-                                                        font.pointSize: Style.fontSize - 3
+                                                        font: Style.panelFont("body", -3)
                                                         elide: Text.ElideRight
                                                     }
                                                 }
@@ -1835,9 +2813,7 @@ Item {
                                         width: parent.width
                                         text: i18n("System services")
                                         color: Style.foreground
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 1
-                                        font.weight: Style.titleWeight
+                                        font: Style.panelFont("title", -1)
                                     }
 
                                     Text {
@@ -1845,8 +2821,7 @@ Item {
                                         width: parent.width
                                         text: i18n("No system services found.")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                         wrapMode: Text.WordWrap
                                     }
 
@@ -1876,9 +2851,7 @@ Item {
                                                     Layout.fillWidth: true
                                                     text: serviceRow.modelData.name
                                                     color: Style.foreground
-                                                    font.family: Style.bodyFamily
-                                                    font.pointSize: Style.fontSize - 1
-                                                    font.weight: Style.titleWeight
+                                                    font: Style.panelFont("title", -1)
                                                     elide: Text.ElideRight
                                                 }
 
@@ -1886,8 +2859,7 @@ Item {
                                                     Layout.fillWidth: true
                                                     text: serviceRow.modelData.detail
                                                     color: Style.foregroundDim
-                                                    font.family: Style.bodyFamily
-                                                    font.pointSize: Style.fontSize - 3
+                                                    font: Style.panelFont("body", -3)
                                                     elide: Text.ElideRight
                                                 }
                                             }
@@ -1932,10 +2904,7 @@ Item {
                                                 Layout.fillWidth: true
                                                 text: view.selectedApp
                                                 color: Style.foreground
-                                                font.family: Style.titleFamily
-                                                font.pointSize: Style.fontSize + 1
-                                                font.weight: Style.titleWeight
-                                                font.letterSpacing: Style.titleLetterSpacing
+                                                font: Style.panelFont("title", 1)
                                                 elide: Text.ElideRight
                                             }
 
@@ -1943,8 +2912,7 @@ Item {
                                                 Layout.fillWidth: true
                                                 text: view.selectedAppDetail
                                                 color: Style.foregroundDim
-                                                font.family: Style.bodyFamily
-                                                font.pointSize: Style.fontSize - 3
+                                                font: Style.panelFont("body", -3)
                                                 elide: Text.ElideRight
                                             }
                                         }
@@ -1954,8 +2922,7 @@ Item {
                                         width: parent.width
                                         text: i18n("Saved to this app's [Rule app-…] group in ~/.config/glassosdrc, using the same validation as the global settings.")
                                         color: Style.foregroundDim
-                                        font.family: Style.bodyFamily
-                                        font.pointSize: Style.fontSize - 3
+                                        font: Style.panelFont("body", -3)
                                         wrapMode: Text.WordWrap
                                     }
 

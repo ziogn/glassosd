@@ -73,6 +73,7 @@ Window {
             if (HistoryModel.panelOpen) {
                 NotifyConfig.reload()
                 ThemeConfig.reload()
+                FontConfig.reload()
             }
         }
     }
@@ -103,18 +104,14 @@ Window {
                 id: rowTitle
                 Layout.fillWidth: true
                 color: Style.foreground
-                font.family: Style.bodyFamily
-                font.weight: Style.bodyWeight
-                font.pointSize: Style.fontSize - 1
+                font: Style.panelFont("body", -1)
                 elide: Text.ElideRight
             }
             Text {
                 id: rowDetail
                 Layout.fillWidth: true
                 color: Style.foregroundDim
-                font.family: Style.bodyFamily
-                font.weight: Style.bodyWeight
-                font.pointSize: Style.fontSize - 3
+                font: Style.panelFont("body", -3)
                 wrapMode: Text.WordWrap
             }
         }
@@ -276,10 +273,7 @@ Window {
                     text: HistoryModel.groupFilter !== ""
                           ? HistoryModel.groupFilterLabel : i18n("Notifications")
                     color: Style.foreground
-                    font.family: Style.titleFamily
-                    font.pointSize: Style.fontSize + 4
-                    font.weight: Style.titleWeight
-                    font.letterSpacing: Style.titleLetterSpacing
+                    font: Style.panelFont("title", 4)
                     elide: Text.ElideRight
                 }
 
@@ -298,6 +292,7 @@ Window {
                         win.configOpen = true
                         NotifyConfig.reload()
                         ThemeConfig.reload()
+                        FontConfig.reload()
                     }
                 }
 
@@ -374,9 +369,7 @@ Window {
                             text: MprisController.title !== "" ? MprisController.title
                                                                : MprisController.identity
                             color: Style.foreground
-                            font.family: Style.titleFamily
-                            font.pointSize: Style.fontSize - 1
-                            font.weight: Style.titleWeight
+                            font: Style.panelFont("title", -1)
                             elide: Text.ElideRight
                         }
                         Text {
@@ -384,8 +377,7 @@ Window {
                             visible: text !== ""
                             text: MprisController.artist
                             color: Style.foregroundDim
-                            font.family: Style.bodyFamily
-                            font.pointSize: Style.fontSize - 2
+                            font: Style.panelFont("body", -2)
                             elide: Text.ElideRight
                         }
                     }
@@ -456,8 +448,7 @@ Window {
                         Layout.fillWidth: true
                         text: i18n("Do Not Disturb")
                         color: Style.foreground
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize
+                        font: Style.panelFont("body", 0)
                     }
 
                     Toggle {
@@ -509,8 +500,7 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     verticalAlignment: Text.AlignVCenter
                     color: Style.foreground
-                    font.family: Style.bodyFamily
-                    font.pointSize: Style.fontSize - 1
+                    font: Style.panelFont("body", -1)
                     selectByMouse: true
                     clip: true
                     /* Typed straight into the model: filtering 200 entries on
@@ -612,11 +602,7 @@ Window {
                             Text {
                                 text: i18n("Settings for %1", HistoryModel.groupFilterLabel)
                                 color: Style.foregroundMuted
-                                font.family: Style.bodyFamily
-                                font.pointSize: Style.fontSize - 2
-                                font.capitalization: Font.AllUppercase
-                                font.letterSpacing: 0.8
-                                font.weight: Style.titleWeight
+                                font: Style.panelFont("title", -2, Font.AllUppercase)
                             }
 
                             /* One place holding the four values, re-read from disk
@@ -878,7 +864,7 @@ Window {
                                         Text {
                                             text: "▾"
                                             color: Style.foregroundDim
-                                            font.pointSize: Style.fontSize - 1
+                                            font: Style.panelFont("body", -1)
                                             rotation: model.collapsed ? -90 : 0
                                             Behavior on rotation {
                                                 NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
@@ -904,11 +890,7 @@ Window {
                                         Text {
                                             text: model.appName
                                             color: Style.foregroundMuted
-                                            font.family: Style.bodyFamily
-                                            font.pointSize: Style.fontSize - 2
-                                            font.capitalization: Font.AllUppercase
-                                            font.letterSpacing: 0.9
-                                            font.weight: Style.titleWeight
+                                            font: Style.panelFont("title", -2, Font.AllUppercase)
                                             elide: Text.ElideRight
                                         }
 
@@ -922,9 +904,7 @@ Window {
                                                 anchors.centerIn: parent
                                                 text: model.groupCount
                                                 color: Style.foregroundDim
-                                                font.family: Style.bodyFamily
-                                                font.pointSize: Style.fontSize - 3
-                                                font.bold: true
+                                                font: Style.panelFont("body", -3)
                                             }
                                         }
 
@@ -1031,10 +1011,7 @@ Window {
                                                 Layout.fillWidth: true
                                                 text: model.summary
                                                 color: Style.foreground
-                                                font.family: Style.titleFamily
-                                                font.pointSize: Style.fontSize
-                                                font.weight: Style.titleWeight
-                                                font.letterSpacing: Style.titleLetterSpacing
+                                                font: Style.panelFont("title", 0)
                                                 elide: Text.ElideRight
                                             }
 
@@ -1043,8 +1020,7 @@ Window {
                                                 visible: text !== ""
                                                 text: model.body
                                                 color: Style.foregroundDim
-                                                font.family: Style.bodyFamily
-                                                font.pointSize: Style.fontSize - 1
+                                                font: Style.panelFont("body", -1)
                                                 wrapMode: Text.WordWrap
                                                 maximumLineCount: Appearance.centreBodyLines
                                                 elide: Text.ElideRight
@@ -1059,8 +1035,7 @@ Window {
                                                 Layout.alignment: Qt.AlignRight
                                                 text: model.when
                                                 color: Style.foregroundDim
-                                                font.family: Style.bodyFamily
-                                                font.pointSize: Style.fontSize - 3
+                                                font: Style.panelFont("body", -3)
                                             }
 
                                             /* How many times this exact message
@@ -1075,8 +1050,7 @@ Window {
                                                 visible: (model.repeatCount || 1) > 1
                                                 text: "×" + model.repeatCount
                                                 color: Style.foregroundDim
-                                                font.family: Style.bodyFamily
-                                                font.pointSize: Style.fontSize - 3
+                                                font: Style.panelFont("body", -3)
                                             }
 
                                             CardButton {
@@ -1098,8 +1072,7 @@ Window {
                         visible: list.count === 0
                         text: HistoryModel.groupFilter !== "" ? i18n("Nothing from this app") : i18n("No notifications")
                         color: Style.foregroundDim
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 1
+                        font: Style.panelFont("body", -1)
                         horizontalAlignment: Text.AlignHCenter
                     }
 

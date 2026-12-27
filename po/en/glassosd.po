@@ -863,3 +863,144 @@ msgstr "Shared width of the notification popups and the notification centre, in 
 
 msgid "Reset"
 msgstr "Reset"
+
+msgid "%1 is already in the fallback font list"
+msgstr "%1 is already in the fallback font list"
+
+msgid "A fallback font must not be empty"
+msgstr "A fallback font must not be empty"
+
+msgid "A font name must not contain line breaks"
+msgstr "A font name must not contain line breaks"
+
+msgid "Add fallback"
+msgstr "Add fallback"
+
+msgid "Add fallback font"
+msgstr "Add fallback font"
+
+msgid "Body"
+msgstr "Body"
+
+msgid "Change"
+msgstr "Change"
+
+msgid "Choose main font"
+msgstr "Choose main font"
+
+msgid "Could not read font configuration file: %1. Using defaults."
+msgstr "Could not read font configuration file: %1. Using defaults."
+
+msgid "Could not save the font size"
+msgstr "Could not save the font size"
+
+msgid "Could not save the letter spacing"
+msgstr "Could not save the letter spacing"
+
+msgid "Could not write font configuration file: %1"
+msgstr "Could not write font configuration file: %1"
+
+msgid "Done"
+msgstr "Done"
+
+msgid "Fallback font index is out of range"
+msgstr "Fallback font index is out of range"
+
+msgid "Fallback fonts"
+msgstr "Fallback fonts"
+
+msgid "Font Configuration"
+msgstr "Font Configuration"
+
+msgid "Font configuration file is invalid: %1. Some values were reset to defaults."
+msgstr "Font configuration file is invalid: %1. Some values were reset to defaults."
+
+msgid "Font configuration file is not valid JSON: %1. Using defaults."
+msgstr "Font configuration file is not valid JSON: %1. Using defaults."
+
+msgid "Font configuration file not found: %1. Using defaults."
+msgstr "Font configuration file not found: %1. Using defaults."
+
+msgid "Font region"
+msgstr "Font region"
+
+msgid "Font size must be an integer between %1 and %2 px"
+msgstr "Font size must be an integer between %1 and %2 px"
+
+msgid "Installed fonts"
+msgstr "Installed fonts"
+
+msgid "Letter spacing"
+msgstr "Letter spacing"
+
+msgid "Letter spacing must be between %1 and %2 em"
+msgstr "Letter spacing must be between %1 and %2 em"
+
+msgid "Main font"
+msgstr "Main font"
+
+msgid "Move %1 down"
+msgstr "Move %1 down"
+
+msgid "Move %1 up"
+msgstr "Move %1 up"
+
+msgid "No fallback fonts. Missing glyphs use the system default font."
+msgstr "No fallback fonts. Missing glyphs use the system default font."
+
+msgid "No fonts match"
+msgstr "No fonts match"
+
+msgid "Panel fonts"
+msgstr "Panel fonts"
+
+msgid "Panel fonts cover the notification centre and this settings view. Popup fonts cover notifications and on-screen displays. Each region is stored independently."
+msgstr "Panel fonts cover the notification centre and this settings view. Popup fonts cover notifications and on-screen displays. Each region is stored independently."
+
+msgid "Popup fonts"
+msgstr "Popup fonts"
+
+msgid "Remove %1"
+msgstr "Remove %1"
+
+msgid "Search fonts"
+msgstr "Search fonts"
+
+msgid "Shared font"
+msgstr "Shared font"
+
+msgid "Size, weight and letter spacing are always configured separately for title and body."
+msgstr "Size, weight and letter spacing are always configured separately for title and body."
+
+msgid "System default"
+msgstr "System default"
+
+msgid "System default (%1)"
+msgstr "System default (%1)"
+
+msgid "Theme Configuration"
+msgstr "Theme Configuration"
+
+msgid "Title"
+msgstr "Title"
+
+msgid "Typography"
+msgstr "Typography"
+
+msgid "Unavailable"
+msgstr "Unavailable"
+
+msgid "Unknown font region: %1"
+msgstr "Unknown font region: %1"
+
+msgid "Unknown font role: %1"
+msgstr "Unknown font role: %1"
+
+msgid "Use one main font and fallback list for both title and body text."
+msgstr "Use one main font and fallback list for both title and body text."
+
+msgid "Weight"
+msgstr "Weight"
+
+msgid "Weight must be one of 200, 300, 400, 500, 700 or 900"
+msgstr "Weight must be one of 200, 300, 400, 500, 700 or 900"

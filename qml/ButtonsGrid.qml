@@ -109,8 +109,7 @@ Item {
                         visible: cell.iconName === "" || cell.showsLabel
                         text: cell.label !== "" ? cell.label : cell.tooltip
                         color: cell.active ? Style.onAccent : Style.foreground
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize
+                        font: Style.panelFont("body", 0)
                         /* Never wider than the room actually left over, so a
                            label that does not fit is shortened rather than
                            being drawn over the edge of its own button. */
@@ -150,8 +149,7 @@ Item {
                         anchors.centerIn: parent
                         text: cell.tooltip
                         color: Style.foreground
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 1
+                        font: Style.panelFont("body", -1)
                     }
                 }
             }

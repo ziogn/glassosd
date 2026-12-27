@@ -48,8 +48,6 @@ const QList<StyleSpec> &styleSpecs()
         {QStringLiteral("accent"), StyleKind::Color},
         {QStringLiteral("text.primary"), StyleKind::Color},
         {QStringLiteral("radius.card"), StyleKind::Number, 0.0, 512.0},
-        {QStringLiteral("font.family"), StyleKind::String},
-        {QStringLiteral("font.size"), StyleKind::Number, 1.0, 512.0},
     };
     return list;
 }

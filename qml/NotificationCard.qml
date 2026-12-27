@@ -582,11 +582,7 @@ Item {
                        wrong for something that is often merely a low battery. */
                     color: root.entry.urgency === 2 ? Style.critical
                                                     : Style.foregroundMuted
-                    font.family: Style.bodyFamily
-                    font.pointSize: Style.fontSize - 1
-                    font.capitalization: Font.AllUppercase
-                    font.letterSpacing: 0.9
-                    font.bold: true
+                    font: Style.popupFont("body", -1, Font.AllUppercase)
                     elide: Text.ElideRight
                 }
 
@@ -598,8 +594,7 @@ Item {
                     visible: Appearance.notifyHeader.includes("time")
                     text: root.entry.when
                     color: Style.foregroundDim
-                    font.family: Style.bodyFamily
-                    font.pointSize: Style.fontSize - 2
+                    font: Style.popupFont("body", -2)
                 }
 
                 /* Put it away and let it come back. Only offered where it can
@@ -636,10 +631,7 @@ Item {
                 visible: text !== ""
                 text: root.entry.summary
                 color: Style.foreground
-                font.family: Style.titleFamily
-                font.pointSize: Style.fontSize
-                font.weight: Style.titleWeight
-                font.letterSpacing: Style.titleLetterSpacing
+                font: Style.popupFont("title", 0)
                 wrapMode: Text.WordWrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -650,10 +642,7 @@ Item {
                 visible: text !== ""
                 text: root.entry.body
                 color: Style.foregroundDim
-                font.family: Style.bodyFamily
-                font.pointSize: Style.fontSize - 1
-                font.weight: Style.bodyWeight
-                font.letterSpacing: Style.bodyLetterSpacing
+                font: Style.popupFont("body", -1)
                 wrapMode: Text.WordWrap
                 maximumLineCount: Appearance.bodyLines
                 elide: Text.ElideRight
@@ -684,8 +673,7 @@ Item {
                        you cannot act on — so the two are worded apart. */
                     text: i18n("Show %1 more", root.entry.groupCount - 1)
                     color: Style.foreground
-                    font.family: Style.bodyFamily
-                    font.pointSize: Style.fontSize - 2
+                    font: Style.popupFont("body", -2)
                 }
 
                 MouseArea {
@@ -738,8 +726,7 @@ Item {
                         visible: replyInput.text === "" && !replyInput.activeFocus
                         text: root.entry.replyPlaceholder
                         color: Style.foregroundDim
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 1
+                        font: Style.popupFont("body", -1)
                     }
 
                     TextInput {
@@ -749,8 +736,7 @@ Item {
                         anchors.rightMargin: 10
                         verticalAlignment: Text.AlignVCenter
                         color: Style.foreground
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 1
+                        font: Style.popupFont("body", -1)
                         selectByMouse: true
                         clip: true
                         onAccepted: root.replySent(text)
@@ -771,8 +757,7 @@ Item {
                         anchors.centerIn: parent
                         text: root.entry.replySubmitText
                         color: replyInput.text !== "" ? Style.onAccent : Style.foregroundDim
-                        font.family: Style.bodyFamily
-                        font.pointSize: Style.fontSize - 1
+                        font: Style.popupFont("body", -1)
                     }
 
                     MouseArea {
@@ -814,8 +799,7 @@ Item {
                             anchors.centerIn: parent
                             text: modelData.label
                             color: Style.foreground
-                            font.family: Style.bodyFamily
-                            font.pointSize: Style.fontSize - 1
+                            font: Style.popupFont("body", -1)
                         }
 
                         MouseArea {

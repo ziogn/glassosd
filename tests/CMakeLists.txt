@@ -82,6 +82,10 @@ glassosd_test(tst_themeconfig
     SOURCES themeconfig.cpp theme.cpp
     LIBS Qt6::Qml KF6::ConfigCore KF6::I18n)
 
+glassosd_test(tst_fontconfig
+    SOURCES fontconfig.cpp
+    LIBS Qt6::Qml KF6::ConfigCore KF6::I18n)
+
 glassosd_test(tst_appsettings
     SOURCES appsettings.cpp notifyconfig.cpp rules.cpp
     LIBS Qt6::Qml KF6::ConfigCore KF6::I18n)

@@ -364,25 +364,19 @@ QtObject {
     /* Used where a state has no distinct glyph of its own. */
     readonly property real iconDimmedOpacity: tnum("icon.dimmedOpacity", 0.32)
 
-    readonly property string bodyFamily: tstr("font.body.family", "") !== ""
-        ? tfont("font.body.family", tstr("font.family", "Noto Sans"), tstr("font.body.generic", "sans-serif"))
-        : tstr("font.family", "Noto Sans")
-    readonly property string titleFamily: tstr("font.title.family", "") !== ""
-        ? tfont("font.title.family", tstr("font.family", "Noto Sans"), tstr("font.title.generic", "sans-serif"))
-        : tstr("font.family", "Noto Sans")
-    readonly property string fontFamily: bodyFamily
-    readonly property int bodyWeight: Math.round(tnum("font.body.weight", 400))
-    readonly property int titleWeight: Math.round(tnum("font.title.weight", 700))
-    /* Appearance.fontSize wins when set; otherwise the theme's font.size;
-       otherwise derived from Scale. Scale grows padding and icons too, so an
-       explicit size is the way to get bigger text in the same layout. */
-    readonly property int fontSize: Appearance.fontSize > 0
-        ? Appearance.fontSize
-        : Math.round(tnum("font.size", Math.max(7, Math.round(11 * s))))
-    /* font.letterSpacing in QML is in pixels; themes state em values. */
-    readonly property real _fontPx: fontSize * 4 / 3
-    readonly property real titleLetterSpacing: tnum("font.title.letterSpacing", 0) * _fontPx
-    readonly property real bodyLetterSpacing: tnum("font.body.letterSpacing", 0) * _fontPx
+    /* Fonts come from the independent FontConfig settings. Theme font.* keys
+       and [Appearance] FontSize are deliberately ignored. Reading revision
+       inside each function makes QML bindings re-evaluate on every change. */
+    function panelFont(role, delta, capitalization) {
+        const revision = FontConfig.revision
+        void revision
+        return FontConfig.font("panel", role, delta || 0, capitalization || 0)
+    }
+    function popupFont(role, delta, capitalization) {
+        const revision = FontConfig.revision
+        void revision
+        return FontConfig.font("popup", role, delta || 0, capitalization || 0)
+    }
 
     // ---- Sizing overrides ------------------------------------------------
     readonly property int controlHeight: Math.round(tnum("size.controlHeight", px(40)))

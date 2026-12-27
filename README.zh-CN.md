@@ -18,9 +18,9 @@ SPDX-License-Identifier: GPL-2.0-or-later
 ![桌面上的通知](screenshots/01-notification.png)
 
 它天生带有玻璃质感的外观，因为这正是它被打造出来的目的。但它并不被局限于此——
-每一种颜色、圆角、阴影和字体都来自一个 JSON 主题文件，仓库也包含完全不带
-半透明效果的 Material、Nord 和扁平主题，以及四套内置预设（柔和立体、玻璃质感、
-深色高级、智控哑光夜）。参见[主题](#配置)。
+每一种颜色、圆角和阴影都来自一个 JSON 主题文件，字体则在配置视图中单独配置并与
+主题分开保存。仓库也包含完全不带半透明效果的 Material、Nord 和扁平主题，以及
+四套内置预设（柔和立体、玻璃质感、深色高级、智控哑光夜）。参见[主题](#配置)。
 
 ```bash
 glassosdctl theme-file material-dark   # 或 nord、frosted、rose、glass-dark、liquid-glass
@@ -110,7 +110,7 @@ glassosdctl theme-file glass-light     # 或 soft-neumorphic、luxury-dark、mat
 ### 配置界面与语言
 
 通知中心包含一个原生的**配置**视图（按钮紧挨在**清除**左侧）。它直接编辑 `~/.config/glassosdrc` 和
-所选主题文件，并在每个控件变化时立即保存。左侧边栏有六个类别：
+所选主题文件，并在每个控件变化时立即保存。左侧边栏有八个类别：
 
 | 类别 | 更改内容 |
 |---|---|
@@ -118,7 +118,8 @@ glassosdctl theme-file glass-light     # 或 soft-neumorphic、luxury-dark、mat
 | **弹窗与超时** | 弹窗位置与边距、普通/低/紧急超时、悬停暂停、稍后提醒时长 |
 | **分组与空闲** | 合并阈值与时间窗口、自动折叠大小、空闲阈值、繁忙时保持 |
 | **隐私与集成** | 文件操作和任务栏进度卡片、锁屏隐私、门户（portal）处理 |
-| **主题** | 深色/浅色调色板、主题文件、强调色，以及可写自定义主题中的组件样式 |
+| **主题配置** | 深色/浅色调色板、主题文件、强调色，以及可写自定义主题中的组件样式 |
+| **字体配置** | 面板与弹窗字体、共用或分开的标题/正文主字体与后备字体、标题/正文字号、字重与字距，保存到 `~/.config/glassosd/fonts.json` |
 | **应用管理** | 按应用和系统服务的规则组：弹窗、忽略、始终折叠、超时与稍后提醒 |
 
 顶部栏有**测试**（按当前弹窗设置触发一条通知）和**重启**（重启用户服务）。`JobProgress`、
@@ -370,12 +371,12 @@ glassosdctl test                 # 触发演示序列
   双径向光斑，正文/输入/列表保持实色；合成器不支持模糊或 Solidity 为 1.0 时
   降级为 `#F7F9FC`。
 - `luxury-dark.json`（深色高级）——`#0E0E10` 底与 `#18181B` 卡片，香槟金限量使用，
-  标题衬线体 500 字重、0.04em 字距，间距约为 1.25 倍。
+  间距约为 1.25 倍。
 - `matte-night.json`（智控哑光夜）——哑光深色表面，琥珀主色搭配冰青图形色，
   无玻璃无光晕，64px 命中区与 40px 大号 OSD 读数。
 
-新增令牌全部可选，省略时保持旧行为（单层 `shadow.*`、标题与正文共用
-`font.family`、链接与图形沿用 accent、所有表面沿用玻璃逻辑）。包括
+新增令牌全部可选，省略时保持旧行为（单层 `shadow.*`、链接与图形沿用
+accent、所有表面沿用玻璃逻辑）。包括
 `accent.on`、`accent.graphic`、`link`、`divider`、`font.title.*` / `font.body.*`、
 `radius.panel` / `radius.settings` / `radius.osd` / `radius.button`、
 `shadow.layers` / `shadow.pressed` / `shadow.cards`、`glass.enabled` / `glass.card` /
@@ -387,11 +388,24 @@ glassosdctl test                 # 触发演示序列
 `man glassosdrc`。`accent.graphic` 只用于图标、图形、大号读数与进度，不用于
 正文或按钮文字，且不被 `AccentColor` 覆盖。
 
+主题中的 `font.*` 键（`font.family`、`font.size`、`font.title.*` 和
+`font.body.*`）仍会被接受并解析，不会报错，但不再决定任何界面字体。
+`[Appearance] FontSize` 同样会被解析并忽略。旧主题字体不会迁移到字体配置中，
+切换主题也不会改变已配置的字体。
+
 通知中心的**配置**视图在图形界面中提供相同的控制。在**弹窗与超时**下，
-它可以实时更改弹窗位置和边距。其**主题**类别可以切换主题文件、深色/浅色调色板
+它可以实时更改弹窗位置和边距。其**主题配置**类别可以切换主题文件、深色/浅色调色板
 和强调色而无需重启守护进程，并且会在选中的自定义主题 JSON 文件中编辑组件样式
-（例如 `card.background`、`radius.card`、`font.family` 或 `font.size`），并立即重新加载。
-内置默认主题没有可编辑的文件，也不会修改其他任何主题文件。**应用管理**会把按应用
+（例如 `card.background`、`panel.background`、`osd.background`、`accent`、
+`text.primary` 或 `radius.card`），并立即重新加载。内置默认主题没有可编辑的
+文件，也不会修改其他任何主题文件。**字体配置**独立设置面板字体与弹窗字体：
+**共享字体**复选框（默认开启）让标题与正文共用一套主字体和后备字体，取消勾选后
+可为标题和正文分别选择字体。字体从可搜索的已安装字体列表中选择；后备字体可以添加、
+移除、拖动或键盘排序、全部清空，已保存但不再安装的字体会继续显示并标记为
+**不可用**。标题与正文始终分别设置字号（10–64 px）、字重（extraLight、light、
+regular、medium、bold、heavy）和字距（−0.5–2 em）。默认为标题 20 px、粗体、
+1.4 em 字距，正文 14 px、常规、1 em 字距。每次更改都会立即生效并保存到
+`~/.config/glassosd/fonts.json`。**应用管理**会把按应用
 条目写入与 `glassosdctl rule-set` 相同的 `[Rule app-…]` 分组，因此图形界面和
 手动编辑的文件不会不一致。规则引擎无法表达的设置只会出现在全局类别中。
 
@@ -472,9 +486,9 @@ glassosd-setup --undo
 该命令会重新启用 Plasma 内置的 OSD 并恢复门户通知路由，每项操作前都会询问。
 无论这些更改最初是否由 `glassosd-setup` 完成，它都能生效。
 
-然后按你安装的方式移除软件包。你的通知历史、设置和主题会保留在
-`~/.local/share/glassosd` 和 `~/.config/glassosdrc`；如果不想留下任何东西，
-也请删除它们。
+然后按你安装的方式移除软件包。你的通知历史、设置、字体配置和主题会保留在
+`~/.local/share/glassosd`、`~/.config/glassosd/fonts.json` 和
+`~/.config/glassosdrc`；如果不想留下任何东西，也请删除它们。
 
 如果你已经卸载，但音量和亮度弹窗仍然不见了，那是 Plasma 自己的 OSD 仍处于
 关闭状态。一条命令即可恢复它：

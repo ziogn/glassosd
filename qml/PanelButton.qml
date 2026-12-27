@@ -37,8 +37,7 @@ Rectangle {
         anchors.centerIn: parent
         text: root.label
         color: root.accented ? Style.onAccent : Style.foreground
-        font.family: Style.bodyFamily
-        font.pointSize: Style.fontSize - 2
+        font: Style.panelFont("body", -2)
     }
 
     MouseArea {
