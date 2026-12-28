@@ -76,6 +76,11 @@ Rectangle {
     property bool flatBottom: false
     /* Optional edge override; unset keeps the legacy glass/plain choice. */
     property var edgeColor: undefined
+    /* Set by a popup while one of its content blocks is expanding or
+       collapsing: the height then changes every frame, and rebuilding the
+       window's blur region per frame is exactly the cost we avoid. The owner
+       refreshes once when the animation finishes. */
+    property bool deferResizeBlur: false
 
     color: "transparent"
     radius: Style.pill ? height / 2 : Style.osdRadius
@@ -285,7 +290,7 @@ Rectangle {
        onYChanged in NotificationCard. */
     Component.onCompleted: refreshBlur()
     onWidthChanged: refreshBlur()
-    onHeightChanged: refreshBlur()
+    onHeightChanged: if (!deferResizeBlur) refreshBlur()
     onRadiusChanged: refreshBlur()
     Component.onDestruction: if (Window.window) Surface.clearPanelRegion(Window.window, root)
 }

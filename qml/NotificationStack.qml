@@ -232,21 +232,53 @@ Window {
             Layout.preferredWidth: stormRow.implicitWidth + 30
             Layout.preferredHeight: stormRow.implicitHeight + 16
             radius: height / 2
-            surfaceColor: Style.cardBackground
+            surfaceColor: stormHover.hovered ? Style.controlFillHover : Style.cardBackground
             /* The same material as the cards above it. Without the backdrop
                blur it was the one see-through thing in the stack. */
             glass: true
-            visible: shown || held
-            opacity: shown ? 1 : 0
+            visible: shown || held || reveal > 0.001
+            property real reveal: 0
+            opacity: reveal
+            /* A small pop rather than a plain fade, so the pill arrives like
+               the cards above it. */
+            scale: 0.96 + 0.04 * reveal
             onShownChanged: {
+                stormReveal.stop()
                 if (shown) {
                     held = true
                     refreshBlur()
-                } else if (Window.window) {
-                    /* Gone with the click: blur and input region both, so no
-                       blurred patch is left where the pill was. */
-                    Surface.clearPanelRegion(Window.window, storm)
+                    stormReveal.duration = Math.max(0, Style.animIn)
+                    stormReveal.easing.type = Easing.OutCubic
+                    stormReveal.from = reveal
+                    stormReveal.to = 1
+                    if (Style.animIn > 0)
+                        stormReveal.restart()
+                    else
+                        reveal = 1
+                } else {
+                    stormReveal.duration = Math.max(0, Style.animOut)
+                    stormReveal.easing.type = Easing.InCubic
+                    stormReveal.from = reveal
+                    stormReveal.to = 0
+                    if (Style.animOut > 0)
+                        stormReveal.restart()
+                    else {
+                        reveal = 0
+                        if (Window.window) {
+                            /* Gone with the click: blur and input region both, so no
+                               blurred patch is left where the pill was. */
+                            Surface.clearPanelRegion(Window.window, storm)
+                        }
+                    }
                 }
+            }
+
+            NumberAnimation {
+                id: stormReveal
+                target: storm
+                property: "reveal"
+                onFinished: if (!storm.shown && Window.window)
+                    Surface.clearPanelRegion(Window.window, storm)
             }
             onWidthChanged: if (shown) refreshBlur()
             /* The column lays this out after the cards above it, so it moves
@@ -275,13 +307,20 @@ Window {
             /* GlassPanel registers its region when it is created, shown or
                not. Hidden from the start, it would leave a blurred, click-
                swallowing patch where no pill is drawn. */
-            Component.onCompleted: Qt.callLater(() => {
-                if (!storm.shown && Window.window)
-                    Surface.clearPanelRegion(Window.window, storm)
-            })
+            Component.onCompleted: {
+                storm.reveal = storm.shown ? 1 : 0
+                Qt.callLater(() => {
+                    if (!storm.shown && Window.window)
+                        Surface.clearPanelRegion(Window.window, storm)
+                })
+            }
             Connections {
                 target: list
                 function onCountChanged() { if (list.count === 0) storm.held = false }
+            }
+
+            Behavior on surfaceColor {
+                ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
             }
 
             Row {
@@ -311,6 +350,9 @@ Window {
                     text: i18n("Clear all")
                     color: stormHover.hovered ? Style.linkColor : Style.foreground
                     font: Style.popupFont("title", -1)
+                    Behavior on color {
+                        ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    }
                 }
             }
         }

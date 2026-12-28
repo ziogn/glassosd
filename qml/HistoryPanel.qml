@@ -27,6 +27,15 @@ Window {
     property real dragWidth: -1
     readonly property real panelWidth: dragWidth > 0 ? dragWidth : Style.historyWidth
 
+    /* The window stays mapped until the close fade has finished running.
+       panelWanted is the logical open state; visible also covers closing. */
+    readonly property bool panelWanted: Modules.notificationCentre && HistoryModel.panelOpen
+    property bool closing: false
+    /* 0 = closed, 1 = open. Drives opacity and the content rise. */
+    property real reveal: panelWanted ? 1 : 0
+    /* 0 = notification list, 1 = configuration view. */
+    property real pageProgress: 0
+
     function commitPanelWidth(configWidth) {
         if (!NotifyConfig.setValue("NotifyWidth", configWidth)) {
             dragWidth = -1
@@ -38,7 +47,53 @@ Window {
 
     flags: Qt.FramelessWindowHint
     color: "transparent"
-    visible: Modules.notificationCentre && HistoryModel.panelOpen
+    visible: panelWanted || closing || reveal > 0.001
+
+    Behavior on reveal {
+        NumberAnimation {
+            duration: win.panelWanted ? Math.max(0, Style.animIn) : Math.max(0, Style.animOut)
+            easing.type: win.panelWanted ? Easing.OutCubic : Easing.InCubic
+        }
+    }
+    Behavior on pageProgress {
+        NumberAnimation {
+            duration: win.configOpen ? Math.max(0, Style.animIn) : Math.max(0, Style.animOut)
+            easing.type: win.configOpen ? Easing.OutCubic : Easing.InCubic
+        }
+    }
+
+    /* Runs at the end of the close fade. Resetting the configuration view
+       here, rather than immediately when panelOpen drops, lets an open
+       configuration page fade out with the panel instead of snapping back
+       to the notification list first. */
+    Timer {
+        id: closeTimer
+        interval: Style.animOut > 0 ? Math.max(0, Style.animOut) + 16 : 0
+        repeat: false
+        onTriggered: {
+            win.closing = false
+            win.configOpen = false
+        }
+    }
+
+    function syncActivity() {
+        Surface.setKeyboardFocus(win, win.panelWanted)
+        SystemControls.setPolling(win.panelWanted)
+        ButtonsModel.setPolling(win.panelWanted)
+    }
+
+    onPanelWantedChanged: {
+        if (win.panelWanted) {
+            win.closing = false
+            closeTimer.stop()
+        } else {
+            win.closing = true
+            closeTimer.restart()
+        }
+        win.reveal = win.panelWanted ? 1 : 0
+        win.syncActivity()
+    }
+    onConfigOpenChanged: win.pageProgress = win.configOpen ? 1 : 0
 
     Component.onCompleted: {
         /* Anchored on all four sides so the surface covers the screen: the
@@ -52,7 +107,8 @@ Window {
         Surface.initLayerShell(win, "glassosd-history", 1 | 2 | 4 | 8,
                                0, 0, 0, 0, false, 0)
         Surface.setOutput(win, Appearance.centreOutput)
-        ButtonsModel.setPolling(visible)
+        ButtonsModel.setPolling(win.panelWanted)
+        win.syncHistoryMirror()
     }
 
     /* Re-applied on a config change rather than read once, so
@@ -69,13 +125,127 @@ Window {
     Connections {
         target: HistoryModel
         function onPanelOpenChanged() {
-            win.configOpen = false
             if (HistoryModel.panelOpen) {
+                win.configOpen = false
                 NotifyConfig.reload()
                 ThemeConfig.reload()
                 FontConfig.reload()
             }
         }
+        function onChanged() { win.syncHistoryMirror() }
+    }
+
+    /* HistoryModel reports every rebuild as a model reset, so delegate
+       transitions on the view never fire for a removal, a clear or a search.
+       This QML-side mirror turns each snapshot into the smallest set of
+       insert/remove/move operations a ListModel supports, which is what lets
+       the ListView animate those changes. Role numbers mirror
+       HistoryModel::Roles in src/historymodel.h. */
+    ListModel { id: historyMirror }
+
+    readonly property var historyRoles: ({
+        histId: 257,
+        appName: 258,
+        summary: 259,
+        body: 260,
+        iconSource: 261,
+        urgency: 262,
+        when: 263,
+        isHeader: 264,
+        groupKey: 265,
+        groupCount: 266,
+        collapsed: 267,
+        headerIcon: 268,
+        repeatCount: 269
+    })
+    /* Header rows leave entry-only roles undefined, and a ListModel insert
+       rejects undefined members (and drops the role). Defaults keep every
+       mirror row fully typed. */
+    readonly property var historyRoleDefaults: ({
+        histId: 0,
+        appName: "",
+        summary: "",
+        body: "",
+        iconSource: "",
+        urgency: 0,
+        when: "",
+        isHeader: false,
+        groupKey: "",
+        groupCount: 0,
+        collapsed: false,
+        headerIcon: "",
+        repeatCount: 1
+    })
+
+    function historyRow(row) {
+        const roles = win.historyRoles
+        const defaults = win.historyRoleDefaults
+        const index = HistoryModel.index(row, 0)
+        const entry = {}
+        for (const name in roles) {
+            const value = HistoryModel.data(index, roles[name])
+            entry[name] = value === undefined || value === null ? defaults[name] : value
+        }
+        return entry
+    }
+
+    function historyKey(row) {
+        return row.isHeader ? "h:" + row.groupKey : "e:" + row.histId
+    }
+
+    function historyRowEquals(a, b) {
+        for (const name in win.historyRoles) {
+            if (a[name] !== b[name])
+                return false
+        }
+        return true
+    }
+
+    function syncHistoryMirror() {
+        const rows = []
+        const count = HistoryModel.rowCount()
+        for (let i = 0; i < count; ++i)
+            rows.push(win.historyRow(i))
+
+        const wanted = {}
+        for (let i = 0; i < rows.length; ++i)
+            wanted[win.historyKey(rows[i])] = true
+
+        /* Drop what is gone, from the end so the rows left behind keep
+           their positions and are not displaced for no reason. */
+        for (let i = historyMirror.count - 1; i >= 0; --i) {
+            const current = historyMirror.get(i)
+            if (!wanted[win.historyKey(current)])
+                historyMirror.remove(i)
+        }
+
+        /* Then put the rest in target order: update in place, move existing
+           rows, or insert newly arrived ones. */
+        for (let i = 0; i < rows.length; ++i) {
+            const key = win.historyKey(rows[i])
+            if (i < historyMirror.count
+                    && win.historyKey(historyMirror.get(i)) === key) {
+                if (!win.historyRowEquals(historyMirror.get(i), rows[i]))
+                    historyMirror.set(i, rows[i])
+                continue
+            }
+            let found = -1
+            for (let j = i + 1; j < historyMirror.count; ++j) {
+                if (win.historyKey(historyMirror.get(j)) === key) {
+                    found = j
+                    break
+                }
+            }
+            if (found >= 0) {
+                historyMirror.move(found, i, 1)
+                historyMirror.set(i, rows[i])
+            } else {
+                historyMirror.insert(i, rows[i])
+            }
+        }
+
+        while (historyMirror.count > rows.length)
+            historyMirror.remove(historyMirror.count - 1)
     }
 
     /* One row of the per-app settings panel: what the switch does, then why
@@ -136,7 +306,7 @@ Window {
     }
 
     onVisibleChanged: {
-        Surface.setKeyboardFocus(win, visible)
+        win.syncActivity()
         /* wpctl and brightnessctl are only queried while the centre is open;
            polling them for a panel nobody is looking at is waste.
 
@@ -144,15 +314,14 @@ Window {
            visible, so the earlier version — bound to the panel's own visible
            — never fired at all, and the volume and brightness sliders never
            moved when the keys were pressed. */
-        SystemControls.setPolling(visible)
         /* Same rule for the quick-action grid: wifi/bluetooth/power
            profile queries must not run while the centre is closed, and the
            grid refreshes as soon as it opens. */
-        ButtonsModel.setPolling(visible)
     }
 
     MouseArea {
         anchors.fill: parent
+        enabled: win.panelWanted
         onClicked: HistoryModel.panelOpen = false
     }
 
@@ -169,6 +338,7 @@ Window {
         anchors.margins: Style.notifyMargin
         width: win.panelWidth
         visible: Style.backdropEnabled
+        opacity: win.reveal
         z: -1
 
         Canvas {
@@ -239,6 +409,8 @@ Window {
         surfaceColor: Style.panelGlass
         glass: true
         shadow: true
+        opacity: win.reveal
+        enabled: win.panelWanted
 
         Component.onCompleted: refreshBlur()
 
@@ -279,7 +451,12 @@ Window {
 
                 PanelButton {
                     Layout.alignment: Qt.AlignTop
-                    visible: HistoryModel.groupFilter !== ""
+                    visible: opacity > 0.001
+                    enabled: HistoryModel.groupFilter !== ""
+                    opacity: enabled ? 1 : 0
+                    Behavior on opacity {
+                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    }
                     label: i18n("Show all")
                     accented: true
                     onActivated: HistoryModel.clearFilter()
@@ -579,15 +756,28 @@ Window {
                        Every control writes a rule into glassosdrc, so the UI and
                        glassosdctl manipulate exactly the same mechanism. */
                     Rectangle {
+                        id: appSettingsCard
+                        readonly property bool shown: HistoryModel.groupFilter !== ""
+                            && HistoryModel.appSettingsVisible
+                        property real reveal: shown ? 1 : 0
+                        enabled: shown
                         Layout.fillWidth: true
                         /* Only when the gear asked for it. Drilling in to read
                            the rest of a group used to put a settings panel
                            above the entries you had come to read, every
                            time. */
-                        visible: HistoryModel.groupFilter !== "" && HistoryModel.appSettingsVisible
-                        Layout.preferredHeight: visible ? appSettingsCol.implicitHeight + 20 : 0
+                        visible: reveal > 0.001
+                        opacity: reveal
+                        Layout.preferredHeight: (appSettingsCol.implicitHeight + 20) * reveal
                         radius: Style.settingsRadius >= 0 ? Style.settingsRadius : 12
                         color: Style.entryCard
+                        clip: true
+                        Behavior on reveal {
+                            NumberAnimation {
+                                duration: shown ? Math.max(0, Style.animIn) : Math.max(0, Style.animOut)
+                                easing.type: Easing.OutCubic
+                            }
+                        }
 
 
                         ColumnLayout {
@@ -726,7 +916,32 @@ Window {
                         Layout.fillHeight: true
                         clip: true
                         spacing: 6
-                        model: HistoryModel
+                        model: historyMirror
+
+                        add: Transition {
+                            ParallelAnimation {
+                                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Math.max(0, Style.animIn); easing.type: Easing.OutCubic }
+                                NumberAnimation { property: "scale"; from: 0.985; to: 1; duration: Math.max(0, Style.animIn); easing.type: Easing.OutCubic }
+                            }
+                        }
+                        remove: Transition {
+                            ParallelAnimation {
+                                NumberAnimation { property: "opacity"; to: 0; duration: Math.max(0, Style.animOut); easing.type: Easing.InCubic }
+                                NumberAnimation { property: "scale"; to: 0.985; duration: Math.max(0, Style.animOut); easing.type: Easing.InCubic }
+                            }
+                        }
+                        displaced: Transition {
+                            NumberAnimation { property: "y"; duration: Math.max(0, Style.animOut); easing.type: Easing.OutCubic }
+                        }
+                        addDisplaced: Transition {
+                            NumberAnimation { property: "y"; duration: Math.max(0, Style.animIn); easing.type: Easing.OutCubic }
+                        }
+                        move: Transition {
+                            NumberAnimation { property: "y"; duration: Math.max(0, Style.animOut); easing.type: Easing.OutCubic }
+                        }
+                        moveDisplaced: Transition {
+                            NumberAnimation { property: "y"; duration: Math.max(0, Style.animOut); easing.type: Easing.OutCubic }
+                        }
 
                         /* A list in a desktop panel, not a page on a phone: running
                            off the end and springing back reads as the list refusing
@@ -1069,7 +1284,15 @@ Window {
 
                     Text {
                         Layout.fillWidth: true
-                        visible: list.count === 0
+                        visible: opacity > 0.001
+                        opacity: list.count === 0 ? 1 : 0
+                        transform: Translate { y: (1 - opacity) * 4 }
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: list.count === 0 ? Math.max(0, Style.animIn) : Math.max(0, Style.animOut)
+                                easing.type: Easing.OutCubic
+                            }
+                        }
                         text: HistoryModel.groupFilter !== "" ? i18n("Nothing from this app") : i18n("No notifications")
                         color: Style.foregroundDim
                         font: Style.panelFont("body", -1)
@@ -1124,7 +1347,13 @@ Window {
             anchors.fill: parent
             anchors.margins: Style.padding
             spacing: 10
-            visible: !win.configOpen
+            visible: win.pageProgress < 1
+            opacity: 1 - win.pageProgress
+            enabled: !win.configOpen
+            transform: Translate {
+                x: -win.pageProgress * 16
+                y: (1 - win.reveal) * Style.animRise
+            }
 
             /* Order and membership both come from the config. A name the
                build does not know is dropped by Appearance::reload with a
@@ -1151,7 +1380,13 @@ Window {
         NotifyConfigView {
             anchors.fill: parent
             anchors.margins: Style.padding
-            visible: win.configOpen
+            visible: win.pageProgress > 0
+            opacity: win.pageProgress
+            enabled: win.configOpen
+            transform: Translate {
+                x: (1 - win.pageProgress) * 16
+                y: (1 - win.reveal) * Style.animRise
+            }
             onBackRequested: win.configOpen = false
         }
 

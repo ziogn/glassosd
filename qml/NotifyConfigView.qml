@@ -161,6 +161,12 @@ Item {
         bodySpacingError = ""
     }
 
+    onCategoryIndexChanged: view.playContentSwitch(0)
+    onSelectedAppChanged: {
+        if (view.appsCategory)
+            view.playContentSwitch(view.selectedApp !== "" ? 16 : -16)
+    }
+
     readonly property string errorText: {
         const parts = []
         if (NotifyConfig.error !== "")
@@ -564,6 +570,8 @@ Item {
                                         : (optionHover.containsMouse ? Style.controlFillHover : "transparent")
                         border.color: selected ? Style.focusColor : Style.controlEdge
                         border.width: 1
+                        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                        Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                         Rectangle {
                             id: radio
@@ -576,6 +584,7 @@ Item {
                             color: "transparent"
                             border.color: option.selected ? Style.focusColor : Style.foregroundDim
                             border.width: 1.5
+                            Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                             Rectangle {
                                 anchors.centerIn: parent
@@ -583,7 +592,11 @@ Item {
                                 height: width
                                 radius: width / 2
                                 color: Style.accent
-                                visible: option.selected
+                                visible: opacity > 0.001
+                                opacity: option.selected ? 1 : 0
+                                scale: option.selected ? 1 : 0.5
+                                Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                             }
                         }
 
@@ -611,12 +624,24 @@ Item {
             }
 
             Text {
+                readonly property bool shown: row.errorText !== ""
+                property real reveal: shown ? 1 : 0
                 Layout.fillWidth: true
-                visible: row.errorText !== ""
+                visible: shown || reveal > 0.001
+                opacity: reveal
+                Layout.preferredHeight: implicitHeight * reveal
+                clip: true
                 text: row.errorText
                 color: Style.critical
                 font: Style.panelFont("body", -3)
                 wrapMode: Text.WordWrap
+                Behavior on reveal {
+                    NumberAnimation {
+                        duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                         : Math.max(0, Math.min(180, Style.animOut))
+                        easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                    }
+                }
             }
         }
     }
@@ -871,12 +896,24 @@ Item {
             }
 
             Text {
+                readonly property bool shown: field.errorText !== ""
+                property real reveal: shown ? 1 : 0
                 Layout.fillWidth: true
-                visible: field.errorText !== ""
+                visible: shown || reveal > 0.001
+                opacity: reveal
+                Layout.preferredHeight: implicitHeight * reveal
+                clip: true
                 text: field.errorText
                 color: Style.critical
                 font: Style.panelFont("body", -3)
                 wrapMode: Text.WordWrap
+                Behavior on reveal {
+                    NumberAnimation {
+                        duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                         : Math.max(0, Math.min(180, Style.animOut))
+                        easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                    }
+                }
             }
         }
     }
@@ -1082,9 +1119,10 @@ Item {
 
         function clearFallbacks() {
             const count = editor.fallbacks.length
-            for (let i = count - 1; i >= 0; --i) {
-                if (!FontConfig.removeFallbackFont(editor.region, editor.role, i))
-                    break
+            for (let i = 0; i < count; ++i) {
+                const item = fallbackRepeater.itemAt(i)
+                if (item)
+                    item.beginRemoval()
             }
         }
 
@@ -1171,12 +1209,24 @@ Item {
             }
 
             Text {
+                readonly property bool shown: editor.fallbacks.length === 0
+                property real reveal: shown ? 1 : 0
                 Layout.fillWidth: true
-                visible: editor.fallbacks.length === 0
+                visible: shown || reveal > 0.001
+                opacity: reveal
+                Layout.preferredHeight: implicitHeight * reveal
+                clip: true
                 text: i18n("No fallback fonts. Missing glyphs use the system default font.")
                 color: Style.foregroundDim
                 font: Style.panelFont("body", -3)
                 wrapMode: Text.WordWrap
+                Behavior on reveal {
+                    NumberAnimation {
+                        duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                         : Math.max(0, Math.min(180, Style.animOut))
+                        easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                    }
+                }
             }
 
             Column {
@@ -1186,19 +1236,55 @@ Item {
                 visible: editor.fallbacks.length > 0
 
                 Repeater {
+                    id: fallbackRepeater
                     model: editor.fallbacks
                     delegate: Rectangle {
                         id: fallbackRow
                         required property string modelData
                         required property int index
                         readonly property bool available: FontConfig.familyAvailable(modelData)
+                        property bool removing: false
+                        property real appear: 0
 
+                        function beginRemoval() {
+                            if (removing)
+                                return
+                            removing = true
+                            removeTimer.restart()
+                        }
+
+                        function removeRow() {
+                            const at = editor.fallbacks.indexOf(fallbackRow.modelData)
+                            if (at >= 0 && !FontConfig.removeFallbackFont(editor.region, editor.role, at)) {
+                                fallbackRow.removing = false
+                                fallbackRow.appear = 1
+                            }
+                        }
+
+                        Component.onCompleted: appear = 1
                         width: fallbackColumn.width
-                        height: Style.px(34)
+                        height: Style.px(34) * opacity
+                        visible: opacity > 0.001
+                        clip: true
+                        opacity: removing ? 0 : appear
+                        enabled: !removing
                         radius: Style.px(6)
                         color: Style.controlFill
                         border.color: Style.controlEdge
                         border.width: 1
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: fallbackRow.removing ? Math.max(0, Style.animOut)
+                                                              : Math.max(0, Style.animIn)
+                                easing.type: fallbackRow.removing ? Easing.InCubic : Easing.OutCubic
+                            }
+                        }
+
+                        Timer {
+                            id: removeTimer
+                            interval: Math.max(0, Style.animOut) + 16
+                            onTriggered: fallbackRow.removeRow()
+                        }
 
                         RowLayout {
                             anchors.fill: parent
@@ -1211,6 +1297,7 @@ Item {
                                 Layout.fillHeight: true
                                 radius: Style.px(4)
                                 color: dragArea.containsMouse ? Style.controlFillHover : "transparent"
+                                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -1222,6 +1309,7 @@ Item {
                                 MouseArea {
                                     id: dragArea
                                     anchors.fill: parent
+                                    enabled: !fallbackRow.removing
                                     hoverEnabled: true
                                     cursorShape: Qt.SizeVerCursor
                                     preventStealing: true
@@ -1283,21 +1371,22 @@ Item {
                             FontMiniButton {
                                 label: "↑"
                                 accessibleName: i18n("Move %1 up", fallbackRow.modelData)
-                                enabled: fallbackRow.index > 0
+                                enabled: !fallbackRow.removing && fallbackRow.index > 0
                                 onActivated: FontConfig.moveFallbackFont(editor.region, editor.role, fallbackRow.index, fallbackRow.index - 1)
                             }
 
                             FontMiniButton {
                                 label: "↓"
                                 accessibleName: i18n("Move %1 down", fallbackRow.modelData)
-                                enabled: fallbackRow.index < editor.fallbacks.length - 1
+                                enabled: !fallbackRow.removing && fallbackRow.index < editor.fallbacks.length - 1
                                 onActivated: FontConfig.moveFallbackFont(editor.region, editor.role, fallbackRow.index, fallbackRow.index + 1)
                             }
 
                             FontMiniButton {
                                 label: "×"
                                 accessibleName: i18n("Remove %1", fallbackRow.modelData)
-                                onActivated: FontConfig.removeFallbackFont(editor.region, editor.role, fallbackRow.index)
+                                enabled: !fallbackRow.removing
+                                onActivated: fallbackRow.beginRemoval()
                             }
                         }
                     }
@@ -1305,13 +1394,26 @@ Item {
             }
 
             Rectangle {
-                visible: editor.pickerTarget !== ""
+                id: pickerPanel
+                readonly property bool shown: editor.pickerTarget !== ""
+                property real reveal: shown ? 1 : 0
+                visible: shown || reveal > 0.001
+                enabled: shown
+                opacity: reveal
                 Layout.fillWidth: true
-                implicitHeight: pickerContent.implicitHeight + Style.px(12)
+                implicitHeight: (pickerContent.implicitHeight + Style.px(12)) * reveal
+                clip: true
                 radius: Style.px(8)
                 color: Style.hasInputTokens ? Style.inputBackground : Style.controlFill
                 border.color: Style.controlEdge
                 border.width: 1
+                transform: Translate { x: (1 - pickerPanel.reveal) * 24 }
+                Behavior on reveal {
+                    NumberAnimation {
+                        duration: shown ? Math.max(0, Style.animIn) : Math.max(0, Style.animOut)
+                        easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                    }
+                }
 
                 ColumnLayout {
                     id: pickerContent
@@ -1450,6 +1552,7 @@ Item {
                                 height: Style.px(30)
                                 color: fontRow.current ? Style.controlFillHover
                                        : (fontHover.containsMouse ? Style.controlFillHover : "transparent")
+                                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                 Text {
                                     anchors.left: parent.left
@@ -1530,6 +1633,55 @@ Item {
         }
     }
 
+    /* Fade and slide the settings column in when its content changes.
+       directionX is the horizontal offset (px) the new content starts from:
+       0 for a category switch, +16 when drilling into an app, -16 returning
+       to the list. */
+    function playContentSwitch(directionX) {
+        const duration = Math.max(0, Style.animIn)
+        if (duration <= 0) {
+            contentSwitch.stop()
+            settingsColumn.opacity = 1
+            settingsColumn.contentShift = 0
+            settingsColumn.contentShiftX = 0
+            return
+        }
+        const wasRunning = contentSwitch.running
+        contentSwitch.stop()
+        /* A rapid tab tap should not flash the pane empty: only the first
+           switch starts from zero, retargets continue from where they are. */
+        if (!wasRunning)
+            settingsColumn.opacity = 0
+        settingsColumn.contentShift = 8
+        settingsColumn.contentShiftX = directionX
+        contentSwitch.restart()
+    }
+
+    ParallelAnimation {
+        id: contentSwitch
+        NumberAnimation {
+            target: settingsColumn
+            property: "opacity"
+            to: 1
+            duration: Math.max(0, Style.animIn)
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: settingsColumn
+            property: "contentShift"
+            to: 0
+            duration: Math.max(0, Style.animIn)
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: settingsColumn
+            property: "contentShiftX"
+            to: 0
+            duration: Math.max(0, Style.animIn)
+            easing.type: Easing.OutCubic
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: Style.px(8)
@@ -1594,13 +1746,25 @@ Item {
         }
 
         Rectangle {
-            visible: view.errorText !== ""
+            id: errorBanner
+            readonly property bool shown: view.errorText !== ""
+            property real reveal: shown ? 1 : 0
+            visible: shown || reveal > 0.001
+            opacity: reveal
             Layout.fillWidth: true
-            implicitHeight: errorLabel.implicitHeight + Style.px(14)
+            Layout.preferredHeight: (errorLabel.implicitHeight + Style.px(14)) * reveal
+            clip: true
             radius: Style.px(8)
             color: Qt.rgba(Style.critical.r, Style.critical.g, Style.critical.b, 0.16)
             border.color: Qt.rgba(Style.critical.r, Style.critical.g, Style.critical.b, 0.5)
             border.width: 1
+            Behavior on reveal {
+                NumberAnimation {
+                    duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                     : Math.max(0, Math.min(180, Style.animOut))
+                    easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                }
+            }
 
             Text {
                 id: errorLabel
@@ -1641,13 +1805,19 @@ Item {
                         border.color: categoryButton.activeFocus ? Style.focusColor
                                       : (selected ? Style.controlEdge : "transparent")
                         border.width: categoryButton.activeFocus ? Style.focusWidth : 1
+                        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                        Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
                         activeFocusOnTab: true
                         Keys.onReturnPressed: view.selectCategory(categoryButton.index)
                         Keys.onEnterPressed: view.selectCategory(categoryButton.index)
                         Keys.onSpacePressed: view.selectCategory(categoryButton.index)
 
                         Rectangle {
-                            visible: categoryButton.selected
+                            visible: opacity > 0.001
+                            opacity: categoryButton.selected ? 1 : 0
+                            scale: categoryButton.selected ? 1 : 0.6
+                            Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                            Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                             anchors.left: parent.left
                             anchors.leftMargin: Style.px(4)
                             anchors.verticalCenter: parent.verticalCenter
@@ -1668,6 +1838,7 @@ Item {
                             color: categoryButton.selected ? Style.foreground : Style.foregroundDim
                             font: Style.panelFont("body", -2)
                             wrapMode: Text.WordWrap
+                            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
                         }
 
                         MouseArea {
@@ -1740,10 +1911,16 @@ Item {
 
                         Column {
                             id: settingsColumn
+                            property real contentShift: 0
+                            property real contentShiftX: 0
                             width: flick.width - Style.px(5)
                             /* Elevated cards need room for their shadow to
                                read instead of being covered by the next row. */
                             spacing: Style.cardShadowEnabled ? Style.px(24) : Style.px(8)
+                            transform: Translate {
+                                x: settingsColumn.contentShiftX
+                                y: settingsColumn.contentShift
+                            }
 
                             Repeater {
                                 model: view.currentItems
@@ -1808,6 +1985,8 @@ Item {
                                                             : (schemeHover.containsMouse ? Style.controlFillHover : "transparent")
                                             border.color: selected ? Style.accent : Style.controlEdge
                                             border.width: 1
+                                            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                            Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                             Rectangle {
                                                 id: schemeRadio
@@ -1820,6 +1999,7 @@ Item {
                                                 color: "transparent"
                                                 border.color: schemeOption.selected ? Style.accent : Style.foregroundDim
                                                 border.width: 1.5
+                                                Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                                 Rectangle {
                                                     anchors.centerIn: parent
@@ -1827,7 +2007,11 @@ Item {
                                                     height: width
                                                     radius: width / 2
                                                     color: Style.accent
-                                                    visible: schemeOption.selected
+                                                    visible: opacity > 0.001
+                                                    opacity: schemeOption.selected ? 1 : 0
+                                                    scale: schemeOption.selected ? 1 : 0.5
+                                                    Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                                    Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                                                 }
                                             }
 
@@ -1910,13 +2094,24 @@ Item {
                                     }
 
                                     Rectangle {
-                                        visible: !view.currentThemeListed
+                                        readonly property bool shown: !view.currentThemeListed
+                                        property real reveal: shown ? 1 : 0
+                                        visible: shown || reveal > 0.001
+                                        opacity: reveal
                                         Layout.fillWidth: true
-                                        implicitHeight: missingThemeLabel.implicitHeight + Style.px(12)
+                                        Layout.preferredHeight: (missingThemeLabel.implicitHeight + Style.px(12)) * reveal
+                                        clip: true
                                         radius: Style.px(8)
                                         color: Qt.rgba(Style.critical.r, Style.critical.g, Style.critical.b, 0.14)
                                         border.color: Qt.rgba(Style.critical.r, Style.critical.g, Style.critical.b, 0.45)
                                         border.width: 1
+                                        Behavior on reveal {
+                                            NumberAnimation {
+                                                duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                                                 : Math.max(0, Math.min(180, Style.animOut))
+                                                easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                                            }
+                                        }
 
                                         Text {
                                             id: missingThemeLabel
@@ -1946,6 +2141,8 @@ Item {
                                                             : (themeHover.containsMouse ? Style.controlFillHover : "transparent")
                                             border.color: selected ? Style.accent : Style.controlEdge
                                             border.width: 1
+                                            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                            Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                             Rectangle {
                                                 id: themeRadio
@@ -1958,6 +2155,7 @@ Item {
                                                 color: "transparent"
                                                 border.color: themeOption.selected ? Style.accent : Style.foregroundDim
                                                 border.width: 1.5
+                                                Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                                 Rectangle {
                                                     anchors.centerIn: parent
@@ -1965,7 +2163,11 @@ Item {
                                                     height: width
                                                     radius: width / 2
                                                     color: Style.accent
-                                                    visible: themeOption.selected
+                                                    visible: opacity > 0.001
+                                                    opacity: themeOption.selected ? 1 : 0
+                                                    scale: themeOption.selected ? 1 : 0.5
+                                                    Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                                    Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                                                 }
                                             }
 
@@ -2089,6 +2291,7 @@ Item {
                                                 border.width: selected ? 2 : 1
                                                 scale: swatchHover.containsMouse ? 1.08 : 1.0
                                                 Behavior on scale { NumberAnimation { duration: 90 } }
+                                                Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                                 MouseArea {
                                                     id: swatchHover
@@ -2133,12 +2336,24 @@ Item {
                                     }
 
                                     Text {
+                                        readonly property bool shown: accentField.errorText !== ""
+                                        property real reveal: shown ? 1 : 0
                                         Layout.fillWidth: true
-                                        visible: accentField.errorText !== ""
+                                        visible: shown || reveal > 0.001
+                                        opacity: reveal
+                                        Layout.preferredHeight: implicitHeight * reveal
+                                        clip: true
                                         text: accentField.errorText
                                         color: Style.critical
                                         font: Style.panelFont("body", -3)
                                         wrapMode: Text.WordWrap
+                                        Behavior on reveal {
+                                            NumberAnimation {
+                                                duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                                                 : Math.max(0, Math.min(180, Style.animOut))
+                                                easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                                            }
+                                        }
                                     }
 
                                     Text {
@@ -2191,13 +2406,24 @@ Item {
                                     }
 
                                     Rectangle {
-                                        visible: !ThemeConfig.styleEditable
+                                        readonly property bool shown: !ThemeConfig.styleEditable
+                                        property real reveal: shown ? 1 : 0
+                                        visible: shown || reveal > 0.001
+                                        opacity: reveal
                                         Layout.fillWidth: true
-                                        implicitHeight: styleMessageLabel.implicitHeight + Style.px(12)
+                                        Layout.preferredHeight: (styleMessageLabel.implicitHeight + Style.px(12)) * reveal
+                                        clip: true
                                         radius: Style.px(8)
                                         color: Qt.rgba(Style.critical.r, Style.critical.g, Style.critical.b, 0.14)
                                         border.color: Qt.rgba(Style.critical.r, Style.critical.g, Style.critical.b, 0.45)
                                         border.width: 1
+                                        Behavior on reveal {
+                                            NumberAnimation {
+                                                duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                                                 : Math.max(0, Math.min(180, Style.animOut))
+                                                easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                                            }
+                                        }
 
                                         Text {
                                             id: styleMessageLabel
@@ -2548,21 +2774,45 @@ Item {
                                         }
 
                                         Text {
+                                            readonly property bool shown: view.titleSizeError !== ""
+                                            property real reveal: shown ? 1 : 0
                                             Layout.fillWidth: true
-                                            visible: view.titleSizeError !== ""
+                                            visible: shown || reveal > 0.001
+                                            opacity: reveal
+                                            Layout.preferredHeight: implicitHeight * reveal
+                                            clip: true
                                             text: view.titleSizeError
                                             color: Style.critical
                                             font: Style.panelFont("body", -3)
                                             wrapMode: Text.WordWrap
+                                            Behavior on reveal {
+                                                NumberAnimation {
+                                                    duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                                                     : Math.max(0, Math.min(180, Style.animOut))
+                                                    easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                                                }
+                                            }
                                         }
 
                                         Text {
+                                            readonly property bool shown: view.titleSpacingError !== ""
+                                            property real reveal: shown ? 1 : 0
                                             Layout.fillWidth: true
-                                            visible: view.titleSpacingError !== ""
+                                            visible: shown || reveal > 0.001
+                                            opacity: reveal
+                                            Layout.preferredHeight: implicitHeight * reveal
+                                            clip: true
                                             text: view.titleSpacingError
                                             color: Style.critical
                                             font: Style.panelFont("body", -3)
                                             wrapMode: Text.WordWrap
+                                            Behavior on reveal {
+                                                NumberAnimation {
+                                                    duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                                                     : Math.max(0, Math.min(180, Style.animOut))
+                                                    easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                                                }
+                                            }
                                         }
 
                                         Rectangle {
@@ -2668,21 +2918,45 @@ Item {
                                         }
 
                                         Text {
+                                            readonly property bool shown: view.bodySizeError !== ""
+                                            property real reveal: shown ? 1 : 0
                                             Layout.fillWidth: true
-                                            visible: view.bodySizeError !== ""
+                                            visible: shown || reveal > 0.001
+                                            opacity: reveal
+                                            Layout.preferredHeight: implicitHeight * reveal
+                                            clip: true
                                             text: view.bodySizeError
                                             color: Style.critical
                                             font: Style.panelFont("body", -3)
                                             wrapMode: Text.WordWrap
+                                            Behavior on reveal {
+                                                NumberAnimation {
+                                                    duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                                                     : Math.max(0, Math.min(180, Style.animOut))
+                                                    easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                                                }
+                                            }
                                         }
 
                                         Text {
+                                            readonly property bool shown: view.bodySpacingError !== ""
+                                            property real reveal: shown ? 1 : 0
                                             Layout.fillWidth: true
-                                            visible: view.bodySpacingError !== ""
+                                            visible: shown || reveal > 0.001
+                                            opacity: reveal
+                                            Layout.preferredHeight: implicitHeight * reveal
+                                            clip: true
                                             text: view.bodySpacingError
                                             color: Style.critical
                                             font: Style.panelFont("body", -3)
                                             wrapMode: Text.WordWrap
+                                            Behavior on reveal {
+                                                NumberAnimation {
+                                                    duration: shown ? Math.max(0, Math.min(180, Style.animIn))
+                                                                     : Math.max(0, Math.min(180, Style.animOut))
+                                                    easing.type: shown ? Easing.OutCubic : Easing.InCubic
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2749,6 +3023,7 @@ Item {
                                             color: hovered ? Style.controlFillHover : Style.entryCard
                                             border.color: Style.entryCardEdge
                                             border.width: 1
+                                            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                             RowLayout {
                                                 id: appContent
@@ -2838,6 +3113,7 @@ Item {
                                             color: hovered ? Style.controlFillHover : Style.entryCard
                                             border.color: Style.entryCardEdge
                                             border.width: 1
+                                            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                             ColumnLayout {
                                                 id: serviceContent
