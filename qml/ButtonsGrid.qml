@@ -72,8 +72,16 @@ Item {
                             : (cell.active ? "transparent" : Style.controlEdge)
                 Keys.onSpacePressed: ButtonsModel.activate(cell.index)
                 Keys.onReturnPressed: ButtonsModel.activate(cell.index)
+                scale: area.pressed ? 0.97 : (area.containsMouse ? 1.02 : 1.0)
 
-                Behavior on color { ColorAnimation { duration: 120 } }
+                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: 80
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 /* Glyph and words together when there is room for both. A
                    one-cell button shows the glyph alone and keeps its name in
@@ -132,10 +140,15 @@ Item {
                 /* The tooltip is the only place the name survives once an icon
                    is set, so a grid of bare glyphs stays discoverable. */
                 Rectangle {
-                    visible: area.containsMouse && cell.tooltip !== "" && !cell.showsLabel
+                    id: tip
+                    readonly property bool shown: area.containsMouse && cell.tooltip !== ""
+                                                 && !cell.showsLabel
+                    visible: opacity > 0.001
+                    enabled: false
                     anchors.bottom: parent.top
-                    anchors.bottomMargin: Style.px(6)
+                    anchors.bottomMargin: Style.px(6) - (1 - opacity) * Style.px(5)
                     anchors.horizontalCenter: parent.horizontalCenter
+                    opacity: shown ? 1 : 0
                     width: tipText.implicitWidth + Style.px(14)
                     height: tipText.implicitHeight + Style.px(8)
                     radius: Style.px(6)
@@ -143,6 +156,12 @@ Item {
                     border.width: Style.edgeWidth
                     border.color: Style.controlEdge
                     z: 10
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Math.min(140, Math.max(0, tip.shown ? Style.animIn : Style.animOut))
+                            easing.type: Easing.OutCubic
+                        }
+                    }
 
                     Text {
                         id: tipText

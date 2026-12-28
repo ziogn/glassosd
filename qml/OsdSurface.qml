@@ -114,10 +114,16 @@ Window {
        start of the fade, and clearing it there left the pill fading out over
        a sharp backdrop for the whole exit. It goes once the pill is nearly
        gone (panel.onOpacityChanged). */
+    /* Content swaps in a 150 ms cross-fade, capped by the theme's motion.in
+       token; a token of 0 jumps straight to the final state. */
+    readonly property int contentSwapMs: Math.min(150, Math.max(0, Style.animIn))
+
     Connections {
         target: OsdModel
         function onChanged() {
             panel.syncShown()
+            glyphSlot.sync()
+            readout.sync()
             if (OsdModel.active) {
                 panel.blurCleared = false
                 panel.refreshBlur()
@@ -185,6 +191,7 @@ Window {
                what lets us own the icon set rather than depend on whichever
                on/off pairs a theme happens to ship. */
             Item {
+                id: iconSlot
                 Layout.preferredWidth: Style.chipSize
                 Layout.preferredHeight: Style.chipSize
                 Layout.alignment: Qt.AlignVCenter
@@ -192,6 +199,42 @@ Window {
                    drops the chip, for people who want the OSD to be only the
                    level. */
                 visible: OsdModel.iconName !== "" && Appearance.osdIcon
+
+                property string currentName: ""
+                property string previousName: ""
+                property real progress: 1
+
+                function sync() {
+                    const next = OsdModel.iconName
+                    if (next === currentName)
+                        return
+                    const old = currentName
+                    currentName = next
+                    if (old !== "" && win.contentSwapMs > 0) {
+                        previousName = old
+                        progress = 0
+                        glyphSwap.restart()
+                    } else {
+                        previousName = ""
+                        progress = 1
+                        glyphSwap.stop()
+                    }
+                }
+
+                Component.onCompleted: {
+                    currentName = OsdModel.iconName
+                    progress = 1
+                }
+
+                NumberAnimation {
+                    id: glyphSwap
+                    target: iconSlot
+                    property: "progress"
+                    from: 0
+                    to: 1
+                    duration: win.contentSwapMs
+                    easing.type: Easing.OutCubic
+                }
 
                 // Halo, only present when the lock is engaged
                 Rectangle {
@@ -216,41 +259,80 @@ Window {
                     Behavior on color { ColorAnimation { duration: 160 } }
                 }
 
-                Image {
-                    id: osdGlyph
+                /* Previous glyph, fading out under the current one. */
+                Item {
                     anchors.centerIn: parent
                     width: Style.iconSize
                     height: Style.iconSize
-                    source: Icons.source(OsdModel.iconName)
-                    /* The size it is drawn at, in logical pixels. Qt
-                       multiplies by the device pixel ratio itself —
-                       qquickimagebase.cpp requests sourcesize * devicePixelRatio
-                       — so this asks the SVG renderer for exactly the pixels
-                       the icon occupies and no more.
-
-                       It used to ask for three times that, on the reasoning
-                       that spare detail cannot hurt. It does: at a device
-                       ratio of 2 that is a 126px texture minified into ~37
-                       device pixels, and minification is the soft part. */
-                    sourceSize: Qt.size(Style.iconSize, Style.iconSize)
-                    smooth: true
-                    visible: !Icons.isMonochrome(OsdModel.iconName)
                     opacity: OsdModel.iconDimmed ? Style.iconDimmedOpacity : 1.0
                     Behavior on opacity { NumberAnimation { duration: 140 } }
+
+                    Image {
+                        id: previousGlyph
+                        anchors.fill: parent
+                        source: iconSlot.previousName !== "" ? Icons.source(iconSlot.previousName) : ""
+                        sourceSize: Qt.size(Style.iconSize, Style.iconSize)
+                        smooth: true
+                        visible: iconSlot.previousName !== ""
+                                 && !Icons.isMonochrome(iconSlot.previousName)
+                                 && iconSlot.progress < 0.999
+                        opacity: iconSlot.progress < 0.999 ? 1 - iconSlot.progress : 0
+                    }
+
+                    MultiEffect {
+                        anchors.fill: previousGlyph
+                        source: previousGlyph
+                        visible: iconSlot.previousName !== ""
+                                 && Icons.isMonochrome(iconSlot.previousName)
+                                 && iconSlot.progress < 0.999
+                        colorization: 1.0
+                        colorizationColor: OsdModel.iconAccent ? Style.osdIconColor
+                                                               : (Style.hasGraphicToken ? Style.graphic : Style.foreground)
+                        opacity: iconSlot.progress < 0.999 ? 1 - iconSlot.progress : 0
+                    }
                 }
 
-                /* Single-colour glyphs get tinted so they read on an accent
-                   chip in dark mode and a pale chip in light mode. Full-colour
-                   app icons are left as they are. See Icons.isMonochrome. */
-                MultiEffect {
-                    anchors.fill: osdGlyph
-                    source: osdGlyph
-                    visible: Icons.isMonochrome(OsdModel.iconName)
-                    colorization: 1.0
-                    colorizationColor: OsdModel.iconAccent ? Style.osdIconColor
-                                                           : (Style.hasGraphicToken ? Style.graphic : Style.foreground)
+                Item {
+                    anchors.centerIn: parent
+                    width: Style.iconSize
+                    height: Style.iconSize
                     opacity: OsdModel.iconDimmed ? Style.iconDimmedOpacity : 1.0
                     Behavior on opacity { NumberAnimation { duration: 140 } }
+
+                    Image {
+                        id: osdGlyph
+                        anchors.fill: parent
+                        source: Icons.source(iconSlot.currentName)
+                        /* The size it is drawn at, in logical pixels. Qt
+                           multiplies by the device pixel ratio itself —
+                           qquickimagebase.cpp requests sourcesize * devicePixelRatio
+                           — so this asks the SVG renderer for exactly the pixels
+                           the icon occupies and no more.
+
+                           It used to ask for three times that, on the reasoning
+                           that spare detail cannot hurt. It does: at a device
+                           ratio of 2 that is a 126px texture minified into ~37
+                           device pixels, and minification is the soft part. */
+                        sourceSize: Qt.size(Style.iconSize, Style.iconSize)
+                        smooth: true
+                        visible: !Icons.isMonochrome(iconSlot.currentName)
+                                 && iconSlot.progress > 0.001
+                        opacity: iconSlot.progress
+                    }
+
+                    /* Single-colour glyphs get tinted so they read on an accent
+                       chip in dark mode and a pale chip in light mode. Full-colour
+                       app icons are left as they are. See Icons.isMonochrome. */
+                    MultiEffect {
+                        anchors.fill: osdGlyph
+                        source: osdGlyph
+                        visible: Icons.isMonochrome(iconSlot.currentName)
+                                 && iconSlot.progress > 0.001
+                        colorization: 1.0
+                        colorizationColor: OsdModel.iconAccent ? Style.osdIconColor
+                                                               : (Style.hasGraphicToken ? Style.graphic : Style.foreground)
+                        opacity: iconSlot.progress
+                    }
                 }
             }
 
@@ -312,7 +394,9 @@ Window {
                 }
             }
 
-            Text {
+            Item {
+                id: readout
+
                 /* Never fillWidth while anything else can absorb the slack.
                    The bar is meant to have it; a filling Text is handed
                    whatever is left and elides itself instead of driving the
@@ -325,22 +409,100 @@ Window {
                    the text takes the slack and centres in it. */
                 readonly property bool aloneInThePill:
                     !OsdModel.showingProgress && !Appearance.osdIcon
+                readonly property int align: OsdModel.showingProgress ? Text.AlignRight
+                                             : aloneInThePill ? Text.AlignHCenter
+                                                              : Text.AlignLeft
                 Layout.fillWidth: aloneInThePill
                 Layout.rightMargin: OsdModel.showingProgress ? 4 : 0
                 Layout.alignment: Qt.AlignVCenter
-                horizontalAlignment: OsdModel.showingProgress ? Text.AlignRight
-                                   : aloneInThePill ? Text.AlignHCenter
-                                                    : Text.AlignLeft
-                text: OsdModel.showingProgress
-                      ? Math.round(OsdModel.value) + "%"
-                      : OsdModel.text
-                color: Style.hasOsdValueToken
-                       ? Style.osdValueColor
-                       : (OsdModel.showingProgress ? Style.foregroundDim : Style.foreground)
-                font: Style.popupFont("body", 0)
-                /* size.osdValue is retained in the theme parser for
-                   compatibility but no longer overrides the font config. */
-                elide: Text.ElideRight
+                implicitWidth: currentReadout.implicitWidth
+                implicitHeight: currentReadout.implicitHeight
+                clip: true
+
+                property string currentText: ""
+                property string previousText: ""
+                property string modeKey: ""
+                property real progress: 1
+
+                /* Percentage steps update their digits in place; only a change
+                   of OSD kind (percentage <-> lock text) cross-fades, so
+                   dragging a volume slider never flashes the label. */
+                function sync() {
+                    const next = OsdModel.showingProgress
+                                 ? Math.round(OsdModel.value) + "%"
+                                 : OsdModel.text
+                    const nextKey = OsdModel.showingProgress ? "progress" : ("text:" + OsdModel.text)
+                    if (next === currentText && nextKey === modeKey)
+                        return
+                    const old = currentText
+                    const oldKey = modeKey
+                    currentText = next
+                    modeKey = nextKey
+                    if (nextKey === oldKey) {
+                        previousText = ""
+                        progress = 1
+                        readoutSwap.stop()
+                        return
+                    }
+                    if (old !== "" && win.contentSwapMs > 0) {
+                        previousText = old
+                        progress = 0
+                        readoutSwap.restart()
+                    } else {
+                        previousText = ""
+                        progress = 1
+                        readoutSwap.stop()
+                    }
+                }
+
+                Component.onCompleted: {
+                    modeKey = OsdModel.showingProgress ? "progress" : ("text:" + OsdModel.text)
+                    currentText = OsdModel.showingProgress
+                                  ? Math.round(OsdModel.value) + "%"
+                                  : OsdModel.text
+                    progress = 1
+                }
+
+                NumberAnimation {
+                    id: readoutSwap
+                    target: readout
+                    property: "progress"
+                    from: 0
+                    to: 1
+                    duration: win.contentSwapMs
+                    easing.type: Easing.OutCubic
+                }
+
+                Text {
+                    anchors.fill: parent
+                    horizontalAlignment: readout.align
+                    verticalAlignment: Text.AlignVCenter
+                    text: readout.previousText
+                    visible: readout.previousText !== "" && readout.progress < 0.999
+                    opacity: readout.progress < 0.999 ? 1 - readout.progress : 0
+                    color: Style.hasOsdValueToken
+                           ? Style.osdValueColor
+                           : (OsdModel.showingProgress ? Style.foregroundDim : Style.foreground)
+                    font: Style.popupFont("body", 0)
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    id: currentReadout
+                    anchors.fill: parent
+                    horizontalAlignment: readout.align
+                    verticalAlignment: Text.AlignVCenter
+                    text: readout.currentText
+                    visible: readout.progress > 0.001
+                    opacity: readout.progress
+                    color: Style.hasOsdValueToken
+                           ? Style.osdValueColor
+                           : (OsdModel.showingProgress ? Style.foregroundDim : Style.foreground)
+                    font: Style.popupFont("body", 0)
+                    /* size.osdValue is retained in the theme parser for
+                       compatibility but no longer overrides the font config. */
+                    elide: Text.ElideRight
+                }
             }
         }
     }

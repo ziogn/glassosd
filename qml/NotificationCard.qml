@@ -51,6 +51,57 @@ Item {
        length of the animation after it has been closed. */
     property bool leaving: false
 
+    /* The blocks inside the body (more pill, progress bar, reply field,
+       actions) expand and collapse in place instead of snapping. They live in
+       a ColumnLayout, so their height changes every frame of the transition;
+       `card.deferResizeBlur` keeps those frames from rebuilding the window's
+       blur region, and the owner refreshes it once when the last one settles. */
+    property bool blocksReady: false
+
+    function animateBlock(block, wanted, initial) {
+        const was = block.shown
+        block.shown = wanted
+        if (initial) {
+            block.reveal = wanted ? 1 : 0
+            return
+        }
+        if (was === wanted && (wanted ? block.reveal >= 1 : block.reveal <= 0))
+            return
+        const anim = block.revealAnim
+        anim.stop()
+        const from = block.reveal
+        const to = wanted ? 1 : 0
+        const dur = wanted ? Math.min(180, Math.max(0, Style.animIn))
+                           : Math.min(180, Math.max(0, Style.animOut))
+        if (dur <= 0 || from === to) {
+            block.reveal = to
+            /* A stopped animation does not emit finished; clear any pending
+               blur deferral if this was the last transition in flight. */
+            card.blockAnimFinished()
+            return
+        }
+        card.deferResizeBlur = true
+        anim.duration = dur
+        anim.easing.type = wanted ? Easing.OutCubic : Easing.InCubic
+        anim.from = from
+        anim.to = to
+        anim.restart()
+    }
+    function blockAnimFinished() {
+        if (moreBlock.revealAnim.running || progressBlock.revealAnim.running
+                || replyBlock.revealAnim.running || actionsBlock.revealAnim.running)
+            return
+        if (!card.deferResizeBlur)
+            return
+        card.deferResizeBlur = false
+        card.refreshBlur()
+        for (let i = 0; i < sheets.count; ++i) {
+            const s = sheets.itemAt(i)
+            if (s)
+                s.refreshSheet()
+        }
+    }
+
     /* Swipe-to-dismiss. swipeRaw is how far the finger or pointer has moved;
        swipeX is how far the card is allowed to follow it.
 
@@ -101,7 +152,15 @@ Item {
        the change alone missed both — the card then never appeared at all. */
     readonly property bool windowReady: Window.window !== null && Window.window.exposed !== false
     onWindowReadyChanged: if (windowReady) startReveal()
-    Component.onCompleted: if (windowReady) startReveal()
+    Component.onCompleted: {
+        if (windowReady)
+            startReveal()
+        blocksReady = true
+        animateBlock(moreBlock, moreBlock.target, true)
+        animateBlock(progressBlock, progressBlock.target, true)
+        animateBlock(replyBlock, replyBlock.target, true)
+        animateBlock(actionsBlock, actionsBlock.target, true)
+    }
     /* The exit curve is set here, before reveal moves, rather than bound to
        `leaving`. Bound, nothing guaranteed the binding re-evaluated before
        this handler ran, and it did not: frame-by-frame capture showed the
@@ -333,10 +392,25 @@ Item {
        z order, which is what they always wanted to be. */
     Repeater {
         id: sheets
-        model: root.stackDepth
+        /* A fixed model keeps a sheet alive long enough to fade out when the
+           group shrinks; sheets beyond the current depth stay hidden. */
+        model: Style.stackMaxDepth
         delegate: Rectangle {
             id: sheetRect
             required property int index
+
+            property bool active: index < root.stackDepth
+            property real reveal: active ? 1 : 0
+            visible: reveal > 0.001
+            opacity: reveal
+            Behavior on reveal {
+                NumberAnimation {
+                    duration: sheetRect.active ? Math.min(180, Math.max(0, Style.animIn))
+                                               : Math.min(180, Math.max(0, Style.animOut))
+                    easing.type: sheetRect.active ? Easing.OutCubic : Easing.InCubic
+                }
+            }
+            transform: Translate { y: (1 - sheetRect.reveal) * Style.animRise }
 
             z: -1 - index
             anchors.horizontalCenter: parent.horizontalCenter
@@ -371,14 +445,19 @@ Item {
             function refreshSheet() {
                 if (!Window.window)
                     return
+                if (!visible) {
+                    Surface.clearPanelRegion(Window.window, sheetRect)
+                    return
+                }
                 const p = mapToItem(null, 0, 0)
                 const r = Qt.rect(p.x, p.y, width, height)
                 Surface.setPanelRegion(Window.window, sheetRect, r, radius)
             }
             Component.onCompleted: refreshSheet()
+            onVisibleChanged: refreshSheet()
             onYChanged: refreshSheet()
             onWidthChanged: refreshSheet()
-            onHeightChanged: refreshSheet()
+            onHeightChanged: if (!card.deferResizeBlur) refreshSheet()
             Component.onDestruction: if (Window.window) Surface.clearPanelRegion(Window.window, sheetRect)
 
             /* No seam. With a single sheet the only boundary that matters is
@@ -653,8 +732,17 @@ Item {
                beyond what is shown" was previously two different shapes
                depending on which mechanism produced it. */
             Rectangle {
-                Layout.topMargin: 6
-                visible: root.entry.groupCount > 1
+                id: moreBlock
+                property bool target: root.entry.groupCount > 1
+                property bool shown: false
+                property real reveal: 0
+                property var revealAnim: moreAnim
+                onTargetChanged: if (root.blocksReady) root.animateBlock(moreBlock, target, false)
+                Layout.topMargin: 6 * reveal
+                Layout.preferredHeight: visible ? implicitHeight * reveal : 0
+                visible: shown || reveal > 0.001
+                clip: true
+                opacity: reveal
                 implicitWidth: moreLine.implicitWidth + 22
                 implicitHeight: moreLine.implicitHeight + 10
                 radius: height / 2
@@ -662,6 +750,12 @@ Item {
                 border.color: Style.controlEdge
                 border.width: 1
                 Behavior on color { ColorAnimation { duration: 110 } }
+                NumberAnimation {
+                    id: moreAnim
+                    target: moreBlock
+                    property: "reveal"
+                    onFinished: root.blockAnimFinished()
+                }
 
                 Text {
                     id: moreLine
@@ -687,12 +781,27 @@ Item {
             /* "value" hint rendered as a bar — what a file transfer or an
                app-driven volume change actually wants to show. */
             Rectangle {
+                id: progressBlock
+                property bool target: root.entry.progress >= 0
+                property bool shown: false
+                property real reveal: 0
+                property var revealAnim: progressAnim
+                onTargetChanged: if (root.blocksReady) root.animateBlock(progressBlock, target, false)
                 Layout.fillWidth: true
-                Layout.topMargin: 8
-                Layout.preferredHeight: 5
-                visible: root.entry.progress >= 0
+                Layout.topMargin: 8 * reveal
+                Layout.preferredHeight: visible ? implicitHeight * reveal : 0
+                implicitHeight: 5
+                visible: shown || reveal > 0.001
+                clip: true
+                opacity: reveal
                 radius: height / 2
                 color: Style.trackColor
+                NumberAnimation {
+                    id: progressAnim
+                    target: progressBlock
+                    property: "reveal"
+                    onFinished: root.blockAnimFinished()
+                }
 
                 Rectangle {
                     height: parent.height
@@ -704,111 +813,155 @@ Item {
             }
 
             // ---- inline reply (KDE extension, sender-driven) -------------
-            RowLayout {
+            Item {
+                id: replyBlock
+                property bool target: root.entry.inlineReply === true
+                property bool shown: false
+                property real reveal: 0
+                property var revealAnim: replyAnim
+                onTargetChanged: if (root.blocksReady) root.animateBlock(replyBlock, target, false)
                 Layout.fillWidth: true
-                Layout.topMargin: 8
-                spacing: 6
-                visible: root.entry.inlineReply === true
+                Layout.topMargin: 8 * reveal
+                Layout.preferredHeight: visible ? replyContent.implicitHeight * reveal : 0
+                visible: shown || reveal > 0.001
+                clip: true
+                opacity: reveal
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 32
-                    radius: 9
-                    color: Style.hasInputTokens ? Style.inputBackground : Qt.rgba(1, 1, 1, 0.08)
-                    border.color: replyInput.activeFocus ? Style.focusColor
-                                : (Style.hasInputTokens ? Style.inputEdge : Qt.rgba(1, 1, 1, 0.12))
-                    border.width: replyInput.activeFocus ? Style.focusWidth : 1
+                RowLayout {
+                    id: replyContent
+                    width: parent.width
+                    height: implicitHeight
+                    spacing: 6
 
-                    Text {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        verticalAlignment: Text.AlignVCenter
-                        visible: replyInput.text === "" && !replyInput.activeFocus
-                        text: root.entry.replyPlaceholder
-                        color: Style.foregroundDim
-                        font: Style.popupFont("body", -1)
-                    }
-
-                    TextInput {
-                        id: replyInput
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        verticalAlignment: Text.AlignVCenter
-                        color: Style.foreground
-                        font: Style.popupFont("body", -1)
-                        selectByMouse: true
-                        clip: true
-                        onAccepted: root.replySent(text)
-                    }
-                }
-
-                Rectangle {
-                    Layout.preferredWidth: sendLabel.implicitWidth + 22
-                    Layout.preferredHeight: 32
-                    radius: Style.buttonRadius >= 0 ? Style.buttonRadius : 9
-                    color: replyInput.text !== ""
-                           ? (sendHover.containsMouse ? Qt.lighter(Style.accent, 1.15) : Style.accent)
-                           : Qt.rgba(1, 1, 1, 0.08)
-                    Behavior on color { ColorAnimation { duration: 100 } }
-
-                    Text {
-                        id: sendLabel
-                        anchors.centerIn: parent
-                        text: root.entry.replySubmitText
-                        color: replyInput.text !== "" ? Style.onAccent : Style.foregroundDim
-                        font: Style.popupFont("body", -1)
-                    }
-
-                    MouseArea {
-                        id: sendHover
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onClicked: if (replyInput.text !== "") root.replySent(replyInput.text)
-                    }
-                }
-            }
-
-            // ---- segmented actions --------------------------------------
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.topMargin: 8
-                spacing: 1
-                visible: root.entry.actions.length > 0
-
-                Repeater {
-                    model: root.entry.actions
-                    delegate: Rectangle {
-                        required property var modelData
-                        required property int index
+                    Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 30
-                        color: actHover.pressed ? Style.controlFillActive
-                             : actHover.containsMouse ? Style.controlFillHover
-                                                      : Style.controlFill
-                        Behavior on color { ColorAnimation { duration: 100 } }
-
-                        // Square off the inner edges so the row reads as one
-                        // segmented control rather than separate buttons.
-                        topLeftRadius: index === 0 ? 9 : 0
-                        bottomLeftRadius: index === 0 ? 9 : 0
-                        topRightRadius: index === root.entry.actions.length - 1 ? 9 : 0
-                        bottomRightRadius: index === root.entry.actions.length - 1 ? 9 : 0
+                        Layout.preferredHeight: 32
+                        radius: 9
+                        color: Style.hasInputTokens ? Style.inputBackground : Qt.rgba(1, 1, 1, 0.08)
+                        border.color: replyInput.activeFocus ? Style.focusColor
+                                    : (Style.hasInputTokens ? Style.inputEdge : Qt.rgba(1, 1, 1, 0.12))
+                        border.width: replyInput.activeFocus ? Style.focusWidth : 1
 
                         Text {
-                            anchors.centerIn: parent
-                            text: modelData.label
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            verticalAlignment: Text.AlignVCenter
+                            visible: replyInput.text === "" && !replyInput.activeFocus
+                            text: root.entry.replyPlaceholder
+                            color: Style.foregroundDim
+                            font: Style.popupFont("body", -1)
+                        }
+
+                        TextInput {
+                            id: replyInput
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            verticalAlignment: Text.AlignVCenter
                             color: Style.foreground
+                            font: Style.popupFont("body", -1)
+                            selectByMouse: true
+                            clip: true
+                            onAccepted: root.replySent(text)
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: sendLabel.implicitWidth + 22
+                        Layout.preferredHeight: 32
+                        radius: Style.buttonRadius >= 0 ? Style.buttonRadius : 9
+                        color: replyInput.text !== ""
+                               ? (sendHover.containsMouse ? Qt.lighter(Style.accent, 1.15) : Style.accent)
+                               : Qt.rgba(1, 1, 1, 0.08)
+                        Behavior on color { ColorAnimation { duration: 100 } }
+
+                        Text {
+                            id: sendLabel
+                            anchors.centerIn: parent
+                            text: root.entry.replySubmitText
+                            color: replyInput.text !== "" ? Style.onAccent : Style.foregroundDim
                             font: Style.popupFont("body", -1)
                         }
 
                         MouseArea {
-                            id: actHover
+                            id: sendHover
                             anchors.fill: parent
                             hoverEnabled: true
-                            onClicked: root.actionTriggered(modelData.key)
+                            onClicked: if (replyInput.text !== "") root.replySent(replyInput.text)
                         }
                     }
+                }
+
+                NumberAnimation {
+                    id: replyAnim
+                    target: replyBlock
+                    property: "reveal"
+                    onFinished: root.blockAnimFinished()
+                }
+            }
+
+            // ---- segmented actions --------------------------------------
+            Item {
+                id: actionsBlock
+                property bool target: root.entry.actions.length > 0
+                property bool shown: false
+                property real reveal: 0
+                property var revealAnim: actionsAnim
+                onTargetChanged: if (root.blocksReady) root.animateBlock(actionsBlock, target, false)
+                Layout.fillWidth: true
+                Layout.topMargin: 8 * reveal
+                Layout.preferredHeight: visible ? actionsContent.implicitHeight * reveal : 0
+                visible: shown || reveal > 0.001
+                clip: true
+                opacity: reveal
+
+                RowLayout {
+                    id: actionsContent
+                    width: parent.width
+                    height: implicitHeight
+                    spacing: 1
+
+                    Repeater {
+                        model: root.entry.actions
+                        delegate: Rectangle {
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 30
+                            color: actHover.pressed ? Style.controlFillActive
+                                 : actHover.containsMouse ? Style.controlFillHover
+                                                          : Style.controlFill
+                            Behavior on color { ColorAnimation { duration: 100 } }
+
+                            // Square off the inner edges so the row reads as one
+                            // segmented control rather than separate buttons.
+                            topLeftRadius: index === 0 ? 9 : 0
+                            bottomLeftRadius: index === 0 ? 9 : 0
+                            topRightRadius: index === root.entry.actions.length - 1 ? 9 : 0
+                            bottomRightRadius: index === root.entry.actions.length - 1 ? 9 : 0
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: Style.foreground
+                                font: Style.popupFont("body", -1)
+                            }
+
+                            MouseArea {
+                                id: actHover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: root.actionTriggered(modelData.key)
+                            }
+                        }
+                    }
+                }
+
+                NumberAnimation {
+                    id: actionsAnim
+                    target: actionsBlock
+                    property: "reveal"
+                    onFinished: root.blockAnimFinished()
                 }
             }
         }
