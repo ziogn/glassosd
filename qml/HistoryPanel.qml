@@ -158,13 +158,34 @@ Window {
         headerIcon: 268,
         repeatCount: 269
     })
+    /* Header rows leave entry-only roles undefined, and a ListModel insert
+       rejects undefined members (and drops the role). Defaults keep every
+       mirror row fully typed. */
+    readonly property var historyRoleDefaults: ({
+        histId: 0,
+        appName: "",
+        summary: "",
+        body: "",
+        iconSource: "",
+        urgency: 0,
+        when: "",
+        isHeader: false,
+        groupKey: "",
+        groupCount: 0,
+        collapsed: false,
+        headerIcon: "",
+        repeatCount: 1
+    })
 
     function historyRow(row) {
         const roles = win.historyRoles
+        const defaults = win.historyRoleDefaults
         const index = HistoryModel.index(row, 0)
         const entry = {}
-        for (const name in roles)
-            entry[name] = HistoryModel.data(index, roles[name])
+        for (const name in roles) {
+            const value = HistoryModel.data(index, roles[name])
+            entry[name] = value === undefined || value === null ? defaults[name] : value
+        }
         return entry
     }
 
