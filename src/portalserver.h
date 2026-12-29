@@ -81,6 +81,14 @@ private:
         /* Per-action "target" values, handed back when the action fires. The
            application chose them and they mean nothing to us. */
         QHash<QString, QVariant> targets;
+        /* Internal action key -> the name the application gave it. Only
+           needed when a button's real name had to be remapped because it
+           collided with the reserved "default"/"inline-reply" keys. */
+        QHash<QString, QString> actionNames;
+        /* The body-activation default action is kept apart from button
+           actions so a button literally named "default" cannot overwrite it. */
+        QString defaultActionName;
+        QVariant defaultActionTarget;
         /* The action name of the button carrying purpose im.reply-with-text,
            if the sender offered one. glassosd renders that as its inline
            reply field rather than as a button. */

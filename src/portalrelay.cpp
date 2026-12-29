@@ -104,7 +104,7 @@ PortalRelay::NotifyCall PortalRelay::translate(const QString &appId, const QVari
     if (!defaultAction.isEmpty()) {
         c.actions << QStringLiteral("default") << QString();
         c.defaultActionName = defaultAction;
-        c.targets.insert(QStringLiteral("default"), p.value(QStringLiteral("default-action-target")));
+        c.defaultActionTarget = p.value(QStringLiteral("default-action-target"));
     }
 
     QList<QVariantMap> buttons;
@@ -117,17 +117,35 @@ PortalRelay::NotifyCall PortalRelay::translate(const QString &appId, const QVari
             buttons.append(unwrap(v).toMap());
         }
     }
-    for (const QVariantMap &raw : std::as_const(buttons)) {
-        const QVariantMap button = unwrapAll(raw);
-        const QString action = button.value(QStringLiteral("action")).toString();
-        const QString label = button.value(QStringLiteral("label")).toString();
-        /* A button with no label is one the spec says to drop, not to draw
-           blank. */
-        if (action.isEmpty() || label.isEmpty()) {
-            continue;
+    {
+        QSet<QString> usedKeys;
+        usedKeys.insert(QStringLiteral("default"));
+        usedKeys.insert(QStringLiteral("inline-reply"));
+        for (const QVariantMap &raw : std::as_const(buttons)) {
+            const QVariantMap button = unwrapAll(raw);
+            const QString action = button.value(QStringLiteral("action")).toString();
+            const QString label = button.value(QStringLiteral("label")).toString();
+            /* A button with no label is one the spec says to drop, not to draw
+               blank. */
+            if (action.isEmpty() || label.isEmpty()) {
+                continue;
+            }
+            /* A button named "default" or "inline-reply" would collide with
+               the keys the freedesktop interface reserves, and duplicate names
+               would clobber each other's targets. Remap those to an internal key
+               and remember the real name for dispatch. */
+            QString key = action;
+            int suffix = 1;
+            while (usedKeys.contains(key)) {
+                key = action + QStringLiteral("#%1").arg(++suffix);
+            }
+            usedKeys.insert(key);
+            c.actions << key << label;
+            c.targets.insert(key, button.value(QStringLiteral("target")));
+            if (key != action) {
+                c.actionNames.insert(key, action);
+            }
         }
-        c.actions << action << label;
-        c.targets.insert(action, button.value(QStringLiteral("target")));
     }
     return c;
 }
@@ -146,13 +164,31 @@ void PortalRelay::addNotification(const QString &appId, const QString &portalId,
                                                        QStringLiteral("Notify"));
     call.setArguments({c.appName, replaces, c.appIcon, c.summary, c.body, c.actions, c.hints, c.timeout});
 
-    m_inFlight.insert(key);
+    const uint seq = ++m_nextSeq;
+    m_inFlight.insert(key, seq);
     m_withdrawn.remove(key);
     auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this, key, appId, portalId, c, replaces](QDBusPendingCallWatcher *w) {
+            [this, key, appId, portalId, c, replaces, seq](QDBusPendingCallWatcher *w) {
                 const QDBusPendingReply<uint> reply = *w;
                 w->deleteLater();
+                if (m_inFlight.value(key) != seq) {
+                    /* A newer Notify for this notification superseded this
+                       one; its reply is the only one that may update the
+                       mapping. Close any notification this stale call left
+                       behind unless the newer call already tracks it. */
+                    if (reply.isError()) {
+                        return;
+                    }
+                    const uint staleId = reply.value();
+                    if (!m_entries.contains(staleId)) {
+                        QDBusMessage close = QDBusMessage::createMethodCall(kFdoService, kFdoPath, kFdoIface,
+                                                                            QStringLiteral("CloseNotification"));
+                        close.setArguments({staleId});
+                        QDBusConnection::sessionBus().call(close, QDBus::NoBlock);
+                    }
+                    return;
+                }
                 m_inFlight.remove(key);
                 if (reply.isError()) {
                     /* Once, not per notification: with nothing to relay to,
@@ -166,7 +202,8 @@ void PortalRelay::addNotification(const QString &appId, const QString &portalId,
                     return;
                 }
                 const uint id = reply.value();
-                if (m_withdrawn.remove(key)) {
+                if (m_withdrawn.value(key) == seq) {
+                    m_withdrawn.remove(key);
                     /* Withdrawn while the Notify was on its way. */
                     QDBusMessage close = QDBusMessage::createMethodCall(kFdoService, kFdoPath, kFdoIface,
                                                                         QStringLiteral("CloseNotification"));
@@ -175,9 +212,10 @@ void PortalRelay::addNotification(const QString &appId, const QString &portalId,
                     return;
                 }
                 if (replaces != 0 && replaces != id) {
-                    m_entries.remove(replaces);
+                    forget(replaces);
                 }
-                m_entries.insert(id, Entry{appId, portalId, c.targets, c.defaultActionName});
+                m_entries.insert(id, Entry{appId, portalId, c.targets, c.actionNames,
+                                           c.defaultActionName, c.defaultActionTarget});
                 m_ids.insert(key, id);
             });
 }
@@ -188,7 +226,7 @@ void PortalRelay::removeNotification(const QString &appId, const QString &portal
     const auto it = m_ids.constFind(key);
     if (it == m_ids.cend()) {
         if (m_inFlight.contains(key)) {
-            m_withdrawn.insert(key);
+            m_withdrawn.insert(key, m_inFlight.value(key));
         }
         return;
     }
@@ -198,6 +236,11 @@ void PortalRelay::removeNotification(const QString &appId, const QString &portal
     close.setArguments({id});
     QDBusConnection::sessionBus().call(close, QDBus::NoBlock);
     forget(id);
+    /* A newer Notify may still be on its way; remember that it has been
+       withdrawn too so its reply is closed rather than shown. */
+    if (m_inFlight.contains(key)) {
+        m_withdrawn.insert(key, m_inFlight.value(key));
+    }
 }
 
 void PortalRelay::onActivationToken(uint id, const QString &token)
@@ -214,11 +257,25 @@ void PortalRelay::onActionInvoked(uint id, const QString &key)
         return;   // a notification some other application sent
     }
     const Entry entry = it.value();
-    const QString name = key == QLatin1String("default") ? entry.defaultActionName : key;
+    QString name = key;
+    QVariant target;
+    if (key == QLatin1String("default")) {
+        name = entry.defaultActionName;
+        if (name.isEmpty()) {
+            return;
+        }
+        target = entry.defaultActionTarget;
+    } else {
+        name = entry.actionNames.value(key, key);
+        target = entry.targets.value(key);
+    }
     if (name.isEmpty()) {
         return;
     }
-    dispatchAction(entry.appId, entry.portalId, name, entry.targets.value(key), QString(), m_tokens.take(id));
+    /* Consume the token only once we know this invocation is going to be
+       dispatched, so a rejected click does not silently drop it. */
+    const QString token = m_tokens.take(id);
+    dispatchAction(entry.appId, entry.portalId, name, target, QString(), token);
 }
 
 void PortalRelay::onClosed(uint id, uint reason)
@@ -231,7 +288,10 @@ void PortalRelay::forget(uint id)
 {
     const auto it = m_entries.constFind(id);
     if (it != m_entries.cend()) {
-        m_ids.remove(keyFor(it->appId, it->portalId));
+        const QString key = keyFor(it->appId, it->portalId);
+        if (m_ids.value(key) == id) {
+            m_ids.remove(key);
+        }
         m_entries.erase(it);
     }
     m_tokens.remove(id);

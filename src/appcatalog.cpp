@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QIcon>
+#include <QMetaType>
 #include <QProcess>
 #include <QPointer>
 #include <QSettings>
@@ -262,7 +263,15 @@ AppCatalog::Lists AppCatalog::scanDesktopDirs(const QStringList &dirs)
             if (df.value(QStringLiteral("Hidden"), false).toBool()) {
                 continue;
             }
-            const QString name = df.value(QStringLiteral("Name")).toString().trimmed();
+            /* QSettings splits unescaped commas into a list, and toString()
+               then yields an empty string; put the display name back together
+               instead of dropping the application. */
+            const QVariant nameValue = df.value(QStringLiteral("Name"));
+            QString name = nameValue.toString();
+            if (name.isEmpty() && nameValue.typeId() == QMetaType::QStringList) {
+                name = nameValue.toStringList().join(QStringLiteral(", "));
+            }
+            name = name.trimmed();
             if (name.isEmpty()) {
                 continue;
             }

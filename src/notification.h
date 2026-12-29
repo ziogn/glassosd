@@ -84,6 +84,12 @@ namespace NotificationId
 {
 constexpr uint portalMask = 1u << 31;
 constexpr bool isPortal(uint id) { return (id & portalMask) != 0; }
+/* Local ids minted by NotificationModel for notifications that arrive
+   without one (a snoozed notification waking after a restart). Kept below
+   the portal range so the two never meet; the server seeds its counter from
+   persisted history and normal ids stay below this bit in practice. */
+constexpr uint snoozeMask = 1u << 30;
+constexpr bool isSnooze(uint id) { return (id & snoozeMask) != 0 && !isPortal(id); }
 } // namespace NotificationId
 
 struct Notification {

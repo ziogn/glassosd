@@ -108,7 +108,7 @@ public:
     void load();
     void save() const;
     void setCapacity(int n);
-    ImageData imageFor(uint id) const;
+    ImageData imageFor(uint id, const QString &appName = QString()) const;
 
     Q_INVOKABLE void removeAt(int row);
     Q_INVOKABLE void clearAll();

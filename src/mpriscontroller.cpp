@@ -433,6 +433,9 @@ void MprisController::onPlayerPropertiesChanged(const QString &service,
     const bool statusChanged = interface == QLatin1String(kPlayerIface)
         && properties.contains(QStringLiteral("PlaybackStatus"));
     if (statusChanged) {
+        /* Invalidate an in-flight queryPlaybackStatus for this player: its
+           reply may carry the status we are replacing right now. */
+        m_playbackSeq.insert(service, ++m_seq);
         applyPlaybackStatus(
             service,
             unwrapVariant(properties.value(QStringLiteral("PlaybackStatus"))).toString());

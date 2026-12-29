@@ -105,7 +105,10 @@ bool AppSettings::muted(const QString &appName) const
 void AppSettings::setMuted(const QString &appName, bool on)
 {
     KConfigGroup g = writable(m_config, groupFor(appName), appName);
-    writeFlag(g, "skip_display", on);
+    /* Ignore owns skip_display while it is on; unmuting must not leave an
+       ignored app popping up. */
+    const bool ignored = g.readEntry("history_ignore", false);
+    writeFlag(g, "skip_display", on || ignored);
     pruneIfEmpty(g);
     finishWrite();
 }
@@ -229,17 +232,17 @@ bool AppSettings::setAppValue(const QString &appName, const QString &key,
         }
     }
 
+    m_config->reparseConfiguration();
     if (key == QLatin1String("Enabled") && normalised.toBool()) {
         const KConfigGroup current(m_config, groupFor(appName));
         if (current.readEntry("history_ignore", false)) {
             /* Ignore owns skip_display; clearing it alone would leave an app
-               recorded nowhere yet still popping up. */
+               recorded nowhere yet still popping up. Checked after reparse so
+               a concurrent Ignore edit is not missed. */
             setError(i18n("Turn off Ignore before enabling popups for this app"));
             return false;
         }
     }
-
-    m_config->reparseConfiguration();
     if (!m_config->isConfigWritable(false)) {
         setError(i18n("Could not write ~/.config/glassosdrc"));
         return false;

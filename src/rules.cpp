@@ -26,6 +26,18 @@ bool matchOne(const std::optional<QRegularExpression> &re, const QString &value)
 {
     return !re.has_value() || re->match(value).hasMatch();
 }
+
+/* A literal matcher, for rules written by the per-app settings page: the
+   app name there is an exact name, not a user-authored glob. */
+std::optional<QRegularExpression> literalOf(const KConfigGroup &g, const char *key)
+{
+    const QString pattern = g.readEntry(key, QString());
+    if (pattern.isEmpty()) {
+        return std::nullopt;
+    }
+    return QRegularExpression(QRegularExpression::escape(pattern),
+                              QRegularExpression::CaseInsensitiveOption);
+}
 } // namespace
 
 bool Rule::matches(const Notification &n) const
@@ -68,7 +80,11 @@ void Rules::load(const KSharedConfig::Ptr &config)
 
         Rule r;
         r.name = groupName.mid(5);
-        r.appName = globOf(g, "appname");
+        /* AppSettings writes [Rule app-<name>] groups with the literal app
+           name; hand-written rules keep glob semantics. */
+        r.appName = groupName.startsWith(QLatin1String("Rule app-"))
+            ? literalOf(g, "appname")
+            : globOf(g, "appname");
         r.summary = globOf(g, "summary");
         r.body = globOf(g, "body");
         r.category = globOf(g, "category");
@@ -146,6 +162,16 @@ void Rules::load(const KSharedConfig::Ptr &config)
                 QRegularExpression::CaseInsensitiveOption);
             block.skipDisplay = true;
             m_rules.append(block);
+
+            /* Same two identities as Allow: a Block entry may be written as
+               either an application name or a .desktop file name. */
+            Rule blockEntry = block;
+            blockEntry.name = QStringLiteral("focus:%1:block-entry:%2").arg(m_focus, trimmed);
+            blockEntry.appName.reset();
+            blockEntry.desktopEntry = QRegularExpression(
+                QRegularExpression::wildcardToRegularExpression(trimmed),
+                QRegularExpression::CaseInsensitiveOption);
+            m_rules.append(blockEntry);
         }
     }
 

@@ -10,6 +10,7 @@
 #include <memory>
 
 #include <QDateTime>
+#include <QThread>
 
 #include <KIdleTime>
 #include <KLocalizedString>
@@ -181,6 +182,16 @@ QHash<int, QByteArray> NotificationModel::roleNames() const
 
 ImageData NotificationModel::imageFor(uint id) const
 {
+    /* image:// requests arrive on Qt Quick's image reader thread, not the
+       GUI thread that owns and mutates these lists. Hop back to the owning
+       thread so the lookup never races a concurrent insert/close. */
+    if (QThread::currentThread() != thread()) {
+        ImageData result;
+        QMetaObject::invokeMethod(const_cast<NotificationModel *>(this),
+                                  [this, id, &result] { result = imageFor(id); },
+                                  Qt::BlockingQueuedConnection);
+        return result;
+    }
     for (const Notification &n : m_displayed) {
         if (n.id == id) {
             return n.image;
@@ -253,7 +264,11 @@ bool NotificationModel::replaceById(const Notification &n)
         if (m_waiting.at(i).id == n.id) {
             Notification updated = n;
             updated.groupCount = m_waiting.at(i).groupCount;
+            if (updated.appIcon.isEmpty() && !updated.image.isValid()) {
+                updated.appIcon = m_waiting.at(i).appIcon;
+            }
             m_waiting[i] = updated;
+            Q_EMIT dataChanged(QModelIndex(), QModelIndex());
             return true;
         }
     }
@@ -299,6 +314,9 @@ bool NotificationModel::replaceByTag(const Notification &n)
                                       : QDateTime::currentDateTimeUtc();
             if (updated.appIcon.isEmpty() && !updated.image.isValid()) {
                 updated.appIcon = old.appIcon;   // inherit rather than go blank
+            }
+            if (m_hovered.remove(old.id)) {
+                m_hovered.insert(updated.id);
             }
             m_displayed[i] = updated;
             Q_EMIT dataChanged(index(i), index(i));
@@ -416,21 +434,16 @@ bool NotificationModel::coalesce(const Notification &n)
 uint NotificationModel::insert(Notification n)
 {
     n.received = QDateTime::currentDateTimeUtc();
+    if (n.id == 0) {
+        do {
+            n.id = m_nextSyntheticId++;
+            if (m_nextSyntheticId == 0 || n.id >= NotificationId::portalMask) {
+                m_nextSyntheticId = NotificationId::snoozeMask + 1;
+            }
+        } while (isLive(n.id));
+    }
     if (n.timeoutMs < 0) {
         n.timeoutMs = defaultTimeoutFor(n.urgency);
-    }
-
-    if (n.id != 0 && replaceById(n)) {
-        update();
-        return n.id;
-    }
-    if (replaceByTag(n)) {
-        update();
-        return n.id;
-    }
-    if (coalesce(n)) {
-        update();
-        return n.id;
     }
 
     /* An identical repeat, inside the window a rule asked for.
@@ -482,6 +495,23 @@ uint NotificationModel::insert(Notification n)
        closed signal path. */
     if (quiet()) {
         Q_EMIT notificationClosed(n.id, CloseReason::Expired);
+        return n.id;
+    }
+
+    /* Merging and replacing happen only once the notification has passed the
+       suppression checks above. Otherwise a notification that must not be
+       shown (DND, lock screen, skip_display) could still overwrite or merge
+       into a card that is already visible. */
+    if (replaceById(n)) {
+        update();
+        return n.id;
+    }
+    if (replaceByTag(n)) {
+        update();
+        return n.id;
+    }
+    if (coalesce(n)) {
+        update();
         return n.id;
     }
 

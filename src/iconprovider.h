@@ -15,10 +15,12 @@
 #pragma once
 
 #include <QCache>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QImage>
 #include <QImageReader>
 #include <QMutex>
 #include <QMutexLocker>
@@ -26,13 +28,14 @@
 #include <QQuickImageProvider>
 #include <QScreen>
 #include <QSet>
+#include <QThread>
 #include <QUrl>
 
 class IconProvider : public QQuickImageProvider
 {
 public:
     IconProvider()
-        : QQuickImageProvider(QQuickImageProvider::Pixmap)
+        : QQuickImageProvider(QQuickImageProvider::Image)
     {
         /* History lists and panels ask for the same handful of icons over and
            over; 200 entries is plenty for a session without letting app icons
@@ -40,10 +43,23 @@ public:
         m_cache.setMaxCost(200);
     }
 
-    QPixmap requestPixmap(const QString &id, QSize *size, const QSize &requested) override
+    QImage requestImage(const QString &id, QSize *size, const QSize &requested) override
     {
-        /* requestPixmap can be reached from Qt Quick's image reader thread as
-           well as the GUI thread, and the cache is shared between requests. */
+        /* requestImage can be reached from Qt Quick's image reader thread as
+           well as the GUI thread. QIcon, QPixmap and the KDE icon engine are
+           GUI-thread objects, so resolve on the GUI thread and hand back a
+           QImage, which is safe to share and read from the reader thread. */
+        if (QThread::currentThread() != QCoreApplication::instance()->thread()) {
+            QImage result;
+            QSize resultSize;
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [&] {
+                result = requestImage(id, &resultSize, requested);
+            }, Qt::BlockingQueuedConnection);
+            if (size) {
+                *size = resultSize;
+            }
+            return result;
+        }
         /* Theme and scale changes invalidate every rendered icon: the same id
            can resolve to a different drawing, or to a different raster size.
            requested is already in device pixels, but folding the primary
@@ -63,7 +79,8 @@ public:
            fallback icon, like any other missing icon. Path results are cached
            too, keyed on the file's mtime and size so an edited file is picked
            up without waiting for the theme epoch to change. */
-        const QString path = id.startsWith(QLatin1String("file:")) ? QUrl(id).toLocalFile() : id;
+        const QString decoded = QUrl::fromPercentEncoding(id.toUtf8());
+        const QString path = decoded.startsWith(QLatin1String("file:")) ? QUrl(decoded).toLocalFile() : decoded;
         const bool isPath = QDir::isAbsolutePath(path);
         QString cacheKey = id + QLatin1Char('\x1f')
             + QString::number(requested.width()) + QLatin1Char('x')
@@ -83,7 +100,7 @@ public:
                 m_cache.clear();
                 m_cacheEpoch = epoch;
             }
-            if (const QPixmap *cached = m_cache.object(cacheKey)) {
+            if (const QImage *cached = m_cache.object(cacheKey)) {
                 if (size) {
                     *size = cached->size();
                 }
@@ -103,14 +120,13 @@ public:
                 if (size) {
                     *size = img.size();
                 }
-                const QPixmap pm = QPixmap::fromImage(img);
-                if (!pm.isNull()) {
+                if (!img.isNull()) {
                     QMutexLocker locker(&m_mutex);
                     if (epoch == m_cacheEpoch) {
-                        m_cache.insert(cacheKey, new QPixmap(pm));
+                        m_cache.insert(cacheKey, new QImage(img));
                     }
                 }
-                return pm;
+                return img;
             }
         }
 
@@ -124,9 +140,9 @@ public:
            -symbolic name tried — so this line does nothing when the engine is
            present. Qt's built-in loader does no such thing, and that is
            exactly the configuration where icons were reported broken. */
-        QIcon icon = QIcon::fromTheme(id);
-        if (icon.isNull() && id.endsWith(QLatin1String("-symbolic"))) {
-            icon = QIcon::fromTheme(id.chopped(9));
+        QIcon icon = QIcon::fromTheme(decoded);
+        if (icon.isNull() && decoded.endsWith(QLatin1String("-symbolic"))) {
+            icon = QIcon::fromTheme(decoded.chopped(9));
         }
         if (icon.isNull()) {
             icon = QIcon::fromTheme(QStringLiteral("dialog-information"));
@@ -141,15 +157,15 @@ public:
             bool shouldReport = false;
             {
                 QMutexLocker locker(&reportMutex);
-                if (!reported.contains(id)) {
-                    reported.insert(id);
+                if (!reported.contains(decoded)) {
+                    reported.insert(decoded);
                     shouldReport = true;
                 }
             }
             if (shouldReport) {
                 qWarning("glassosd: no icon for '%s' and no dialog-information either — "
                          "icon theme '%s' is not resolving. Is an icon theme installed?",
-                         qPrintable(id), qPrintable(QIcon::themeName()));
+                         qPrintable(decoded), qPrintable(QIcon::themeName()));
             }
             return {};
         }
@@ -181,20 +197,21 @@ public:
                                                                      available.height()));
 
         QPixmap pm = icon.pixmap(QSize(edge, edge));
+        const QImage img = pm.toImage();
         if (size) {
-            *size = pm.size();
+            *size = img.size();
         }
-        if (!pm.isNull()) {
+        if (!img.isNull()) {
             QMutexLocker locker(&m_mutex);
             if (epoch == m_cacheEpoch) {
-                m_cache.insert(cacheKey, new QPixmap(pm));
+                m_cache.insert(cacheKey, new QImage(img));
             }
         }
-        return pm;
+        return img;
     }
 
 private:
-    QCache<QString, QPixmap> m_cache;
+    QCache<QString, QImage> m_cache;
     QString m_cacheEpoch;
     QMutex m_mutex;
 };

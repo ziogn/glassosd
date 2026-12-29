@@ -728,7 +728,7 @@ Window {
                        `glassosdctl search` and cannot seed this on its own —
                        the list came up filtered while the box sat empty. */
                     function onChanged() {
-                        if (HistoryModel.search !== searchInput.text)
+                        if (HistoryModel.search !== searchInput.text.trimmed())
                             searchInput.text = HistoryModel.search
                     }
                 }
@@ -1318,6 +1318,7 @@ Window {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 12
                     iconName: "brightness"
+                    minValue: 0.01
                     value: SystemControls.brightness
                     onMoved: (v) => SystemControls.setBrightness(v)
                 }

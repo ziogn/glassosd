@@ -31,6 +31,7 @@ bool Controller::start()
     }
     if (!bus.registerService(QStringLiteral("org.glassosd.Daemon"))) {
         qWarning("glassosd: org.glassosd.Daemon is already taken — is another instance running?");
+        bus.unregisterObject(QStringLiteral("/Control"));
         return false;
     }
     return true;

@@ -102,9 +102,15 @@ QRegion roundedRegion(const QRect &r, int radius)
 Surface::Surface(QObject *parent)
     : QObject(parent)
 {
+    reloadBlur();
 }
 
 bool Surface::blurAvailable() const
+{
+    return m_blurAvailable;
+}
+
+void Surface::reloadBlur()
 {
     /* Not auto-detected, because nothing reliable exists to detect it with.
 
@@ -121,24 +127,43 @@ bool Surface::blurAvailable() const
        right for KWin and Hyprland; sway, river and labwc have no blur at all
        and should set it to off, which also closes the translucency up so the
        surfaces stay readable. */
-    static const bool available = [] {
-        const QString mode = KSharedConfig::openConfig(QStringLiteral("glassosdrc"))
-                                 ->group(QStringLiteral("Appearance"))
-                                 .readEntry("Blur", QStringLiteral("auto"))
-                                 .toLower();
-        if (mode == QLatin1String("on")) {
-            return true;
+    const QString mode = KSharedConfig::openConfig(QStringLiteral("glassosdrc"))
+                             ->group(QStringLiteral("Appearance"))
+                             .readEntry("Blur", QStringLiteral("auto"))
+                             .toLower();
+    bool available = false;
+    if (mode == QLatin1String("on")) {
+        available = true;
+    } else if (mode == QLatin1String("off")) {
+        available = false;
+    } else if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        available = true;
+    } else {
+        available = KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind);
+    }
+    const bool first = !m_blurInitialised;
+    const bool old = m_blurAvailable;
+    m_blurInitialised = true;
+    m_blurAvailable = available;
+    if (mode == QLatin1String("off") && (first || old)) {
+        qInfo("glassosd: blur disabled by config — surfaces drawn solid");
+    }
+    if (first || old == available) {
+        return;
+    }
+    if (!available) {
+        const auto windows = m_regions.keys();
+        for (QQuickWindow *window : windows) {
+            clearBlur(window);
+            clearContrast(window);
         }
-        if (mode == QLatin1String("off")) {
-            qInfo("glassosd: blur disabled by config — surfaces drawn solid");
-            return false;
+    } else {
+        const auto windows = m_regions.keys();
+        for (QQuickWindow *window : windows) {
+            scheduleRecompute(window);
         }
-        if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
-            return true;
-        }
-        return KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind);
-    }();
-    return available;
+    }
+    Q_EMIT blurAvailableChanged();
 }
 
 void Surface::initLayerShell(QQuickWindow *window,
@@ -259,6 +284,8 @@ void Surface::clearPanelRegion(QQuickWindow *window, QObject *panel)
     if (it->isEmpty()) {
         m_regions.erase(it);
         m_dirty.remove(window);
+        m_lastMask.remove(window);
+        window->setMask(QRegion());
         clearBlur(window);
         clearContrast(window);
         return;
@@ -416,7 +443,7 @@ void Surface::setInputFollowsPanels(QQuickWindow *window, bool on)
 
 void Surface::recompute(QQuickWindow *window)
 {
-    if (!window || !blurAvailable()) {
+    if (!window) {
         return;
     }
     const auto it = m_regions.constFind(window);
@@ -466,6 +493,9 @@ void Surface::recompute(QQuickWindow *window)
                on swallowing clicks in the gap where nothing is drawn. */
             window->requestUpdate();
         }
+    }
+    if (!blurAvailable()) {
+        return;
     }
     if (m_lastEffect.contains(window) && m_lastEffect.value(window) == effectRegion) {
         return;   // the compositor already has exactly this

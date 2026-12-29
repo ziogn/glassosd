@@ -28,12 +28,15 @@ class Surface : public QObject
     /* False when KWin's blur effect is switched off, in which case QML should
        fall back to a more opaque background rather than showing a flat, washed
        out panel over the wallpaper. */
-    Q_PROPERTY(bool blurAvailable READ blurAvailable CONSTANT)
+    Q_PROPERTY(bool blurAvailable READ blurAvailable NOTIFY blurAvailableChanged)
 
 public:
     explicit Surface(QObject *parent = nullptr);
 
     bool blurAvailable() const;
+    /* Re-read Appearance/Blur at runtime; emits blurAvailableChanged when the
+       effective answer changes so QML and existing surfaces follow it. */
+    Q_INVOKABLE void reloadBlur();
 
     /* Must be called before the window is first shown. anchors uses the same
        bit values as LayerShellQt::Window::Anchor (1 top, 2 bottom, 4 left, 8 right).
@@ -126,6 +129,9 @@ public:
                                    qreal saturation);
     Q_INVOKABLE void clearContrast(QQuickWindow *window);
 
+Q_SIGNALS:
+    void blurAvailableChanged();
+
 private:
     void recompute(QQuickWindow *window);
     /* recompute() at most once per event-loop pass per window. A dismissal
@@ -161,4 +167,6 @@ private:
     qreal m_contrast = 0.32;
     qreal m_intensity = 0.92;
     qreal m_saturation = 1.35;
+    bool m_blurAvailable = true;
+    bool m_blurInitialised = false;
 };

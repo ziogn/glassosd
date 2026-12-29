@@ -136,24 +136,25 @@ private Q_SLOTS:
 
         QVERIFY(settings.setAppValue(QStringLiteral("Firefox"), QStringLiteral("Timeout"), 1500));
         QVERIFY(settings.setAppValue(QStringLiteral("Firefox"), QStringLiteral("TimeoutLow"), 2500));
-        QVERIFY(settings.setAppValue(QStringLiteral("Firefox"), QStringLiteral("TimeoutCritical"), 0));
-        QVERIFY(settings.setAppValue(QStringLiteral("Firefox"), QStringLiteral("SnoozeMinutes"), 0));
+        QVERIFY(settings.setAppValue(QStringLiteral("Firefox"), QStringLiteral("TimeoutCritical"), 3500));
+        QVERIFY(settings.setAppValue(QStringLiteral("Firefox"), QStringLiteral("SnoozeMinutes"), 15));
         QVERIFY(settings.error().isEmpty());
 
         QCOMPARE(settings.value(QStringLiteral("Firefox"), QStringLiteral("Timeout")).toInt(), 1500);
         QCOMPARE(settings.value(QStringLiteral("Firefox"), QStringLiteral("TimeoutLow")).toInt(), 2500);
-        QCOMPARE(settings.value(QStringLiteral("Firefox"), QStringLiteral("TimeoutCritical")).toInt(), 0);
-        QCOMPARE(settings.value(QStringLiteral("Firefox"), QStringLiteral("SnoozeMinutes")).toInt(), 0);
+        QCOMPARE(settings.value(QStringLiteral("Firefox"), QStringLiteral("TimeoutCritical")).toInt(), 3500);
+        QCOMPARE(settings.value(QStringLiteral("Firefox"), QStringLiteral("SnoozeMinutes")).toInt(), 15);
 
         const QByteArray raw = rawConfig();
         QVERIFY(raw.contains("[Rule app-Firefox]"));
         QVERIFY(raw.contains("timeout=1500"));
-        QVERIFY(raw.contains("snooze=0"));
+        QVERIFY(raw.contains("snooze=15"));
         QVERIFY(raw.contains("[Rule app-Firefox low]"));
         QVERIFY(raw.contains("match_urgency=0"));
         QVERIFY(raw.contains("timeout=2500"));
         QVERIFY(raw.contains("[Rule app-Firefox critical]"));
         QVERIFY(raw.contains("match_urgency=2"));
+        QVERIFY(raw.contains("timeout=3500"));
 
         /* Invalid numbers are rejected without touching the file. */
         const QByteArray before = rawConfig();

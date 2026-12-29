@@ -117,7 +117,8 @@ private:
 
     bool m_notifications = true;
     bool m_osd = false;
-    QDateTime m_lastPlayed;
+    QDateTime m_lastNotificationPlayed;
+    QDateTime m_lastOsdPlayed;
     int m_minGapMs = 400;
 
     QString m_osdSound;
@@ -125,8 +126,10 @@ private:
     QTimer m_volumeTrailing;
     QElapsedTimer m_clock;
     qint64 m_volumePid = 0;
+    quint64 m_volumePidStartTime = 0;
     QString m_playerExe;
     /* Freedesktop sound files resolved through the XDG data directories,
-       keyed by theme sound name; an empty value records a miss. */
+       keyed by theme sound name. Misses are not cached so installing a sound
+       theme while the daemon runs takes effect on the next play. */
     QHash<QString, QString> m_soundFiles;
 };

@@ -52,7 +52,9 @@ public:
         QVariantMap hints;
         int timeout = -1;
         QHash<QString, QVariant> targets;
+        QHash<QString, QString> actionNames;
         QString defaultActionName;
+        QVariant defaultActionTarget;
     };
     static NotifyCall translate(const QString &appId, const QVariantMap &props);
 
@@ -73,15 +75,18 @@ private:
         QString appId;
         QString portalId;
         QHash<QString, QVariant> targets;
+        QHash<QString, QString> actionNames;
         QString defaultActionName;
+        QVariant defaultActionTarget;
     };
     static QString keyFor(const QString &appId, const QString &portalId);
     void forget(uint id);
 
     QHash<uint, Entry> m_entries;   // by the daemon's notification id
     QHash<QString, uint> m_ids;     // (app id, portal id) -> the daemon's id
-    QSet<QString> m_inFlight;       // Notify sent, reply not yet back
-    QSet<QString> m_withdrawn;      // removed while its Notify was in flight
+    QHash<QString, uint> m_inFlight;   // key -> sequence of the latest Notify in flight
+    QHash<QString, uint> m_withdrawn;  // key -> sequence removed while in flight
     QHash<uint, QString> m_tokens;  // ActivationToken arrives just before ActionInvoked
+    uint m_nextSeq = 0;
     bool m_warned = false;
 };

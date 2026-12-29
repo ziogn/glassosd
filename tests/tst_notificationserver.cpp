@@ -345,9 +345,9 @@ private Q_SLOTS:
         IconProvider provider;
         for (const QString &id : {path, QUrl::fromLocalFile(path).toString()}) {
             QSize size;
-            const QPixmap pm = provider.requestPixmap(id, &size, QSize(32, 32));
-            QVERIFY2(!pm.isNull(), qPrintable(id));
-            QCOMPARE(QColor(pm.toImage().pixel(16, 16)).green(), 200);
+            const QImage img = provider.requestImage(id, &size, QSize(32, 32));
+            QVERIFY2(!img.isNull(), qPrintable(id));
+            QCOMPARE(QColor(img.pixel(16, 16)).green(), 200);
         }
     }
 };

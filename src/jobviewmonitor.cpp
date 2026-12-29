@@ -8,6 +8,7 @@
 #include <QDebug>
 #include <QSocketNotifier>
 #include <QSet>
+#include <QStringList>
 
 #include <dbus/dbus.h>
 
@@ -21,6 +22,7 @@ constexpr const char *kRequestRule = "type='method_call',interface='org.kde.JobV
 constexpr const char *kJobRule = "type='method_call',interface='org.kde.JobViewV3'";
 constexpr const char *kLauncherRule = "type='signal',interface='com.canonical.Unity.LauncherEntry',member='Update'";
 constexpr const char *kReplyRule = "type='method_return',sender='org.kde.JobViewServer'";
+constexpr const char *kNameRule = "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'";
 
 /* The keys update() is read for. Anything else a client puts in the dictionary
    is dropped on the way in, so what we hold is bounded by this list and not by
@@ -162,7 +164,15 @@ DBusHandlerResult handleMessage(DBusConnection *, DBusMessage *msg, void *user)
             }
         }
     } else if (type == DBUS_MESSAGE_TYPE_SIGNAL) {
-        if (hasArgs && dbus_message_has_interface(msg, "com.canonical.Unity.LauncherEntry")
+        if (hasArgs && dbus_message_has_interface(msg, "org.freedesktop.DBus")
+            && dbus_message_has_member(msg, "NameOwnerChanged")
+            && dbus_message_iter_get_arg_type(&iter) == DBUS_TYPE_STRING) {
+            const QString name = basic(&iter).toString();
+            if (dbus_message_iter_next(&iter) && dbus_message_iter_get_arg_type(&iter) == DBUS_TYPE_STRING
+                && dbus_message_iter_next(&iter) && dbus_message_iter_get_arg_type(&iter) == DBUS_TYPE_STRING) {
+                self->onNameOwnerChanged(name, basic(&iter).toString());
+            }
+        } else if (hasArgs && dbus_message_has_interface(msg, "com.canonical.Unity.LauncherEntry")
             && dbus_message_has_member(msg, "Update") && dbus_message_iter_get_arg_type(&iter) == DBUS_TYPE_STRING) {
             const QString uri = basic(&iter).toString();
             if (dbus_message_iter_next(&iter)) {
@@ -189,14 +199,29 @@ JobViewMonitor::JobViewMonitor(QObject *parent)
 JobViewMonitor::~JobViewMonitor()
 {
     if (m_conn) {
-        dbus_connection_remove_filter(m_conn, &handleMessage, this);
+        if (m_filterInstalled) {
+            dbus_connection_remove_filter(m_conn, &handleMessage, this);
+        }
         dbus_connection_close(m_conn);
         dbus_connection_unref(m_conn);
+        m_conn = nullptr;
     }
 }
 
 bool JobViewMonitor::start()
 {
+    auto fail = [this]() {
+        if (m_conn) {
+            if (m_filterInstalled) {
+                dbus_connection_remove_filter(m_conn, &handleMessage, this);
+                m_filterInstalled = false;
+            }
+            dbus_connection_close(m_conn);
+            dbus_connection_unref(m_conn);
+            m_conn = nullptr;
+        }
+        return false;
+    };
     DBusError err;
     dbus_error_init(&err);
 
@@ -205,6 +230,9 @@ bool JobViewMonitor::start()
     if (dbus_error_is_set(&err)) {
         qWarning("glassosd: job progress: cannot open session bus: %s", err.message);
         dbus_error_free(&err);
+        return fail();
+    }
+    if (!m_conn) {
         return false;
     }
     dbus_connection_set_exit_on_disconnect(m_conn, FALSE);
@@ -213,7 +241,7 @@ bool JobViewMonitor::start()
                                                      "/org/freedesktop/DBus",
                                                      "org.freedesktop.DBus.Monitoring",
                                                      "BecomeMonitor");
-    const char *rules[] = {kRequestRule, kJobRule, kReplyRule, kLauncherRule};
+    const char *rules[] = {kRequestRule, kJobRule, kReplyRule, kLauncherRule, kNameRule};
     DBusMessageIter args;
     dbus_message_iter_init_append(call, &args);
     DBusMessageIter arr;
@@ -230,7 +258,7 @@ bool JobViewMonitor::start()
     if (dbus_error_is_set(&err)) {
         qWarning("glassosd: job progress: BecomeMonitor refused: %s", err.message);
         dbus_error_free(&err);
-        return false;
+        return fail();
     }
     if (reply) {
         dbus_message_unref(reply);
@@ -238,13 +266,14 @@ bool JobViewMonitor::start()
 
     if (!dbus_connection_add_filter(m_conn, &handleMessage, this, nullptr)) {
         qWarning("glassosd: job progress: could not install dbus filter");
-        return false;
+        return fail();
     }
+    m_filterInstalled = true;
 
     int fd = -1;
     if (!dbus_connection_get_unix_fd(m_conn, &fd) || fd < 0) {
         qWarning("glassosd: job progress: no usable fd for the monitor connection");
-        return false;
+        return fail();
     }
     m_notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
     connect(m_notifier, &QSocketNotifier::activated, this, &JobViewMonitor::pump);
@@ -288,6 +317,7 @@ void JobViewMonitor::onRequestReply(const QString &caller, quint32 replySerial, 
         return;
     }
     m_open.insert(path, true);
+    m_owners.insert(path, caller);
     Q_EMIT jobStarted(path, appId);
 }
 
@@ -301,6 +331,7 @@ void JobViewMonitor::onUpdate(const QString &path, const QVariantMap &props)
 void JobViewMonitor::onTerminate(const QString &path, quint32 code, const QString &message)
 {
     if (m_open.remove(path)) {
+        m_owners.remove(path);
         Q_EMIT jobEnded(path, code, message);
     }
 }
@@ -324,6 +355,7 @@ void JobViewMonitor::onLauncherEntry(const QString &sender, const QString &appUr
             /* Done if it got to the end, otherwise it was cleared or abandoned. */
             const bool completed = m_launcher.value(path) >= 0.99;
             m_launcher.remove(path);
+            m_owners.remove(path);
             if (m_open.remove(path)) {
                 Q_EMIT jobEnded(path, completed ? 0 : 1, QString());
             }
@@ -341,8 +373,38 @@ void JobViewMonitor::onLauncherEntry(const QString &sender, const QString &appUr
             id.chop(8);
         }
         m_open.insert(path, true);
+        m_owners.insert(path, sender);
         Q_EMIT jobStarted(path, id);
     }
     m_launcher.insert(path, fraction);
     Q_EMIT jobUpdated(path, {{QStringLiteral("percent"), int(fraction * 100 + 0.5)}});
+}
+
+void JobViewMonitor::onNameOwnerChanged(const QString &name, const QString &newOwner)
+{
+    if (name.isEmpty() || !newOwner.isEmpty()) {
+        return;
+    }
+    for (auto it = m_pending.begin(); it != m_pending.end();) {
+        if (it.key().first == name) {
+            it = m_pending.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    QStringList owned;
+    for (auto it = m_owners.cbegin(); it != m_owners.cend(); ++it) {
+        if (it.value() == name) {
+            owned << it.key();
+        }
+    }
+    for (const QString &path : std::as_const(owned)) {
+        m_owners.remove(path);
+        m_launcher.remove(path);
+        if (m_open.remove(path)) {
+            /* KilledJobError: the client is gone, so the card is removed
+               rather than reported as a failure. */
+            Q_EMIT jobEnded(path, 1, QString());
+        }
+    }
 }

@@ -100,14 +100,29 @@ OsdMonitor::OsdMonitor(QObject *parent)
 OsdMonitor::~OsdMonitor()
 {
     if (m_conn) {
-        dbus_connection_remove_filter(m_conn, &handleMessage, this);
+        if (m_filterInstalled) {
+            dbus_connection_remove_filter(m_conn, &handleMessage, this);
+        }
         dbus_connection_close(m_conn);
         dbus_connection_unref(m_conn);
+        m_conn = nullptr;
     }
 }
 
 bool OsdMonitor::start()
 {
+    auto fail = [this]() {
+        if (m_conn) {
+            if (m_filterInstalled) {
+                dbus_connection_remove_filter(m_conn, &handleMessage, this);
+                m_filterInstalled = false;
+            }
+            dbus_connection_close(m_conn);
+            dbus_connection_unref(m_conn);
+            m_conn = nullptr;
+        }
+        return false;
+    };
     DBusError err;
     dbus_error_init(&err);
 
@@ -117,6 +132,9 @@ bool OsdMonitor::start()
     if (dbus_error_is_set(&err)) {
         qWarning("glassosd: cannot open session bus: %s", err.message);
         dbus_error_free(&err);
+        return fail();
+    }
+    if (!m_conn) {
         return false;
     }
     dbus_connection_set_exit_on_disconnect(m_conn, FALSE);
@@ -141,7 +159,7 @@ bool OsdMonitor::start()
     if (dbus_error_is_set(&err)) {
         qWarning("glassosd: BecomeMonitor refused: %s", err.message);
         dbus_error_free(&err);
-        return false;
+        return fail();
     }
     if (reply) {
         dbus_message_unref(reply);
@@ -149,13 +167,14 @@ bool OsdMonitor::start()
 
     if (!dbus_connection_add_filter(m_conn, &handleMessage, this, nullptr)) {
         qWarning("glassosd: could not install dbus filter");
-        return false;
+        return fail();
     }
+    m_filterInstalled = true;
 
     int fd = -1;
     if (!dbus_connection_get_unix_fd(m_conn, &fd) || fd < 0) {
         qWarning("glassosd: no usable fd for the monitor connection");
-        return false;
+        return fail();
     }
     m_notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
     connect(m_notifier, &QSocketNotifier::activated, this, &OsdMonitor::pump);
@@ -170,4 +189,3 @@ void OsdMonitor::pump()
     while (dbus_connection_dispatch(m_conn) == DBUS_DISPATCH_DATA_REMAINS) {
     }
 }
-

@@ -188,10 +188,11 @@ void ThemeConfig::readState()
        accent to clear contrast, but the field should still show what is
        stored in the file. An empty or invalid value means no override. */
     const QString rawAccent = g.readEntry("AccentColor", QString()).trimmed();
-    const QColor parsed(rawAccent);
-    m_accentOverridden = !rawAccent.isEmpty();
-    m_accentColor = (m_accentOverridden && parsed.isValid()) ? parsed.name()
-                                                            : kDefaultAccent;
+    static const QRegularExpression accentHex(
+        QStringLiteral("^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"));
+    const bool validAccent = accentHex.match(rawAccent).hasMatch();
+    m_accentOverridden = validAccent;
+    m_accentColor = validAccent ? QColor(rawAccent).name() : kDefaultAccent;
 }
 
 void ThemeConfig::scanThemes()

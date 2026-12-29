@@ -47,6 +47,7 @@ void LockWatcher::attach()
         bus.connect(kService, path, kInterface, QStringLiteral("ActiveChanged"),
                     this, SLOT(onActiveChanged(bool)));
     }
+    ++m_generation;
     m_available = true;
     refresh();
 }
@@ -56,22 +57,46 @@ void LockWatcher::detach()
     /* Whoever was answering has gone. A session with no lock service is an
        unlocked one as far as anything here can tell, and leaving the last
        known value latched would hide notifications indefinitely. */
+    auto bus = QDBusConnection::sessionBus();
+    for (const QLatin1String &path : {kPath, kAltPath}) {
+        bus.disconnect(kService, path, kInterface, QStringLiteral("ActiveChanged"),
+                       this, SLOT(onActiveChanged(bool)));
+    }
+    ++m_generation;
     m_available = false;
     setLocked(false);
 }
 
 void LockWatcher::refresh()
 {
-    QDBusMessage call = QDBusMessage::createMethodCall(kService, kPath, kInterface,
+    if (!m_available) {
+        return;
+    }
+    queryActive(QString(kPath), true);
+}
+
+void LockWatcher::queryActive(const QString &path, bool fallback)
+{
+    if (!m_available) {
+        return;
+    }
+    const quint64 generation = m_generation;
+    QDBusMessage call = QDBusMessage::createMethodCall(kService, path, kInterface,
                                                        QStringLiteral("GetActive"));
     auto *watcher = new QDBusPendingCallWatcher(
         QDBusConnection::sessionBus().asyncCall(call), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this](QDBusPendingCallWatcher *w) {
+            [this, generation, fallback](QDBusPendingCallWatcher *w) {
                 const QDBusPendingReply<bool> reply = *w;
                 w->deleteLater();
+                if (!m_available || generation != m_generation) {
+                    return;
+                }
                 if (!reply.isError()) {
                     setLocked(reply.value());
+                } else if (fallback) {
+                    /* Some implementations only export the short path. */
+                    queryActive(QString(kAltPath), false);
                 }
             });
 }

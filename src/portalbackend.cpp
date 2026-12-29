@@ -222,7 +222,15 @@ bool PortalWire::routedHere()
 
 bool PortalBackend::start()
 {
-    new PortalNotificationsAdaptor(this);
+    if (m_started) {
+        return true;
+    }
+    /* One adaptor for the lifetime of the backend: stop()/start() may run
+       whenever the portal setting is reloaded, and a fresh adaptor each time
+       would leave the previous one registered on the same object. */
+    if (!m_adaptor) {
+        m_adaptor = new PortalNotificationsAdaptor(this);
+    }
 
     auto bus = QDBusConnection::sessionBus();
     if (!bus.registerObject(kPath, this)) {
@@ -236,7 +244,24 @@ bool PortalBackend::start()
         return false;
     }
     qInfo("glassosd: %s (org.freedesktop.impl.portal.Notification version %u)", describe(), version());
+    m_started = true;
     return true;
+}
+
+void PortalBackend::stop()
+{
+    if (!m_started) {
+        return;
+    }
+    auto bus = QDBusConnection::sessionBus();
+    bus.unregisterService(kService);
+    bus.unregisterObject(kPath);
+    m_started = false;
+}
+
+PortalBackend::~PortalBackend()
+{
+    stop();
 }
 
 bool PortalBackend::admitCaller()

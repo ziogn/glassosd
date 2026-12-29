@@ -14,6 +14,48 @@
 #include <csignal>
 #include <sys/types.h>
 
+namespace
+{
+struct ProcIdentity {
+    QByteArray comm;
+    quint64 startTime = 0;
+    bool valid = false;
+};
+
+/* comm and the start time from /proc/<pid>/stat. The start time survives
+   pid reuse, so comparing it before signalling keeps a recycled pid from
+   being sent SIGTERM. */
+ProcIdentity procIdentity(qint64 pid)
+{
+    ProcIdentity out;
+    QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+    if (!stat.open(QIODevice::ReadOnly)) {
+        return out;
+    }
+    const QByteArray contents = stat.readAll();
+    const int open = contents.indexOf('(');
+    const int close = contents.lastIndexOf(')');
+    if (open < 0 || close <= open) {
+        return out;
+    }
+    out.comm = contents.mid(open + 1, close - open - 1);
+    /* After the comm field, field 3 is state; starttime is field 22, so
+       index 19 in this split. */
+    const QList<QByteArray> fields = contents.mid(close + 1).simplified().split(' ');
+    if (fields.size() <= 19) {
+        return out;
+    }
+    bool ok = false;
+    const quint64 start = fields.at(19).toULongLong(&ok);
+    if (!ok) {
+        return out;
+    }
+    out.startTime = start;
+    out.valid = true;
+    return out;
+}
+} // namespace
+
 void BurstGate::event(qint64 nowMs)
 {
     m_active = true;
@@ -91,7 +133,9 @@ QString SoundPlayer::resolveSoundFile(const QString &name)
     const QString resolved = QStandardPaths::locate(
         QStandardPaths::GenericDataLocation,
         QStringLiteral("sounds/freedesktop/stereo/%1.oga").arg(name));
-    m_soundFiles.insert(name, resolved);
+    if (!resolved.isEmpty()) {
+        m_soundFiles.insert(name, resolved);
+    }
     return resolved;
 }
 
@@ -182,11 +226,13 @@ void SoundPlayer::playNotification(const QString &name)
         return;
     }
     const QDateTime now = QDateTime::currentDateTimeUtc();
-    if (m_lastPlayed.isValid() && m_lastPlayed.msecsTo(now) < m_minGapMs) {
+    if (m_lastNotificationPlayed.isValid()
+        && m_lastNotificationPlayed.msecsTo(now) < m_minGapMs) {
         return;
     }
-    m_lastPlayed = now;
-    play(name);
+    if (play(name) > 0) {
+        m_lastNotificationPlayed = now;
+    }
 }
 
 void SoundPlayer::playOsd(const QString &name)
@@ -210,17 +256,26 @@ void SoundPlayer::playOsd(const QString &name)
        should not be silenced by a notification that happened to arrive, but
        neither should it machine-gun. */
     const QDateTime now = QDateTime::currentDateTimeUtc();
-    if (m_lastPlayed.isValid() && m_lastPlayed.msecsTo(now) < 60) {
+    if (m_lastOsdPlayed.isValid() && m_lastOsdPlayed.msecsTo(now) < 60) {
         return;
     }
-    m_lastPlayed = now;
-    play(name);
+    if (play(name) > 0) {
+        m_lastOsdPlayed = now;
+    }
 }
 
 void SoundPlayer::playVolumeChange()
 {
     stopPreviousVolumeChange();
-    m_volumePid = play(m_osdSound.isEmpty() ? QStringLiteral("audio-volume-change") : m_osdSound);
+    const qint64 pid = play(m_osdSound.isEmpty() ? QStringLiteral("audio-volume-change") : m_osdSound);
+    m_volumePid = pid;
+    m_volumePidStartTime = 0;
+    if (pid > 0) {
+        const ProcIdentity id = procIdentity(pid);
+        if (id.valid) {
+            m_volumePidStartTime = id.startTime;
+        }
+    }
 }
 
 void SoundPlayer::stopPreviousVolumeChange()
@@ -229,7 +284,9 @@ void SoundPlayer::stopPreviousVolumeChange()
         return;
     }
     const qint64 pid = m_volumePid;
+    const quint64 expectedStart = m_volumePidStartTime;
     m_volumePid = 0;
+    m_volumePidStartTime = 0;
 
     /* Checked before signalling. The player is detached and exits on its own
        after a third of a second, and a pid that has been freed can be handed
@@ -237,12 +294,14 @@ void SoundPlayer::stopPreviousVolumeChange()
        principle, terminate an unrelated process of the user's. Only signal it
        if it is still one of our players. comm is truncated to 15 characters,
        hence the prefix match. */
-    QFile comm(QStringLiteral("/proc/%1/comm").arg(pid));
-    if (!comm.open(QIODevice::ReadOnly)) {
-        return;   // already gone
+    if (expectedStart == 0) {
+        return;
     }
-    const QByteArray name = comm.readAll().trimmed();
-    if (name.startsWith("canberra-gtk-p") || name == "paplay" || name == "pw-play") {
+    const ProcIdentity id = procIdentity(pid);
+    if (!id.valid || id.startTime != expectedStart) {
+        return;   // gone, or the pid now belongs to a different process
+    }
+    if (id.comm.startsWith("canberra-gtk-p") || id.comm == "paplay" || id.comm == "pw-play") {
         ::kill(pid_t(pid), SIGTERM);
     }
 }

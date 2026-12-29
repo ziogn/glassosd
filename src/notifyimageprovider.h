@@ -14,6 +14,7 @@
 
 #include <QImage>
 #include <QQuickImageProvider>
+#include <QUrl>
 
 class NotifyImageProvider : public QQuickImageProvider
 {
@@ -27,11 +28,21 @@ public:
 
     QImage requestImage(const QString &id, QSize *size, const QSize &requested) override
     {
-        /* "h123" asks history, "123" asks the live stack — the live one drops
-           its copy when the popup closes, but history keeps it. */
-        const ImageData d = id.startsWith(QLatin1Char('h'))
-            ? m_history->imageFor(QStringView(id).mid(1).toUInt())
-            : m_model->imageFor(id.toUInt());
+        /* "h123" (or "h123/<encoded app>") asks history, "123" asks the live
+           stack — the live one drops its copy when the popup closes, but
+           history keeps it. */
+        ImageData d;
+        if (id.startsWith(QLatin1Char('h'))) {
+            const QStringView rest = QStringView(id).mid(1);
+            const qsizetype slash = rest.indexOf(QLatin1Char('/'));
+            const uint historyId = rest.left(slash < 0 ? rest.size() : slash).toUInt();
+            const QString appName = slash < 0
+                ? QString()
+                : QUrl::fromPercentEncoding(rest.mid(slash + 1).toUtf8());
+            d = m_history->imageFor(historyId, appName);
+        } else {
+            d = m_model->imageFor(id.toUInt());
+        }
         /* toImage() validates the header against the buffer and refuses
            anything but 8-bit RGB or RGBA, so a malformed hint is a missing
            image here rather than a read past the end of it. */

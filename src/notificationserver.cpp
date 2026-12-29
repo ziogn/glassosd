@@ -74,6 +74,38 @@ QStringList capActions(const QStringList &actions)
     return out;
 }
 
+/* Expand run= placeholders in one pass. Sequential QString::replace() calls
+   re-scanned values that had already been substituted, so an application
+   whose summary contained "%b" had its own text expanded again. */
+QString expandRuleArg(const QString &arg, const Notification &n,
+                      const QString &urgency, const QString &id)
+{
+    QString out;
+    out.reserve(arg.size());
+    for (qsizetype i = 0; i < arg.size(); ++i) {
+        if (arg.at(i) == QLatin1Char('%') && i + 1 < arg.size()) {
+            const QChar c = arg.at(i + 1);
+            const QString *value = nullptr;
+            switch (c.unicode()) {
+            case 'a': value = &n.appName; break;
+            case 's': value = &n.summary; break;
+            case 'b': value = &n.body; break;
+            case 'c': value = &n.category; break;
+            case 'u': value = &urgency; break;
+            case 'i': value = &id; break;
+            default: break;
+            }
+            if (value) {
+                out += *value;
+                ++i;
+                continue;
+            }
+        }
+        out += arg.at(i);
+    }
+    return out;
+}
+
 /* The spec allows only <b> <i> <u> <a> <img> in body markup. Senders in the
    wild go well beyond that — DrKonqi wraps its body in <html><tt>...</tt>,
    neither of which Qt's StyledText understands, so they render as literal
@@ -129,11 +161,16 @@ NotificationServer::NotificationServer(NotificationModel *model, HistoryModel *h
     connect(m_model, &NotificationModel::actionInvoked, this, &NotificationServer::actionInvoked);
     connect(m_model, &NotificationModel::replied, this, &NotificationServer::replied);
     connect(m_model, &NotificationModel::activationToken, this, &NotificationServer::activationToken);
+    /* One adaptor for the lifetime of the object: start() can be called again
+       after stop() when the Enabled setting is reloaded. */
+    new NotificationsAdaptor(this);
 }
 
 bool NotificationServer::start()
 {
-    new NotificationsAdaptor(this);
+    if (m_started) {
+        return true;
+    }
 
     auto bus = QDBusConnection::sessionBus();
     if (!bus.registerObject(QStringLiteral("/org/freedesktop/Notifications"), this)) {
@@ -149,7 +186,25 @@ bool NotificationServer::start()
         return false;
     }
     qWarning("glassosd: serving org.freedesktop.Notifications");
+    m_started = true;
     return true;
+}
+
+void NotificationServer::stop()
+{
+    if (!m_started) {
+        return;
+    }
+    auto bus = QDBusConnection::sessionBus();
+    bus.unregisterService(QStringLiteral("org.freedesktop.Notifications"));
+    bus.unregisterObject(QStringLiteral("/org/freedesktop/Notifications"));
+    m_started = false;
+    /* Inhibition cookies belong to a serving instance; a later start must
+       not inherit silence from applications that talked to the old one. */
+    if (!m_inhibits.isEmpty()) {
+        m_inhibits.clear();
+        refreshInhibited();
+    }
 }
 
 namespace
@@ -238,7 +293,11 @@ uint NotificationServer::handleNotify(const QString &appName,
     /* Ids with the top bit set are the portal's. Honouring one here let any
        application overwrite a sandboxed application's notification, so a
        freedesktop sender naming one gets a new notification instead. */
-    if (NotificationId::isPortal(replacesId)) {
+    if (NotificationId::isPortal(replacesId)
+        || (replacesId != 0 && !m_model->isLive(replacesId))) {
+        /* A non-zero id that names nothing live is a new notification per the
+           spec. Reusing its value would later collide with our own counter
+           and overwrite a live card or history entry. */
         replacesId = 0;
     }
     n.id = replacesId != 0 ? replacesId : m_nextId++;
@@ -353,6 +412,9 @@ uint NotificationServer::deliver(Notification &n)
     /* The spec has no opinion here, but an empty message is not worth a
        popup; dunst drops these too. */
     if (n.summary.isEmpty() && n.body.isEmpty()) {
+        /* Tell listeners (the portal backend in particular) that this id is
+           gone so its entry and token do not leak forever. */
+        Q_EMIT closed(n.id, CloseReason::Expired);
         return n.id;
     }
 
@@ -445,12 +507,7 @@ void NotificationServer::runRuleCommand(const Notification &n)
     const QString urgency = QString::number(int(n.urgency));
     const QString id = QString::number(n.id);
     for (QString &arg : args) {
-        arg.replace(QLatin1String("%a"), n.appName);
-        arg.replace(QLatin1String("%s"), n.summary);
-        arg.replace(QLatin1String("%b"), n.body);
-        arg.replace(QLatin1String("%c"), n.category);
-        arg.replace(QLatin1String("%u"), urgency);
-        arg.replace(QLatin1String("%i"), id);
+        arg = expandRuleArg(arg, n, urgency, id);
     }
 
     auto *p = new QProcess;
@@ -524,6 +581,10 @@ void NotificationServer::unInhibit(uint cookie)
         return;
     }
     const QString service = it.value().service;
+    const QString caller = calledFromDBus() ? message().service() : QString();
+    if (!caller.isEmpty() && caller != service) {
+        return;
+    }
     m_inhibits.erase(it);
     /* Only stop watching once nothing else of theirs is left: one application
        may hold several inhibitions at once. */
@@ -566,9 +627,7 @@ QStringList NotificationsAdaptor::GetCapabilities()
     return {
         QStringLiteral("body"),
         QStringLiteral("body-markup"),
-        QStringLiteral("body-hyperlinks"),
         QStringLiteral("actions"),
-        QStringLiteral("action-icons"),
         QStringLiteral("icon-static"),
         QStringLiteral("persistence"),
         /* We render the "value" hint as a progress bar. */

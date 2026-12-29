@@ -51,8 +51,13 @@ inline QJsonArray read(const QString &path)
     }
 
     const QString aside = path + QStringLiteral(".corrupt");
-    QFile::remove(aside);
-    const bool kept = QFile::copy(path, aside);
+    /* Write the backup atomically so a failed copy never destroys the previous
+       .corrupt copy. QSaveFile replaces it only after the new bytes land. */
+    QSaveFile backup(aside);
+    bool kept = false;
+    if (backup.open(QIODevice::WriteOnly)) {
+        kept = backup.write(bytes) == bytes.size() && backup.commit();
+    }
     qWarning("glassosd: %s could not be read (%s at byte %d)%s",
              qPrintable(path),
              error.error == QJsonParseError::NoError ? "not a list" : qPrintable(error.errorString()),
@@ -68,7 +73,11 @@ inline bool write(const QString &path, const QJsonArray &arr)
     if (!f.open(QIODevice::WriteOnly)) {
         return false;
     }
-    f.write(QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    const QByteArray data = QJsonDocument(arr).toJson(QJsonDocument::Compact);
+    if (f.write(data) != data.size()) {
+        f.cancelWriting();
+        return false;
+    }
     return f.commit();
 }
 } // namespace JsonStore

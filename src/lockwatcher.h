@@ -49,9 +49,11 @@ private:
     void attach();
     void detach();
     void refresh();
+    void queryActive(const QString &path, bool fallback);
     void setLocked(bool locked);
 
     QDBusServiceWatcher *m_watcher = nullptr;
     bool m_locked = false;
     bool m_available = false;
+    quint64 m_generation = 0;
 };

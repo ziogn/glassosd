@@ -187,7 +187,7 @@ QtObject {
             return ""
         const mine = ours(key)
         if (mine === "")
-            return "image://icon/" + key       // never ours; the theme's already
+            return "image://icon/" + encodeURIComponent(key)       // never ours; the theme's already
 
         /* IconStyle=theme: hand it back to the icon theme where the theme has
            something equivalent, and keep ours where it does not. A surface
@@ -196,7 +196,7 @@ QtObject {
         if (Appearance.iconStyle === "theme") {
             const themed = themeEquivalent[mine]
             if (themed !== undefined)
-                return "image://icon/" + themed
+                return "image://icon/" + encodeURIComponent(themed)
         }
         return Qt.resolvedUrl(custom[mine])
     }

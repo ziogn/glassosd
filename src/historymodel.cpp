@@ -19,6 +19,7 @@
 #include <QJsonObject>
 #include <QStandardPaths>
 #include <QThread>
+#include <QUrl>
 
 #include <utility>
 
@@ -89,6 +90,8 @@ void HistoryModel::load()
 {
     const QJsonArray arr = JsonStore::read(storePath());
     m_all.clear();
+    m_maxLoadedId = 0;
+    m_maxLoadedPortalId = 0;
     for (const QJsonValue &v : arr) {
         const QJsonObject o = v.toObject();
         Notification n;
@@ -112,9 +115,6 @@ void HistoryModel::load()
             m_maxLoadedId = qMax(m_maxLoadedId, n.id);
         }
         m_all.append(n);
-        if (m_all.size() >= m_capacity) {
-            break;
-        }
     }
 
     /* Sort by arrival rather than trusting the file's order. Two reasons:
@@ -151,6 +151,13 @@ void HistoryModel::load()
         }
         m_all[*seen].repeatCount += n.repeatCount;
         m_all.removeAt(i);   // indices after i shift down, but *seen < i so it stands
+    }
+
+    /* Trim only after sorting and folding duplicates: truncating while
+       reading used to drop newer entries that happened to sit later in an
+       out-of-order file, or let duplicates consume the capacity. */
+    while (m_all.size() > m_capacity) {
+        m_all.removeLast();
     }
 
     rebuild();
@@ -221,7 +228,12 @@ QVariant HistoryModel::data(const QModelIndex &index, int role) const
     case RepeatCountRole: return n.repeatCount;
     case IconSourceRole:
         if (n.image.isValid()) {
-            return QStringLiteral("image://notifyimage/h%1").arg(n.id);
+            /* Include the app name so two history entries from different
+               apps that happen to share an id cannot serve each other's
+               image. */
+            return QStringLiteral("image://notifyimage/h%1/%2")
+                .arg(n.id)
+                .arg(QString::fromLatin1(QUrl::toPercentEncoding(n.appName)));
         }
         return n.appIcon.isEmpty() ? QString() : QStringLiteral("image://icon/") + n.appIcon;
     default:
@@ -303,6 +315,9 @@ void HistoryModel::record(const Notification &n)
             if (merged.appIcon.isEmpty() && !merged.image.isValid()) {
                 merged.appIcon = old.appIcon;
             }
+            if (!merged.image.isValid() && old.image.isValid()) {
+                merged.image = old.image;
+            }
             m_all.removeAt(i);
             m_all.prepend(merged);
             rebuild();
@@ -319,10 +334,21 @@ void HistoryModel::record(const Notification &n)
     scheduleSave();
 }
 
-ImageData HistoryModel::imageFor(uint id) const
+ImageData HistoryModel::imageFor(uint id, const QString &appName) const
 {
+    /* Called from Qt Quick's image reader thread; see
+       NotificationModel::imageFor(). */
+    if (QThread::currentThread() != thread()) {
+        ImageData result;
+        QMetaObject::invokeMethod(const_cast<HistoryModel *>(this),
+                                  [this, id, appName, &result] {
+                                      result = imageFor(id, appName);
+                                  },
+                                  Qt::BlockingQueuedConnection);
+        return result;
+    }
     for (const Notification &n : m_all) {
-        if (n.id == id) {
+        if (n.id == id && (appName.isEmpty() || n.appName == appName)) {
             return n.image;
         }
     }
@@ -783,9 +809,10 @@ void HistoryModel::removeAt(int row)
         return;
     }
     const uint id = m_rows.at(row).entry.id;
+    const QString appName = m_rows.at(row).entry.appName;
     const qsizetype before = m_all.size();
-    m_all.removeIf([id](const Notification &n) {
-        return n.id == id;
+    m_all.removeIf([id, &appName](const Notification &n) {
+        return n.id == id && n.appName == appName;
     });
     rebuild();
     if (m_all.size() != before) {

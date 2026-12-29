@@ -25,6 +25,7 @@
 #include "notifyimageprovider.h"
 #include "fnlockwatcher.h"
 #include "iconprovider.h"
+#include "surfacewindow.h"
 
 #include <QAction>
 #include <QIcon>
@@ -372,6 +373,8 @@ int main(int argc, char *argv[])
            call glassosdctl, which drives the same OsdModel over D-Bus. */
         qInfo("glassosd: no org.kde.osdService to monitor (normal outside Plasma) — "
               "route your volume/brightness keys through `glassosdctl osd`");
+        delete monitor;
+        monitor = nullptr;
     }
 
     if (modules->lockKeys()) {
@@ -536,6 +539,8 @@ int main(int argc, char *argv[])
 
     auto *theme = engine.singletonInstance<Theme *>(QStringLiteral("org.glassosd.ui"),
                                                    QStringLiteral("Theme"));
+    auto *surface = engine.singletonInstance<Surface *>(QStringLiteral("org.glassosd.ui"),
+                                                         QStringLiteral("Surface"));
 
     auto *appSettings = engine.singletonInstance<AppSettings *>(
         QStringLiteral("org.glassosd.ui"), QStringLiteral("AppSettings"));
@@ -559,10 +564,66 @@ int main(int argc, char *argv[])
     });
     history->reloadRules();
 
+    /* Resources toggled by Notifications/Enabled, JobProgress, AppProgress
+       and Portal. Kept alongside the reload steps so a config change creates
+       or tears them down instead of needing a restart. */
+    bool serving = false;
+    JobViewMonitor *jobs = nullptr;
+    JobBridge *bridge = nullptr;
+    PortalBackend *portal = nullptr;
+    int portalKind = 0; // 1 = relay, 2 = direct
+    auto syncJobs = [&]() {
+        const KConfigGroup g(cfg, QStringLiteral("Notifications"));
+        const bool wanted = serving && g.readEntry("JobProgress", true);
+        if (!wanted) {
+            delete bridge;
+            bridge = nullptr;
+            delete jobs;
+            jobs = nullptr;
+            return;
+        }
+        if (!jobs) {
+            auto *monitor = new JobViewMonitor(&app);
+            monitor->setAppProgress(g.readEntry("AppProgress", true));
+            if (monitor->start()) {
+                jobs = monitor;
+                bridge = new JobBridge(server, &app);
+                QObject::connect(jobs, &JobViewMonitor::jobStarted, bridge, &JobBridge::jobStarted);
+                QObject::connect(jobs, &JobViewMonitor::jobUpdated, bridge, &JobBridge::jobUpdated);
+                QObject::connect(jobs, &JobViewMonitor::jobEnded, bridge, &JobBridge::jobEnded);
+            } else {
+                delete monitor;
+            }
+        }
+        if (jobs) {
+            jobs->setAppProgress(g.readEntry("AppProgress", true));
+        }
+    };
+    auto syncPortal = [&]() {
+        const int wanted = serving
+                && KConfigGroup(cfg, QStringLiteral("Notifications")).readEntry("Portal", true)
+            ? 2
+            : 1;
+        if (portal && portalKind == wanted) {
+            return;
+        }
+        delete portal;
+        portal = nullptr;
+        if (wanted == 2) {
+            auto *direct = new PortalServer(server, notifications, &app);
+            direct->reserveIds(history->maxLoadedPortalId());
+            portal = direct;
+        } else {
+            portal = new PortalRelay(&app);
+        }
+        portalKind = wanted;
+        portal->start();
+    };
+
     /* Shared full-reload steps. KConfigWatcher routes by group and calls only
        the affected steps; Controller::reloadRequested calls all of them. Both
        reparse exactly once before reading anything. */
-    auto reloadNotificationSettings = [=, &engine]() mutable {
+    auto reloadNotificationSettings = [=, &engine, &serving]() mutable {
         applySettings();
 #ifdef GLASSOSD_LIVE_LANGUAGE_SWITCH
         if (applyLanguage(KConfigGroup(cfg, QStringLiteral("Notifications"))
@@ -572,13 +633,27 @@ int main(int argc, char *argv[])
 #endif
         const KConfigGroup g(cfg, QStringLiteral("Notifications"));
         history->setNewestFirst(g.readEntry("NewestFirst", true));
+        history->setCapacity(g.readEntry("HistoryLength", 200));
+        history->setAutoCollapseOver(g.readEntry("AutoCollapseOver", 3));
         busy->setEnabled(g.readEntry("QuietWhileBusy", false));
         notifications->setLockPrivacyDefault(
             lockPolicy(g.readEntry("LockscreenPrivacy", QString())));
+        const bool wantEnabled = modules->notifications() && g.readEntry("Enabled", true);
+        if (wantEnabled && !serving) {
+            serving = server->start();
+        } else if (!wantEnabled && serving) {
+            server->stop();
+            serving = false;
+        }
+        syncJobs();
+        syncPortal();
     };
     auto reloadAppearanceSettings = [=]() {
         appearance->reload();
         theme->reload();
+        if (surface) {
+            surface->reloadBlur();
+        }
     };
     auto reloadSoundSettings = [=]() {
         applySoundSettings();
@@ -653,7 +728,7 @@ int main(int argc, char *argv[])
                          }
                      });
     const bool notificationsWanted = modules->notifications() && notifyCfg.readEntry("Enabled", true);
-    const bool serving = notificationsWanted && server->start();
+    serving = notificationsWanted && server->start();
     if (!notificationsWanted) {
         qInfo("glassosd: not serving notifications — OSD only "
               "([Modules] Notifications or [Notifications] Enabled is false)");
@@ -679,28 +754,8 @@ int main(int argc, char *argv[])
        that has replaced Plasma's notifications would otherwise never see it.
        Listening costs nothing when Plasma is serving notifications itself, so
        this runs only when glassosd is the one showing them. */
-    if (serving && notifyCfg.readEntry("JobProgress", true)) {
-        auto *jobs = new JobViewMonitor(&app);
-        jobs->setAppProgress(notifyCfg.readEntry("AppProgress", true));
-        if (jobs->start()) {
-            auto *bridge = new JobBridge(server, &app);
-            QObject::connect(jobs, &JobViewMonitor::jobStarted, bridge, &JobBridge::jobStarted);
-            QObject::connect(jobs, &JobViewMonitor::jobUpdated, bridge, &JobBridge::jobUpdated);
-            QObject::connect(jobs, &JobViewMonitor::jobEnded, bridge, &JobBridge::jobEnded);
-        } else {
-            delete jobs;
-        }
-    }
-
-    PortalBackend *portal = nullptr;
-    if (serving && notifyCfg.readEntry("Portal", true)) {
-        auto *direct = new PortalServer(server, notifications, &app);
-        direct->reserveIds(history->maxLoadedPortalId());
-        portal = direct;
-    } else {
-        portal = new PortalRelay(&app);
-    }
-    portal->start();
+    syncJobs();
+    syncPortal();
 
     /* Another daemon is serving notifications, yet the portal is still routed
        here: almost always configuration left behind by someone who stopped
@@ -744,7 +799,10 @@ int main(int argc, char *argv[])
     /* Always available, on every compositor: `glassosdctl` and any keybind a
        wlroots user writes in their own config come in through here. */
     auto *control = new Controller(model, notifications, history, &app);
-    control->start();
+    if (!control->start()) {
+        qCritical("glassosd: failed to claim the control service; exiting");
+        return 1;
+    }
     QObject::connect(control, &Controller::reloadRequested, &app, [=]() mutable {
         reloadAllFromConfig();
     });

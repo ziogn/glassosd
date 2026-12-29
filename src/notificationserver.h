@@ -50,6 +50,9 @@ public:
     /* Claims org.freedesktop.Notifications. Returns false if something else
        already owns it — during development that is dunst, still running. */
     bool start();
+    /* Releases the name and object again, so reloading Enabled can stop
+       serving without quitting the daemon. */
+    void stop();
 
     /* Start issuing ids above anything already in persisted history. Ids are
        only unique within one run, but history outlives restarts, so without
@@ -128,6 +131,7 @@ private:
     QHash<uint, Inhibition> m_inhibits;
     uint m_nextInhibit = 1;
     QDBusServiceWatcher *m_inhibitWatcher = nullptr;
+    bool m_started = false;
 };
 
 class NotificationsAdaptor : public QDBusAbstractAdaptor

@@ -54,8 +54,11 @@ void BusyWatcher::setEnabled(bool on)
         /* Pick up the current state now that the feature is on. */
         refresh();
     } else {
-        /* Invalidate any in-flight query so switching off never flips state. */
+        /* Invalidate any in-flight query so switching off never flips state,
+           and drop the stale busy flag so re-enabling does not mute on an
+           inhibition that ended while the feature was off. */
         ++m_refreshSeq;
+        m_busy = false;
     }
     /* Turning it off has to lift the quiet immediately, or a session that was
        busy when the setting changed stays silent with nothing explaining it. */
@@ -87,6 +90,9 @@ void BusyWatcher::refresh()
                     m_suppressedFailures = 0;
                     setBusy(reply.value());
                 } else {
+                    /* A failed query is not evidence of inhibition; staying
+                       busy would mute notifications forever. */
+                    setBusy(false);
                     logFailureLimited(reply.error());
                 }
             });

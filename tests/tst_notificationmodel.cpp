@@ -634,6 +634,9 @@ private Q_SLOTS:
 
         m.setHoverPause(false);
         QCOMPARE(m.rowCount(), 1);   // not swept away the instant the flag flips
+        /* ...and the resumed timer does expire it rather than staying paused
+           forever. */
+        QTRY_COMPARE_WITH_TIMEOUT(m.rowCount(), 0, 1500);
     }
 
     void dismissAllClearsScreenAndQueue()

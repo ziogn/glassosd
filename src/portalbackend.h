@@ -56,11 +56,14 @@ QVariantMap unwrapAll(const QVariantMap &props);
 bool routedHere();
 } // namespace PortalWire
 
+class PortalNotificationsAdaptor;
+
 class PortalBackend : public QObject, protected QDBusContext
 {
     Q_OBJECT
 public:
     using QObject::QObject;
+    ~PortalBackend() override;
 
     /* Whether the call being handled may be acted on. The backend interface
        is xdg-desktop-portal's alone: the portal checks the sandbox and hands
@@ -74,6 +77,9 @@ public:
     /* Claims org.freedesktop.impl.portal.desktop.glassosd and exports the
        adaptor. Returns false if the name is already owned. */
     bool start();
+    /* Releases the name and object again; used when Portal is reloaded and
+       the direct/relay backend has to be swapped. */
+    void stop();
 
     virtual void addNotification(const QString &appId, const QString &portalId, const QVariantMap &props) = 0;
     virtual void removeNotification(const QString &appId, const QString &portalId) = 0;
@@ -106,6 +112,10 @@ protected:
 
     /* For the startup log line: what this backend does with what it gets. */
     virtual const char *describe() const = 0;
+
+private:
+    bool m_started = false;
+    PortalNotificationsAdaptor *m_adaptor = nullptr;
 };
 
 class PortalNotificationsAdaptor : public QDBusAbstractAdaptor

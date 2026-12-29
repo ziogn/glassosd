@@ -202,12 +202,16 @@ void JobBridge::flush()
 
 void JobBridge::notificationClosed(uint id, uint reason)
 {
-    if (reason == CloseReason::Closed) {
-        return;
-    }
     for (auto it = m_jobs.begin(); it != m_jobs.end(); ++it) {
         if (it->notificationId == id) {
-            it->dismissed = true;
+            if (reason == CloseReason::Dismissed) {
+                it->dismissed = true;
+            } else {
+                /* Expired or closed from outside: the job is still running and
+                   must be shown again once display is allowed. */
+                it->notificationId = 0;
+                it->dirty = true;
+            }
             return;
         }
     }
@@ -370,5 +374,12 @@ void JobBridge::present(Job &job, bool final, quint32 code, const QString &messa
        in the application's own name ("Dolphin"), where the id would be shown
        as it stands ("ORG.KDE.DOLPHIN"). */
     const uint id = m_server->handleNotify(QString(), job.notificationId, QString(), summary, body, {}, hints, timeout);
-    job.notificationId = id;
+    if (id != 0 && m_server->model()->isLive(id)) {
+        job.notificationId = id;
+    } else {
+        /* Suppressed on arrival (DND, lock screen, a rule): keep the job dirty
+           so the next flush tries again when display is allowed. */
+        job.notificationId = 0;
+        job.dirty = true;
+    }
 }

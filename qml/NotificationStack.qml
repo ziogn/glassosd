@@ -157,6 +157,7 @@ Window {
         function onRowsInserted() { win.refreshKeyboardFocus() }
         function onRowsRemoved()  { win.refreshKeyboardFocus() }
         function onModelReset()   { win.refreshKeyboardFocus() }
+        function onDataChanged()  { win.refreshKeyboardFocus() }
     }
 
     ColumnLayout {

@@ -233,4 +233,5 @@ private:
     QTimer m_tick;
     QSet<uint> m_hovered;
     bool m_hoverPause = true;
+    uint m_nextSyntheticId = NotificationId::snoozeMask + 1;
 };

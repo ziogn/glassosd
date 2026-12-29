@@ -19,6 +19,8 @@
 #include <QFileInfo>
 #include <QIcon>
 #include <QImage>
+#include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 
 using namespace NotificationWire;
@@ -46,15 +48,17 @@ QString cacheSound(const QByteArray &bytes)
     }
     const QString path = dir + QLatin1Char('/')
         + QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().left(32));
-    if (QFileInfo::exists(path)) {
+    if (QFileInfo(path).exists() && QFileInfo(path).size() == bytes.size()) {
         return path;
     }
-    QFile f(path);
+    QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size()) {
-        f.remove();
+        f.cancelWriting();
         return {};
     }
-    f.close();
+    if (!f.commit()) {
+        return {};
+    }
 
     /* Bounded, because the contents are chosen by the applications sending
        notifications rather than by us: one that sends a different sound every
@@ -99,7 +103,7 @@ PortalServer::PortalServer(NotificationServer *server, NotificationModel *model,
             invoke(id, it->replyAction, text);
         }
     });
-    connect(m_model, &NotificationModel::notificationClosed, this, [this](uint id, uint) {
+    connect(m_server, &NotificationServer::closed, this, [this](uint id, uint) {
         if (owns(id)) {
             forget(id);
         }
@@ -268,9 +272,8 @@ void PortalServer::addNotification(const QString &appId,
            glassosd, so the sender's name for it is remembered rather than
            exposed. */
         n.actions << QStringLiteral("default") << QString();
-        entry.targets.insert(QStringLiteral("default"),
-                             p.value(QStringLiteral("default-action-target")));
-        entry.targets.insert(QStringLiteral("default-action-name"), defaultAction);
+        entry.defaultActionName = defaultAction.toString();
+        entry.defaultActionTarget = p.value(QStringLiteral("default-action-target"));
     }
 
     /* Read from either shape an aa{sv} can take: still marshalled, as it
@@ -286,6 +289,9 @@ void PortalServer::addNotification(const QString &appId,
         }
     }
     {
+        QSet<QString> usedKeys;
+        usedKeys.insert(QStringLiteral("default"));
+        usedKeys.insert(QStringLiteral("inline-reply"));
         for (const QVariantMap &raw : buttons) {
             QVariantMap button;
             for (auto bit = raw.cbegin(); bit != raw.cend(); ++bit) {
@@ -295,13 +301,26 @@ void PortalServer::addNotification(const QString &appId,
             if (action.isEmpty()) {
                 continue;
             }
-            entry.targets.insert(action, button.value(QStringLiteral("target")));
+            /* A button named "default" or "inline-reply" would collide with
+               the model's reserved keys, and duplicate button names would
+               clobber each other's targets. Remap those to an internal key
+               and remember the real name for dispatch. */
+            QString key = action;
+            int suffix = 1;
+            while (usedKeys.contains(key)) {
+                key = action + QStringLiteral("#%1").arg(++suffix);
+            }
+            usedKeys.insert(key);
+            entry.targets.insert(key, button.value(QStringLiteral("target")));
+            if (key != action) {
+                entry.actionNames.insert(key, action);
+            }
 
             if (button.value(QStringLiteral("purpose")).toString() == kReplyPurpose) {
                 /* Rendered as the reply field rather than a button, which is
                    what the purpose is asking for. A label is optional here
                    precisely because the server is expected to know better. */
-                entry.replyAction = action;
+                entry.replyAction = key;
                 n.inlineReply = true;
                 n.replySubmitText = button.value(QStringLiteral("label")).toString();
                 continue;
@@ -312,7 +331,7 @@ void PortalServer::addNotification(const QString &appId,
                    is one the spec says to drop, not to render blank. */
                 continue;
             }
-            n.actions << action << label;
+            n.actions << key << label;
         }
     }
 
@@ -339,18 +358,28 @@ void PortalServer::invoke(uint id, const QString &action, const QString &respons
         return;
     }
     const Entry entry = it.value();
-    const QString token = m_tokens.take(id);
 
     /* The name the sender gave its default action, recovered now that the
        click has happened. */
     QString name = action;
+    QVariant target;
     if (action == QLatin1String("default")) {
-        name = entry.targets.value(QStringLiteral("default-action-name")).toString();
+        name = entry.defaultActionName;
         if (name.isEmpty()) {
             return;
         }
+        target = entry.defaultActionTarget;
+    } else {
+        name = entry.actionNames.value(action, action);
+        target = entry.targets.value(action);
     }
-    dispatchAction(entry.appId, entry.portalId, name, entry.targets.value(action), response, token);
+    if (name.isEmpty()) {
+        return;
+    }
+    /* Consume the token only once we know this invocation is going to be
+       dispatched, so a rejected click does not silently drop it. */
+    const QString token = m_tokens.take(id);
+    dispatchAction(entry.appId, entry.portalId, name, target, response, token);
 }
 
 void PortalServer::forget(uint id)

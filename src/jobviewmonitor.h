@@ -65,6 +65,8 @@ public:
        with no KDE job (browsers, Steam, installers) send. Turned into the same
        started/updated/ended sequence a KIO job produces. */
     void onLauncherEntry(const QString &sender, const QString &appUri, const QVariantMap &props);
+    /* A client's unique name left the bus; drop everything it still owns. */
+    void onNameOwnerChanged(const QString &name, const QString &newOwner);
 
     /* Bounds on what an arbitrary session client can make us remember. */
     static constexpr int maxPending = 64;
@@ -86,5 +88,8 @@ private:
     QHash<QString, bool> m_open;
     /* Launcher entries currently showing progress: path -> last fraction. */
     QHash<QString, double> m_launcher;
+    /* Which client's unique name each announced job belongs to. */
+    QHash<QString, QString> m_owners;
+    bool m_filterInstalled = false;
     bool m_appProgress = true;
 };

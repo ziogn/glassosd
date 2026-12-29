@@ -56,4 +56,5 @@ private:
 
     DBusConnection *m_conn = nullptr;
     QSocketNotifier *m_notifier = nullptr;
+    bool m_filterInstalled = false;
 };

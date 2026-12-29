@@ -19,7 +19,11 @@ Item {
     /* 0..1. Held locally while dragging so the thumb tracks the finger even
        if the backend is slow to report the new value back. */
     property real value: 0
+    property real minValue: 0
     property bool muted: false
+    property bool dragging: false
+    property real dragValue: 0
+    readonly property real shownValue: dragging ? dragValue : value
     signal moved(real v)
     signal iconClicked()
 
@@ -71,7 +75,7 @@ Item {
                 color: Style.trackColor
 
                 Rectangle {
-                    width: Math.max(height, parent.width * root.value)
+                    width: Math.max(height, parent.width * root.shownValue)
                     height: parent.height
                     radius: height / 2
                     color: root.muted ? Style.foregroundDim : Style.accent
@@ -96,7 +100,7 @@ Item {
                 border.width: 1
                 anchors.verticalCenter: parent.verticalCenter
                 x: Math.max(0, Math.min(parent.width - width,
-                                        parent.width * root.value - width / 2))
+                                        parent.width * root.shownValue - width / 2))
                 scale: drag.pressed ? 1.15 : (drag.containsMouse ? 1.08 : 1.0)
                 Behavior on scale { NumberAnimation { duration: 90 } }
                 Behavior on x {
@@ -112,18 +116,28 @@ Item {
                 cursorShape: Qt.PointingHandCursor
 
                 function apply(mx) {
-                    const v = Math.max(0, Math.min(1, mx / width))
-                    root.value = v
+                    const v = Math.max(root.minValue, Math.min(1, mx / width))
+                    root.dragValue = v
+                    root.dragging = true
                     root.moved(v)
                 }
                 onPressed: (m) => apply(m.x)
                 onPositionChanged: (m) => { if (pressed) apply(m.x) }
+                onReleased: root.dragging = false
                 /* Wheel matches what the same key does elsewhere: 5% steps. */
                 onWheel: (w) => {
                     const step = w.angleDelta.y > 0 ? 0.05 : -0.05
-                    const v = Math.max(0, Math.min(1, root.value + step))
-                    root.value = v
+                    const base = root.dragging ? root.dragValue : root.value
+                    const v = Math.max(root.minValue, Math.min(1, base + step))
+                    root.dragValue = v
+                    root.dragging = true
                     root.moved(v)
+                    wheelRelease.restart()
+                }
+                Timer {
+                    id: wheelRelease
+                    interval: 200
+                    onTriggered: root.dragging = false
                 }
             }
         }
@@ -131,7 +145,7 @@ Item {
         Text {
             Layout.preferredWidth: Style.px(34)
             horizontalAlignment: Text.AlignRight
-            text: Math.round(root.value * 100) + "%"
+            text: Math.round(root.shownValue * 100) + "%"
             color: Style.foregroundDim
             font: Style.panelFont("body", -1)
         }
