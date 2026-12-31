@@ -2,9 +2,21 @@
 
 - 审查日期：2026-12-29
 - 仓库：`/home/ziogn/vsprojects/glassosd`
-- 分支：`main`，HEAD `d6e1cb0`（Merge pull request #18 from ziogn/feat/panel-dialog-animations）
+- 分支：`main`，审查基线 HEAD `d6e1cb0`（Merge pull request #18 from ziogn/feat/panel-dialog-animations）
 - 审查方式：只读；并行审查通知、OSD/系统、Portal/配置、测试、QML，主代理回读源码复核关键结论
-- 状态：审查
+- 状态：已修复（2026-12-30，修复提交 `d0c476a`）
+
+## 修复更新（2026-12-30）
+
+- 审查报告中的 44 条问题已全部修复，修复提交为 `d0c476a fix: address code review findings`，已推送至 `origin/main`。
+- 变更规模：43 个文件（42 个源码/QML/测试文件修改 + 新增本报告），+1266 / -204。
+- 修复范围：通知/历史模型与图片提供器线程安全；Job/Portal/MPRIS/Watcher/声音播放器生命周期与竞态；配置热重载、规则字面量匹配、AppCatalog/ThemeConfig/JsonStore 健壮性；SurfaceWindow 输入遮罩与模糊热重载；QML 滑块绑定、搜索输入、通知栈焦点、图标 URL 编码；两处测试弱断言。
+- 修复后验证：
+  - `cmake --build build-local -j4` → EXIT 0
+  - `ctest --test-dir build-local --output-on-failure` → 17/17 通过，EXIT 0
+  - `git diff --check` → 无输出，EXIT 0
+- 说明：第 7 条原文“仅 reason == Closed 才标记 dismissed”为笔误，正确语义是仅 `Dismissed`（用户关闭）标记 dismissed，`Expired` 与 `Closed` 不标记；修复代码按正确语义实现。
+- 以下“当前代码情况”与“问题清单”保留审查基线 `d6e1cb0` 的原始记录；其中所述问题均已在 `d0c476a` 解决。
 
 ## 一、当前代码情况
 
@@ -15,7 +27,7 @@
 
 ## 二、问题清单
 
-> 按严重度降序；共 44 条。“测试覆盖”指现有 `tests/` 是否覆盖该触发路径。
+> 按严重度降序；共 44 条。“测试覆盖”指现有 `tests/` 是否覆盖该触发路径。修复状态：全部 44 条已在 `d0c476a` 修复。
 
 ### 高
 
