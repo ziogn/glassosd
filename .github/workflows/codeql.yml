@@ -1,9 +1,10 @@
-# SPDX-FileCopyrightText: 2026 glassosd contributors
+# SPDX-FileCopyrightText: 2026 notihub contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Worth having here specifically because glassosd parses untrusted input: any
+# Worth having here specifically because notiHub parses untrusted input: any
 # application on the session bus can hand it arbitrary strings, raw image
-# buffers and D-Bus structures, and the OSD monitor talks to libdbus in C.
+# buffers and D-Bus structures. CodeQL's Rust support needs a manual build,
+# so this builds the daemon and CLI with Cargo before analysis.
 name: codeql
 
 on:
@@ -20,39 +21,30 @@ jobs:
     permissions:
       security-events: write
       contents: read
-    container: fedora:44
 
     steps:
       - name: Install build dependencies
         run: |
-          dnf install -y --setopt=install_weak_deps=False \
-            cmake gcc-c++ ninja-build extra-cmake-modules dbus-devel \
-            qt6-qtbase-devel qt6-qtdeclarative-devel layer-shell-qt-devel \
-            kf6-kwindowsystem-devel kf6-kguiaddons-devel kf6-kconfig-devel \
-            kf6-ki18n-devel kf6-kglobalaccel-devel \
-            kf6-kstatusnotifieritem-devel kf6-kidletime-devel \
-            systemd-devel git nodejs
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libxkbcommon-dev libwayland-dev
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          rustup default 1.88.0
+          rustc --version
+          cargo --version
 
       - uses: github/codeql-action/init@v4
         with:
-          languages: c-cpp
+          languages: rust
+          build-mode: manual
           queries: security-and-quality
-          # Two style rules whose every hit has been in Qt's moc output
-          # (build/*_autogen/moc_*.cpp), which is generated and not ours to
-          # change. For a traced C++ build, paths-ignore does not apply, so
-          # the rules themselves are left out.
-          config: |
-            query-filters:
-              - exclude:
-                  id: cpp/trivial-switch
-              - exclude:
-                  id: cpp/poorly-documented-function
 
       - name: Build
-        run: |
-          cmake -B build -GNinja -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build -j$(nproc)
+        run: cargo build --locked --release -p notihub-daemon -p notihub-cli
 
       - uses: github/codeql-action/analyze@v4

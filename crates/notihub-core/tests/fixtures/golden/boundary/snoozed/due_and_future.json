@@ -1,0 +1,32 @@
+[
+    {
+        "wakeAt": "2020-01-01T00:00:00Z",
+        "app": "合成应用 D",
+        "summary": "已到期 1",
+        "body": "到期正文",
+        "urgency": 1,
+        "timeout": -1,
+        "actions": []
+    },
+    {
+        "wakeAt": "2099-01-01T00:00:00Z",
+        "app": "合成应用 F",
+        "summary": "未到期",
+        "body": "未来正文",
+        "urgency": 1,
+        "timeout": -1,
+        "actions": []
+    },
+    {
+        "wakeAt": "2021-01-01T00:00:00+08:00",
+        "app": "合成应用 D",
+        "summary": "已到期 2",
+        "body": "带时区偏移",
+        "urgency": 2,
+        "timeout": 3000,
+        "actions": [
+            "default",
+            "查看"
+        ]
+    }
+]

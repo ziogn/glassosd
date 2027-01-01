@@ -1,5 +1,5 @@
 <!--
-SPDX-FileCopyrightText: 2026 glassosd contributors
+SPDX-FileCopyrightText: 2026 notihub contributors
 SPDX-License-Identifier: GPL-2.0-or-later
 -->
 
@@ -17,7 +17,7 @@ rather not be.
 
 ## What is in scope
 
-glassosd is a session daemon that owns `org.freedesktop.Notifications` and
+notiHub is a session daemon that owns `org.freedesktop.Notifications` and
 renders arbitrary content supplied by any application on the session bus.
 The interesting surface is therefore **untrusted input from that bus**:
 
@@ -25,7 +25,7 @@ The interesting surface is therefore **untrusted input from that bus**:
 - Raw image data passed through the `image-data` / `icon_data` hints
 - Icon paths and `desktop-entry` hints
 - Action keys and inline-reply text
-- D-Bus message structures on `org.glassosd.Control`
+- D-Bus message structures on `org.notihub.Control`
 - Theme and config files, which are parsed at startup and on change
 
 Things like a malformed image hint crashing the daemon, a body string escaping
@@ -35,18 +35,19 @@ all in scope.
 ## What is not
 
 - **A notification daemon shows what applications send it.** An application
-  posting misleading text is that application's problem, not a glassosd
+  posting misleading text is that application's problem, not a notiHub
   vulnerability. Notifications are not a trusted display surface.
 - Anything requiring an attacker who already has your session bus. Session bus
   access is already sufficient to read your keyring, take screenshots and run
   programs as you.
 - `Command=` in a `[Button …]` group running arbitrary shell. That is the
   documented purpose of the field, and the config file is yours.
-- Bugs in Qt, KDE Frameworks or your compositor. Please report those upstream.
+- Bugs in the Rust ecosystem crates, your Wayland compositor or external
+  helpers. Please report those upstream.
 
 ## Supported versions
 
-The latest release only. glassosd is pre-1.0 and there are no maintenance
-branches.
+The latest release only. notiHub 1.0.0 is the first release and there are no
+maintenance branches.
 
 [pvr]: https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability

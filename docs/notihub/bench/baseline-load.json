@@ -1,0 +1,76 @@
+{
+  "generated_at": "2027-01-01T02:42:19+0800",
+  "target": "/home/ziogn/vsprojects/glassosd/build-local/glassosd",
+  "host": {
+    "hostname": "ziogn",
+    "kernel": "6.12.122+deb13-amd64",
+    "machine": "x86_64",
+    "wayland_display": "wayland-0",
+    "xdg_current_desktop": "KDE",
+    "session_type": "wayland",
+    "page_cache_dropped": false,
+    "page_cache_note": "not dropped: no root (would need sync + /proc/sys/vm/drop_caches)"
+  },
+  "load": {
+    "target": "/home/ziogn/vsprojects/glassosd/build-local/glassosd",
+    "method": "default config, fresh XDG tree per scenario",
+    "burst_same_app": {
+      "sent": 30,
+      "replies": 30,
+      "errors": [],
+      "call_wall_ms": 22.76,
+      "call_latency_ms": {
+        "n": 30,
+        "min_ms": 6.481,
+        "median_ms": 12.053,
+        "mean_ms": 12.023,
+        "p95_ms": 15.412,
+        "max_ms": 15.608
+      },
+      "dismiss_all_card_count": 1,
+      "expected_merged_cards": 1,
+      "merged_single_card": true,
+      "history_entries": 30,
+      "expected_history_entries": 30,
+      "history_ids_match": true,
+      "lost_notifications": 0
+    },
+    "burst_mixed": {
+      "sent": 28,
+      "replies": 28,
+      "errors": [],
+      "call_wall_ms": 43.94,
+      "call_latency_ms": {
+        "n": 28,
+        "min_ms": 5.429,
+        "median_ms": 23.628,
+        "mean_ms": 21.892,
+        "p95_ms": 30.159,
+        "max_ms": 30.896
+      },
+      "dismiss_all_card_count": 4,
+      "expected_merged_cards": 4,
+      "merged_cards_match": true,
+      "history_entries": 28,
+      "expected_history_entries": 28,
+      "history_ids_match": true,
+      "lost_notifications": 0
+    },
+    "history_capacity": {
+      "sent": 210,
+      "history_entries": 200,
+      "expected_history_entries": 200,
+      "capacity_respected": true,
+      "newest_200_kept": true,
+      "call_wall_ms": 216.46,
+      "call_latency_ms": {
+        "n": 1,
+        "min_ms": 1.031,
+        "median_ms": 1.031,
+        "mean_ms": 1.031,
+        "p95_ms": 1.031,
+        "max_ms": 1.031
+      }
+    }
+  }
+}

@@ -1,18 +1,77 @@
+# SPDX-FileCopyrightText: 2026 notihub contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
 version = 1
-SPDX-PackageName = "glassosd"
-SPDX-PackageSupplier = "glassosd contributors"
-SPDX-PackageDownloadLocation = "https://github.com/glassosd/glassosd"
+SPDX-PackageName = "notiHub"
+SPDX-PackageSupplier = "notiHub contributors"
+SPDX-PackageDownloadLocation = "https://github.com/ziogn/notiHub"
 
 # The icon set is drawn for this project. CC0 so anyone can lift it into a
 # theme, a bar, or another shell without inheriting the GPL.
 [[annotations]]
-path = "qml/icons/**.svg"
+path = "crates/notihub-ui/icons/**.svg"
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 glassosd contributors"
+SPDX-FileCopyrightText = "2026 notihub contributors"
 SPDX-License-Identifier = "CC0-1.0"
 
+# Vendored copy of iced_exdevtools 0.19.1 from crates.io, patched locally for
+# the layer-shell keymap wildcard arm. The upstream crate declares MIT and
+# names its authors in Cargo.toml; those copyright holders are kept here.
+# The upstream repository is https://github.com/waycrate/exwlshelleventloop.
+# License text: LICENSES/MIT.txt.
 [[annotations]]
-path = [".github/**", "SECURITY.md", "CONTRIBUTING.md", "data/**", "packaging/**", "themes/**", "README.md", ".gitignore", "screenshots/**"]
+path = ["vendor/iced_exdevtools/**", "prototype/stack-probe/vendor/iced_exdevtools/**", "LICENSES/MIT.txt"]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 glassosd contributors"
+SPDX-FileCopyrightText = ["Decodertalkers <aakari@tutanota.com>", "Aakash Sen Sharma <aakashsensharma@gmail.com>"]
+SPDX-License-Identifier = "MIT"
+
+# Project files without an inline SPDX header: build metadata, packaging,
+# themes, translations, docs, fixtures, scripts and the vendored-free
+# prototype trees. Files that do carry an inline SPDX header keep it; the
+# aggregate below only adds the same GPL-2.0-or-later declaration for them.
+[[annotations]]
+path = [
+  ".github/**",
+  ".cargo/**",
+  ".gitignore",
+  "Cargo.toml",
+  "Cargo.lock",
+  "README.md",
+  "README.zh-CN.md",
+  "SECURITY.md",
+  "CONTRIBUTING.md",
+  "CONTRIBUTING.zh-CN.md",
+  "packaging/**",
+  "themes/**",
+  "screenshots/**",
+  "man/**",
+  "po/**",
+  "tools/**",
+  "reports/**",
+  "docs/**",
+  "crates/**/Cargo.toml",
+  "crates/**/README.md",
+  "crates/**/src/**",
+  "crates/**/tests/**",
+  "crates/**/screenshots/**",
+  "prototype/selection-gui-probe/**",
+  "prototype/selection-probe/**",
+  "prototype/stack-probe/Cargo.toml",
+  "prototype/stack-probe/Cargo.lock",
+  "prototype/stack-probe/src/**",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 notihub contributors"
 SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# The license texts themselves.
+[[annotations]]
+path = ["LICENSE", "LICENSES/GPL-2.0-or-later.txt"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 notihub contributors"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
+path = "LICENSES/CC0-1.0.txt"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 notihub contributors"
+SPDX-License-Identifier = "CC0-1.0"

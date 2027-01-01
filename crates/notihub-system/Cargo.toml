@@ -1,0 +1,12 @@
+[package]
+name = "notihub-system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Best-effort session control probes for the notiHub control centre"
+
+[dependencies]
+zbus = { version = "5", default-features = false, features = ["tokio", "blocking-api"] }

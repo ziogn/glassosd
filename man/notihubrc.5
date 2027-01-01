@@ -1,0 +1,1407 @@
+.\" SPDX-FileCopyrightText: 2026 notihub contributors
+.\" SPDX-License-Identifier: GPL-2.0-or-later
+.TH NOTIHUBRC 5 "2026-08-29" "notihub" "File Formats"
+.SH NAME
+notihubrc \- configuration file for notihub
+.SH SYNOPSIS
+.I ~/.config/notihubrc
+.SH DESCRIPTION
+An INI file in the KConfig style: groups in square brackets, then
+.IR key = value
+lines.
+.PP
+Every key has a
+.BR notihubctl (1)
+equivalent that applies live, without a restart, and writing the file by hand
+has the same effect. The exception is
+.BR Modules ,
+which is read once at startup.
+.SH THE NOTIFICATIONS GROUP
+.TP
+.B Enabled
+Whether popups appear at all. Default true.
+.TP
+.B Language
+Language for notihub and the notification centre: \fBsystem\fR (default),
+\fBen\fR or \fBzh_CN\fR.
+.B system
+follows the desktop locale; invalid values fall back to it.
+.B en
+forces English and
+.B zh_CN
+forces Simplified Chinese. The change applies immediately, without a
+restart.
+.TP
+.B Limit
+How many popups may be on screen at once. Default 4.
+.TP
+.B HistoryLength
+How many notifications history keeps. Default 200. Identical repeats collapse
+onto one counted entry, so a repeating sender occupies one slot rather than
+hundreds.
+.TP
+.B Timeout ", " TimeoutLow ", " TimeoutCritical
+How long popups stay, in milliseconds; 0 means until dismissed. Defaults 6000,
+4000 and 0. A notification's own requested timeout wins where it sets one.
+.TP
+.B HoverPause
+Hold a popup open while the pointer is on it. Default true.
+.TP
+.B DoNotDisturb
+Whether Do Not Disturb is on. Persists across login. Suppressed notifications
+are still recorded.
+.TP
+.B IndicateHidden
+Whether a "+N more" row is shown when the display limit holds notifications
+back. Default true.
+.TP
+.B CoalesceThreshold ", " CoalesceWindowMs
+How many notifications from one application within how long collapse into a
+single card. Defaults 3 and 20000.
+.TP
+.B AutoCollapseOver
+Group size at which the notification centre opens a group folded. Default 3.
+.TP
+.B IdleThresholdMs
+How long without input before the daemon considers you away. Default 120000.
+.TP
+.B NewestFirst
+Whether history lists the newest entry at the top. Default false, which puts it
+at the bottom the way a message thread does, since the centre opens scrolled
+there.
+.TP
+.B SnoozeMinutes
+How long the snooze button on a popup defers it, in minutes. Default 10.
+.TP
+.B QuietWhileBusy
+Hold notifications back while an application is asking that the screen not
+blank. Default false. See
+.B QUIET WHILE BUSY
+below.
+.TP
+.B JobProgress
+Show file copies, moves, extractions and other KDE file operations as progress
+cards, and the taskbar progress of apps with no KDE job (Chromium-based
+browsers, Steam). Default true. Dolphin, Ark and other KIO applications report these to
+Plasma's job view rather than to the notification interface, and Plasma's own
+popups for them are absent while notihub serves the notifications, so they
+would otherwise show nothing. notihub only listens. The cards are read-only:
+pause and cancel have to come from plasmashell, which owns the job view and
+cannot be replaced. Setting this to false does not restore Plasma's cards; it
+means no file progress is shown. Read at startup. Has no effect while another
+daemon serves the notifications.
+.TP
+.B AppProgress
+Whether the taskbar progress of apps with no KDE job is shown as a card (see
+JobProgress). Default true. Terminals report the progress of apt, cargo and
+systemd this way. Set it to false to keep the cards for Dolphin and other KIO
+jobs but drop these; to hide a single app instead, use a rule, for example
+\fBnotihubctl rule\-set no\-term\-progress category=transfer desktop_entry=org.kde.konsole skip_display=true\fR.
+Read at startup; needs JobProgress.
+.TP
+.B LockscreenPrivacy
+What notifications show while the session is locked:
+.BR show " (default), " hide\-content " or " hide .
+.B hide\-content
+keeps the card but withholds its summary and body until the session is
+unlocked, at which point they appear without the sender resending anything.
+.B hide
+keeps it off the screen altogether; it is still recorded, and is in the
+notification centre afterwards.
+.IP
+An application may ask for itself, per notification, using the portal's
+.B hide\-on\-lockscreen
+and
+.B hide\-content\-on\-lockscreen
+display hints, and a sender that asks is always honoured over this setting.
+This one is the answer for the overwhelming majority that ask nothing.
+.IP
+Requires something on the session bus to own
+.BR org.freedesktop.ScreenSaver ,
+which KWin and GNOME both do. A session where nothing does — a bare wlroots
+compositor with swaylock and no other service — cannot be observed from here,
+is treated as unlocked, and says so once at startup.
+.TP
+.B Portal
+Whether notihub handles portal notifications itself \(em the ones sandboxed
+applications send through
+.BR xdg\-desktop\-portal .
+Default true; read once at startup.
+.IP
+Whatever this says, notihub always answers the portal. The portal starts
+whichever backend
+.I portals.conf
+names and waits for it, so a notihub that declined would stall the portal for
+25 seconds at every start, and fail it outright when that happens twice. True,
+with notihub owning
+.BR org.freedesktop.Notifications :
+portal notifications are handled directly, at version 2 of the interface.
+False, or another daemon owning the notifications: each one is relayed to
+whichever daemon does, at version 1, the way
+.B xdg\-desktop\-portal\-gtk
+does it, so they all end up in one place.
+.IP
+The portal only routes here when
+.I portals.conf
+names notihub; see
+.BR notihub\-setup .
+When another daemon is serving notifications but the routing still points
+here, notihub says so once at startup, since that is almost always
+configuration left behind after switching away from it.
+.SH THE APPEARANCE GROUP
+.TP
+.B Theme
+.B dark
+or
+.BR light .
+.TP
+.B ThemeFile
+Name of a theme in the search path; see
+.B THEMES
+below.
+.TP
+.B AccentColor
+Overrides the theme's accent. Darkened automatically if it would fail contrast.
+.TP
+.B Scale
+Size multiplier for all text and spacing, 0.6 to 2.0. Applied on top of the
+display's own scale factor.
+.TP
+.B FontSize
+Parsed for compatibility but ignored. Font sizes are configured in
+.B FONT CONFIGURATION
+below.
+.TP
+.B NotifyWidth
+Shared width of notification popups and the notification centre (including its
+built-in Configure view) in logical pixels, 240 to 900. Default 380. The
+Configure view's
+.I Panel configuration
+category sets the same key and has a
+.I Reset
+button returning it to 380; dragging an inner panel border resizes live and
+saves on release.
+.TP
+.B Solidity
+Pushes every glass surface toward opaque, 0.0 to 1.0. 0 keeps the tuned glass.
+Intended for compositors that do not blur, where translucency is merely
+see\-through.
+.TP
+.B NotifyPosition ", " NotifyMarginX ", " NotifyMarginY
+Where popups sit, and extra clearance from the anchored edges. See
+.B POSITION
+below. The notification centre's Configure view (弹窗与超时 category) can
+change all three live, in the range 0 to 2000 for the margins.
+.TP
+.B CentrePosition ", " OsdPosition
+Which side the control centre opens on, and whether the OSD sits at the top,
+centre or bottom.
+.TP
+.B Widgets
+The
+.I control centre's
+contents, in order \(em not the popups. See
+.B WIDGETS
+below. For what a popup shows, see
+.B NotifyHeader
+next.
+.TP
+.B NotifyHeader
+What the top row of a notification popup contains, in order:
+.BR icon ,
+.BR appname ,
+.BR time ,
+.BR snooze ,
+.BR settings ,
+.BR close .
+Unset means all of them. An empty value hides the row, leaving the summary and
+body alone \(em which is the setting for people who want the text and nothing
+else. Order is honoured, so it also moves the time or puts the close button
+first.
+.PP
+.nf
+notihubctl header appname,time,close
+notihubctl header none
+notihubctl header default
+.fi
+.PP
+Removing
+.B close
+does not strand a notification: clicking the card dismisses it, so does
+middle\-clicking, and so does swiping it aside.
+.TP
+.B OsdIcon
+Whether the volume and brightness OSD draws its icon. Default true. False
+leaves the level and the text.
+.TP
+.B IconStyle
+.B own
+(the default) draws the glyphs notihub ships;
+.B theme
+uses your icon theme's instead, where it has an equivalent. Application icons
+on notifications always come from your theme either way.
+.PP
+Not everything can be swapped. Breeze has no icon for Fn Lock, none for
+keyboard backlight or Bluetooth under a comparable name, and an
+audio\-input\-microphone with no muted counterpart \(em a microphone that
+changes drawing style when you mute it reads worse than one that does not, so
+that pair stays as it is. Those keep notihub's glyphs in either mode.
+.PP
+.nf
+notihubctl icons theme
+notihubctl icons
+.fi
+.TP
+.B ButtonsPerRow
+Columns in the button grid. Default 5.
+.TP
+.B LevelStyle
+.B segmented
+or
+.BR bar ,
+for the volume and brightness indicator.
+.TP
+.B BodyLines ", " CentreBodyLines
+How many lines of body text a popup, and an entry in the control centre, show
+before eliding. 1 to 20; defaults 4 and 3.
+.TP
+.B NotifyLayer
+.B overlay
+(the default) shows popups above fullscreen windows;
+.B top
+keeps them beneath, the way mako does.
+.TP
+.B Blur
+.BR auto " (default), " on " or " off .
+Whether the compositor is assumed to blur behind the glass. Set
+.B off
+on compositors that do not blur \(em sway, river, labwc \(em which also
+closes up the translucency so the surfaces stay readable. Read once at startup.
+.TP
+.B TrayBadge
+Whether the tray icon marks unread notifications. Default on.
+.SH POSITION
+.nf
+notihubctl position bottom\-right
+notihubctl offset 0 160
+.fi
+.PP
+Accepted positions are
+.BR top\-left ,
+.BR top\-centre ,
+.BR top\-right ,
+.BR bottom\-left ,
+.B bottom\-centre
+and
+.BR bottom\-right .
+.PP
+Popups clear your panel or taskbar automatically, whatever its thickness and
+whichever edge it is on: notihub requests no exclusive zone of its own but
+respects everyone else's, so the compositor keeps it out of the way. Nothing to
+configure, and it follows the panel if you move it.
+.PP
+.B offset
+is for what panel awareness cannot cover \(em a browser's tab strip, a video
+player's controls, a game's HUD. None of those reserve an exclusive zone, so
+nothing tells the compositor they are there. Two numbers, X then Y, in logical
+pixels, applied only to the edges you are anchored to; one number sets both.
+Zero is not flush against the screen edge, because the card shadow already
+insets the stack.
+.PP
+The stack always grows away from its anchor, so the newest notification is the
+one nearest the corner you chose, whichever corner that is.
+.SH SCREENS
+With more than one display, each surface can go to a different one. All four
+keys live in
+.BR [Appearance] .
+.TP
+.B Output
+The shared default.
+.B current
+follows the screen you are using \(em the one you last moved the pointer on or
+focused a window on.
+.B primary
+is the primary display. Anything else is a connector name, such as
+.B eDP\-1
+or
+.BR HDMI\-A\-1 ;
+.B notihubctl output
+lists them. Default current.
+.TP
+.BR NotifyOutput ", " OsdOutput ", " CentreOutput
+Override
+.B Output
+for the popups, the volume and brightness OSD, and the notification centre
+respectively. Unset or empty follows
+.BR Output .
+.PP
+The split exists because the right answer differs. Popups are worth parking on
+one screen so they never land over what you are doing on another; the OSD
+answers a key you just pressed, so it belongs where you are looking.
+.PP
+.nf
+notihubctl output popups HDMI\-A\-1
+notihubctl output osd current
+notihubctl output popups default
+.fi
+.PP
+A named output that is not connected falls back to following the current
+screen, with a warning in the log, rather than showing nothing.
+.PP
+Changes apply without a restart, but not to a surface that is on screen at the
+time: moving one would make it vanish and reappear on another display while it
+was being read. The change takes effect the next time that surface appears.
+This matches the compositor, which picks a surface's screen when it is shown
+and does not move one that stays up \(em so a burst of notifications stays on
+the screen it started on even if you move to another mid\-burst.
+.SH MODULES
+Each half runs independently. Off means never constructed: no bus name, no
+Wayland surface, no watchers. Modules are read at startup, so changing one
+needs
+.BR "notihubctl restart" .
+.PP
+The keys live in the
+.B [Modules]
+group and all default to true.
+.B notihubctl module
+takes the shorter name in brackets.
+.TP
+.BR Notifications " (notifications)"
+The daemon and its popups.
+.TP
+.BR NotificationCentre " (centre)"
+The control centre and tray icon.
+.TP
+.BR Osd " (osd)"
+Volume, brightness and media OSD.
+.TP
+.BR LockKeys " (lockkeys)"
+Caps, num and Fn lock OSDs.
+.SH RULES
+A rule is a
+.BI "[Rule " name ]
+group. Matchers decide what it applies to; actions decide what happens. Every
+set matcher must match, and patterns are globs rather than regular expressions,
+matching
+.BR dunst (1)
+so that dunstrc entries can be copied across.
+.PP
+Every matching rule is applied, in order of the rule's name, and later ones
+refine earlier ones rather than the first match winning. Where two rules
+disagree the alphabetically later name is the one that takes effect, so name
+them
+.BR 10\- ,
+.BR 20\- ,
+.B 30\-
+when the order matters \(em the same convention udev and systemd use. The
+position of a group in the file is not significant.
+.PP
+An allow\-list is written this way: a catch\-all that hides everything,
+followed by rules that put a few back.
+.PP
+.nf
+notihubctl rule\-set signal appname=Signal set_stack_tag=chat timeout=8000
+notihubctl rule\-set noisy  appname=Steam skip_display=true
+notihubctl rules
+.fi
+.SS Matchers
+.B appname
+.RB "\(bu " summary
+.RB "\(bu " body
+.RB "\(bu " category
+.RB "\(bu " desktop_entry
+.RB "\(bu " match_urgency
+.RB "\(bu " focus
+.SS Actions
+.TP
+.B set_stack_tag
+Give the notification a tag, so a later notification with the same tag replaces
+it rather than stacking beside it.
+.TP
+.B timeout
+Milliseconds on screen; 0 never expires.
+.TP
+.B set_urgency
+0 low, 1 normal, 2 critical.
+.TP
+.B skip_display
+No popup; still recorded. Takes true or false, and false is meaningful \(em it
+puts back something an earlier rule hid, which is how a focus mode's allow list
+works.
+.TP
+.B history_ignore
+Not recorded either.
+.TP
+.B always_collapsed
+The group opens folded in the centre.
+.TP
+.B sound
+A sound name, a file path, or
+.B none
+to silence this rule. See
+.BR SOUNDS .
+.TP
+.B focus
+Apply only while that focus mode is active.
+.TP
+.B run
+Run a command on match. See
+.B "THE RUN ACTION"
+below.
+.TP
+.B snooze
+Minutes to defer by. The notification is recorded immediately and shown later:
+it arrived, it is waiting, not lost.
+.TP
+.B repeat_window
+Seconds for which a byte\-identical repeat does not reopen a popup. History
+still records every copy.
+.RS
+.PP
+.B set_stack_tag
+alone is not enough for a sender that repeats indefinitely. It collapses copies
+onto the card already up, but only while that card exists: once it expires, the
+next copy has nothing to replace and opens a fresh popup. PowerDevil re\-sends
+an identical low\-battery warning once or twice a second for as long as a device
+is low, so without this you get a new card every time the last one times out.
+.PP
+Matched on app name, summary and body together, so a rule carrying this still
+lets 12%, then 9%, then 6% through as three separate pieces of news. It is the
+repeat that is suppressed, not the subject.
+.RE
+.SS The run action
+.nf
+notihubctl rule\-set logmail appname=Thunderbird "run=/home/me/bin/log.sh %a %s"
+.fi
+.PP
+Placeholders are
+.B %a
+app,
+.B %s
+summary,
+.B %b
+body,
+.B %c
+category,
+.B %u
+urgency and
+.B %i
+id. The same values are exported as
+.BR $NOTIHUB_APP ,
+ .BR $SUMMARY ,
+ .BR $BODY ,
+ .BR $CATEGORY ,
+ .BR $URGENCY ,
+ .B $ID
+and
+ .BR $DESKTOP_ENTRY .
+Only GLASSOSD_APP was renamed (to NOTIHUB_APP); the other six names are unchanged from glassosd.
+.PP
+.B The command is not run through a shell.
+It is split into arguments and executed directly, and placeholders are
+substituted after the split \(em so a summary reading
+.I "x; rm \-rf ~"
+arrives as one argument, not as a command. Anyone can send you a notification;
+treating its text as shell input would be a hole.
+.PP
+That means shell syntax \(em pipes, redirection,
+.B &&
+\(em does not work inline. If you need it, call a shell explicitly and read the
+.IR environment ,
+never a placeholder:
+.PP
+.nf
+.RB "# safe: the value never passes through the parser"
+run=sh \-c 'echo "$SUMMARY" >> ~/notifications.log'
+
+.RB "# unsafe: %s is substituted into a string the shell then parses"
+run=sh \-c 'echo %s >> ~/notifications.log'
+.fi
+.SS Per-app settings in the centre
+The sliders icon on a group header writes these same rules, offering four
+outcomes rather than raw keys:
+.TP
+.B Mute
+.B skip_display
+\(em no popup, still kept in history.
+.TP
+.B Ignore
+.B history_ignore
+plus
+.B skip_display
+\(em dropped entirely.
+.TP
+.B "Never expire"
+.B timeout=0
+\(em popups stay until dismissed.
+.TP
+.B "Always collapsed"
+.B always_collapsed
+\(em the group opens folded.
+.PP
+Ignore holds Mute on for as long as it is set, because a notification kept
+nowhere but still flashing on screen is not what "ignore" means. Turning Ignore
+off clears both.
+.SH FOCUS MODES
+A bundle of rules and an allow or block list, switched as a unit.
+.PP
+.nf
+notihubctl focus\-set work   allow=Signal,Jenkins
+notihubctl focus\-set gaming block=Slack,Discord
+notihubctl focus work
+notihubctl focus off
+.fi
+.PP
+.B allow=
+silences everything except the applications named;
+.B block=
+silences only those. Names are matched against both the application name and
+its desktop entry, since the one you know is whichever you happen to have seen.
+.PP
+Rules can belong to a mode, which is the more powerful half:
+.PP
+.nf
+notihubctl rule\-set standup focus=work appname=Calendar sound=bell
+.fi
+.PP
+A rule carrying
+.B focus=
+is simply not there when that mode is off, so a mode is a bundle rather than a
+set of edits to undo afterwards. Allow and block lists are compiled into rules
+and appended after the hand\-written ones, so there is one engine with one set
+of semantics, and a mode has the final say rather than being quietly undone by
+a rule written months ago. Silenced notifications are still recorded.
+.PP
+In the file, the active mode is
+.B Focus
+in the
+.B [Notifications]
+group, and each mode is a
+.B [Focus <name>]
+group carrying
+.B Allow
+or
+.BR Block ,
+comma\-separated.
+.SH SOUNDS
+The
+.B [Sounds]
+group:
+.TP
+.B Enabled
+Notification sounds. Default true.
+.TP
+.B Osd
+Feedback on volume steps and lock keys. Default false; see
+.B The volume sound
+below.
+.TP
+.B OsdSound
+The name or path that feedback plays. Default
+.BR audio\-volume\-change .
+.PP
+Names are standardised by the XDG sound naming specification, and themes ship
+them under
+.IR /usr/share/sounds/<theme>/stereo/ ,
+so notihub asks for a name and lets your sound theme answer.
+.PP
+The sound is chosen by the notification's
+.I category
+first, since that says what the thing is, and by
+.I urgency
+second, since that only says how much it matters.
+.TP
+.B im.*
+message\-new\-instant
+.TP
+.B email.*
+message
+.TP
+.BR device.added / device.removed
+device\-added / device\-removed
+.TP
+.BR network.connected / network.disconnected
+network\-connectivity\-established / network\-connectivity\-lost
+.TP
+.BR transfer.complete / transfer.error
+complete / dialog\-error
+.PP
+Falling through to urgency: critical is
+.BR dialog\-warning ,
+normal is
+.BR message ,
+low is silent. Only categories with a matching name in the specification are
+mapped, rather than inventing names no theme ships.
+.PP
+.B notihubctl sounds
+lists every name your installed themes provide and which theme is in use. Worth
+checking before writing a rule: the themes are not interchangeable. Freedesktop
+ships 35 names; KDE's
+.B ocean
+adds about 30 more of its own, so a rule naming one of those is silent unless
+ocean is your theme or inherits into it.
+.SS The volume sound
+Off by default:
+.B [Sounds] Osd=true
+or
+.BR "notihubctl osd\-sound on" .
+.PP
+Holding a volume key steps it about every 40 milliseconds, and the
+volume\-change sound in a typical theme lasts longer than that \(em Ocean's is
+300. Sounding on every step starts each copy before the last has finished,
+which comes out as a stutter of clipped clicks. So a run of steps makes one
+sound, about a third of a second after you let go of the key or stop swiping,
+at the level you settled on; the bar shows every step on the way. A single
+press is one sound, the same moment later. Two adjustments close together never overlap: the
+first sound is cut off when the second starts.
+.TP
+.B OsdSound
+The sound to use: a theme name or a path. Empty, the default, is the theme's
+.BR audio\-volume\-change .
+.B /usr/share/sounds/freedesktop/stereo/audio\-volume\-change.oga
+is a short tick if your theme's is long.
+.PP
+On Plasma, turn off Plasma's own volume feedback when enabling this, or every
+change sounds twice: System Settings, Sound, or
+.BR "kwriteconfig6 \-\-file plasmaparc \-\-group General \-\-key AudioFeedback false" .
+.SS Custom sounds
+Two ways, and the first is better.
+.TP
+.B "As part of a theme"
+Drop the file at
+.I ~/.local/share/sounds/<theme>/stereo/<name>.oga
+and use it as
+.BR sound=<name> .
+It then follows theme switching and inheritance like any other name, and one
+name can have different files per theme.
+.TP
+.B "As a path"
+.B sound=/path/to/ding.ogg
+in a rule. No theming, but nothing to set up either.
+.B ~/
+is expanded. A path that does not exist is reported in the journal rather than
+failing silently.
+.PP
+Sounds follow the popup: a muted application, Do Not Disturb and an inhibition
+each silence the sound along with the card, because a notification nobody is
+shown should not announce itself. Bursts are rate limited, so twelve
+notifications arriving together make one sound rather than twelve.
+.PP
+Played through
+.BR canberra\-gtk\-play (1),
+which resolves the name against your theme and its inheritance chain. If that
+is missing,
+.BR paplay (1)
+or
+.BR pw\-play (1)
+play the freedesktop file directly: no theming, but not silence either.
+.SH SCREEN SHARING
+notihub implements the notification server's inhibition API \(em
+.BR Inhibit ,
+.B UnInhibit
+and the
+.B Inhibited
+property, the KDE extension to
+.B org.freedesktop.Notifications
+\(em so anything that already asks Plasma for quiet gets it here too.
+.PP
+.B xdg\-desktop\-portal\-kde
+inhibits notifications while the screen is being cast, which means they stop
+appearing mid\-share without notihub having to watch for screen sharing itself.
+Screen recorders and presentation tools using the same call work for the same
+reason. There is no setting: an application explicitly asking for quiet is
+honoured.
+.PP
+Inhibited notifications are suppressed on screen and still recorded, the same
+as Do Not Disturb. The point is that nobody watching your screen sees them, not
+that you lose them.
+.PP
+An inhibition belongs to the bus name that asked for it and is released when
+that name goes away, so an application crashing mid\-share cannot leave
+notifications silenced for the rest of the session.
+.PP
+Inhibition and Do Not Disturb are tracked separately \(em one is the user's
+choice, the other an application's request \(em so turning Do Not Disturb off
+does not cancel a screen recording's inhibition.
+.PP
+.nf
+gdbus call \-\-session \-d org.freedesktop.Notifications \e
+  \-o /org/freedesktop/Notifications \e
+  \-m org.freedesktop.DBus.Properties.Get \e
+  org.freedesktop.Notifications Inhibited
+.fi
+.SH QUIET WHILE BUSY
+.nf
+notihubctl quiet\-while\-busy on
+.fi
+.PP
+Notifications are held back while an application is asking that the screen not
+blank \(em a video playing, a game, a presentation \(em and are still recorded,
+the same as Do Not Disturb.
+.PP
+.B This is not fullscreen detection.
+On Wayland a client cannot see another window's state, by design, and KWin
+implements no foreign\-toplevel protocol, which is why dunst reports it cannot
+do fullscreen detection here either. What is available is the signal
+applications already send through
+.BR org.freedesktop.PowerManagement.Inhibit ,
+and it is arguably the better question: whether an application says the user is
+watching something is closer to what a notification daemon wants to know than
+whether a window is the size of the screen. A long download can hold the screen
+awake without being fullscreen, and a fullscreen text editor holds nothing.
+.PP
+Measured rather than assumed: PowerDevil takes about five seconds to register
+an inhibition, so a notification arriving in the first few seconds of a video
+still appears. Nothing polls \(em the state is change\-signalled \(em the delay
+is upstream.
+.PP
+This is a third, separate reason to stay quiet, alongside Do Not Disturb and an
+application's own inhibition, so turning any one of them off does not cancel
+the others.
+.SH WIDGETS
+The control centre's contents are a list, using swaync's widget names so a
+migrated config reads the same way.
+.PP
+.nf
+notihubctl widgets "title,mpris,search,notifications,volume,backlight,buttons\-grid"
+notihubctl widgets default
+.fi
+.TP
+.B title
+The heading and the Clear button.
+.TP
+.B mpris
+Media player: art, title, artist, transport controls.
+.TP
+.B volume
+Volume slider; click the icon to mute.
+.TP
+.B dnd
+Do Not Disturb toggle row.
+.TP
+.B search
+Filters history as you type, matching app name, summary and body,
+case\-insensitively. Escape clears it; Escape again closes the centre. Searching
+is a whole\-history question, so typing while drilled into one application
+clears that filter rather than searching only that application while appearing
+to search everything.
+.TP
+.B notifications
+The grouped list, its empty state, and the per\-app settings panel.
+.TP
+.B backlight
+Brightness slider; needs
+.BR brightnessctl (1).
+.TP
+.B buttons\-grid
+The quick\-action grid.
+.PP
+Order in the list is the order on screen, and anything omitted is not built,
+.B notifications
+included.
+.PP
+That is why there is one special case. Before this key was an order it was a
+plain set, and no such list ever named
+.BR notifications ,
+so reading an old config literally would produce a centre with no notifications
+in it \(em which would look like a bad bug rather than a setting. A list that
+does not name
+.B notifications
+is therefore read the old way: the built\-in order, filtered to what was asked
+for, with
+.B title
+and
+.B notifications
+kept regardless. Naming
+.B notifications
+is how you opt in to ordering.
+.B notihubctl widgets
+reports which of the two you are getting.
+.SH THE BUTTON GRID
+Buttons are
+.BI "[Button " name ]
+groups.
+.PP
+.nf
+[Button dnd]
+Icon=dnd
+Label=Do Not Disturb
+Span=2
+Action=toggle\-dnd
+Order=0
+.fi
+.TP
+.B Icon
+A bundled name, or any icon from your theme. Bundled:
+.BR wifi ,
+.BR bluetooth ,
+.BR dnd ,
+.BR settings ,
+.BR lock ,
+.BR power ,
+.BR reboot ,
+.BR media ,
+.BR brightness ,
+.BR volume\-high ,
+.BR volume\-muted ,
+.BR mic\-on ,
+.BR mic\-muted .
+.TP
+.B Label
+Text, or a Nerd Font glyph. Shown instead of an icon when no icon is set, and
+alongside one when
+.B Span
+is greater than 1.
+.TP
+.B Span
+How many grid columns this button occupies. Default 1. A spanning button shows
+its glyph and its label together and drops its tooltip, having said what it is.
+.TP
+.B Tooltip
+Shown on hover. The only place a single\-cell button's name survives.
+.TP
+.B Order
+Sort position.
+.TP
+.B Command
+Any shell command.
+.TP
+.B Action
+One of the built\-ins, which need no external program:
+.BR toggle\-dnd ,
+.BR toggle\-wifi " (via " nmcli ),
+.BR toggle\-bluetooth " (via " rfkill ),
+.BR toggle\-power\-saver " (via power\-profiles\-daemon),"
+.BR clear\-all ,
+.BR lock ,
+.BR reboot ,
+.BR poweroff ,
+.BR logout .
+.PP
+Every
+.B toggle\-
+action renders as a toggle showing live state rather than as a plain button,
+and the state is read fresh each time the grid is drawn, so it stays right when
+something else changes it.
+.PP
+Prefer these to a
+.B Command
+that opens a settings page. A quick action should do the thing:
+.B plasma\-open\-settings kcm_networkmanagement
+starts the whole System Settings shell, which takes seconds, where
+.B toggle\-wifi
+is immediate.
+.SH FONT CONFIGURATION
+Interface fonts are stored separately from themes in
+.IR ~/.config/notihub/fonts.json
+and edited live in the notification centre's Configure view under the
+字体配置 (Font Configuration) category. Panel and popup fonts are configured
+independently; each region has a
+.B shared
+flag (on by default) that makes title and body share one main font and
+fallback list. Unchecking it gives title and body separate font families.
+When it is checked again, the title configuration is kept and applied to the
+body. Font size, weight and letter spacing are always configured separately
+for title and body.
+.PP
+The file is a JSON object with
+.B panel
+and
+.B popup
+objects. Each contains
+.BR shared ,
+.BR titleMain ,
+.BR titleFallbacks ,
+.BR bodyMain ,
+.BR bodyFallbacks ,
+.BR titleSize ,
+.BR titleWeight ,
+.BR titleSpacing ,
+.BR bodySize ,
+.BR bodyWeight " and "
+.BR bodySpacing .
+.B titleMain
+and
+.B bodyMain
+are family names (empty means the system default); the fallback keys are
+ordered arrays of family names. When a glyph is missing from the main font,
+the fallback families are tried in order, then the system default, character
+by character. Saved families that are no longer installed stay in the file and
+are shown as 不可用 (Unavailable); rendering falls back to the next entry.
+Sizes are integer pixels from 10 to 64 (defaults: title 20, body 14). Weights
+are one of 200 (extraLight), 300 (light), 400 (regular), 500 (medium), 700
+(bold, title default) or 900 (heavy); body defaults to 400. Letter spacing is
+from -0.5 to 2 (defaults: title 1.4, body 1); 1 is normal tracking and the
+value maps
+to
+.RI ( spacing " - 1) * 0.1"
+em.
+.PP
+Every change applies immediately and is written to
+.IR ~/.config/notihub/fonts.json .
+Invalid input is rejected, the old value is kept, and the Configure view shows
+the error. Theme
+.B font.*
+keys and
+.B [Appearance] FontSize
+are parsed but ignored, are not migrated, and switching themes never changes
+configured fonts.
+.SH THEMES
+notihub does not parse CSS. Its surfaces are QML, which has no CSS engine, and
+pretending otherwise would mean shipping a fake one. What it has instead is a
+JSON theme file covering the part of a swaync
+.I style.css
+people actually edit: the
+.B @define\-color
+block, the radii, the shadows and the component styles. Fonts are configured
+separately; see
+.B FONT CONFIGURATION
+above.
+.PP
+.nf
+notihubctl themes
+notihubctl theme\-file nord
+notihubctl edit\-theme
+.fi
+.PP
+The same three settings can be changed live from the notification centre's
+Configure view: its 主题配置 (Theme Configuration) category offers the built\-in or a discovered theme
+file, the dark/light palette and an accent colour override. When a custom
+theme file is selected, its Component styles section can also edit
+.BR card.background ,
+.BR panel.background ,
+.BR osd.background ,
+.BR accent ,
+.BR text.primary " and "
+.B radius.card
+in that file and reloads the theme immediately. The built\-in default has no
+file to edit, and no other theme file is changed.
+.PP
+Themes live in
+.IR ~/.config/notihub/themes/NAME.json ,
+which overrides
+.IR ~/.local/share/notihub/themes/ ,
+which overrides
+.IR /usr/share/notihub/themes/ .
+Saving the file re\-themes the running daemon: no restart, no reload command.
+.PP
+Every value is looked up in your theme first and falls back to the built\-in, so
+a theme file only needs the keys you want to change. A two\-line theme is a
+valid theme.
+.SS Shipped themes
+Ten files are installed in the shipped theme directory. Four presets carry a
+.B displayName
+shown in the Configure view:
+.TP
+.I soft\-neumorphic.json
+柔和立体: a light neumorphic theme with two outer shadow layers and inset
+pressed shadows, no glass and no backdrop spots.
+.TP
+.I glass\-light.json
+玻璃质感: light translucent glass on cards, panels and the OSD over two fixed
+radial backdrop spots, with solid content rows. When compositor blur is
+unavailable, or Solidity reaches 1.0, every glass surface falls back to
+.BR #F7F9FC .
+.TP
+.I luxury\-dark.json
+深色高级: a
+.B #0E0E10
+base with
+.B #18181B
+cards, sparing champagne\-gold accents, and roughly 1.25x spacing.
+.TP
+.I matte\-night.json
+智控哑光夜: matte dark surfaces, an amber primary with ice\-blue graphics, no
+glass or halo, 64px hit targets and a 40px OSD readout.
+.PP
+The older
+.IR frosted ,
+.IR glass\-dark ,
+.IR liquid\-glass ,
+.IR material\-dark ,
+.IR nord
+and
+.I rose
+themes are unchanged. New token families are optional: omitting them keeps
+the old behaviour (one
+.B shadow.*
+layer, accent for links and graphics, and glass on every
+surface).
+.SS Colours
+Accepting
+.BR #rgb ,
+.BR #rrggbb ,
+.BR #rrggbbaa ,
+or
+.B rgba(r, g, b, a)
+exactly as written in a swaync stylesheet.
+.TP
+.B accent
+Progress fill, active toggles, focus, the lock\-on chip.
+.TP
+.B accent.on
+Text and icon colour placed on an accent fill. Falls back to white for older
+themes; an AccentColor override picks black or white automatically.
+.TP
+.B accent.graphic
+Icons, graphics, large readouts and progress fills. Never use it for body,
+button or label text, and it is not replaced by an AccentColor override.
+Falls back to the accent when absent.
+.TP
+.B link
+Links and selected labels. Follows an AccentColor override; otherwise falls
+back to the accent.
+.TP
+.B divider
+Hairline separators. Falls back to
+.BR control.edge .
+.TP
+.BR text.primary ", " text.muted ", " text.secondary
+Summaries and headings; the app\-name line; body copy and timestamps.
+.TP
+.BR osd.background ", " panel.background ", " card.background
+The OSD surface, the control centre sheet, the popup surface.
+.TP
+.BR entry.background ", " entry.backgroundHover ", " entry.edge
+Rows inside the control centre, hovered, and the hairline between them.
+.TP
+.B surface.solid
+Tooltips and other fully opaque surfaces.
+.TP
+.BR glass.enabled ", " glass.card ", " glass.panel ", " glass.osd ,
+.B glass.edge
+.RB , " glass.fallback
+Whether glass is used at all, the translucent fills for cards, panels and the
+OSD, the lit edge, and the opaque colour used when blur is unavailable or
+Solidity is 1.0. With
+.B glass.enabled
+false every surface is opaque.
+.TP
+.BR background.enabled ", " background.color ", " background.spots
+The fixed backdrop behind control\-centre views: whether it is drawn, its base
+colour, and a list of radial spots with
+.BR x ,
+.BR y ,
+.BR radius
+(fractions of the view) and a
+.B color
+member.
+.TP
+.BR input.background ", " input.edge
+Text and search input fills and borders; focus uses the accent and
+.BR focus.width .
+.TP
+.BR toggle.off ", " toggle.thumb ", " toggle.knob
+Toggle track when off, its off knob, and its on knob.
+.TP
+.BR slider.thumb ", " slider.thumbEdge
+Slider thumb fill and border.
+.TP
+.BR osd.iconColor ", " osd.valueColor ", " osd.accentColor
+The OSD glyph on an accent chip, the large readout, and the active level or
+progress colour.
+.TP
+.BR glass.edge ", " glass.sheen ", " card.sheen ", " edge.outer
+The lit hairline around a glass surface, its top\-edge highlight, the same on a
+solid card, and the outer border on non\-glass surfaces.
+.TP
+.BR control.fill ", " control.fillHover ", " control.fillActive ", " control.edge
+Buttons, toggles and grid cells: idle, hovered, pressed, and their border.
+.TP
+.B slider.track
+The unfilled part of a slider or progress bar.
+.TP
+.B chip.idle
+An icon container in its inactive state.
+.TP
+.BR card.stackEdge ", " card.stackSeam
+The peeking edges of a grouped stack.
+.TP
+.B urgency.critical
+The critical\-urgency accent.
+.TP
+.B shadow.color
+Drop\-shadow colour.
+.SS Numbers
+.TP
+.B radius.card
+corner radius on cards and popups. Default 16.
+.TP
+.BR radius.panel ", " radius.settings ,
+.RB , " radius.osd ", " radius.button
+Corner radii for the history sheet, settings cards, OSD and main button
+surfaces. Default to the legacy radii when absent.
+.TP
+.B radius.chipRatio
+icon-container roundness; 0.5 is a circle. Default 0.32.
+.TP
+.B radius.pill
+whether small controls are fully rounded. Default true.
+.TP
+.B edge.width
+border thickness. Default 1.
+.TP
+.B focus.width
+Focus ring thickness. Default 2.
+.TP
+.B spacing.padding
+padding inside surfaces. Default 12.
+.TP
+.B spacing.gap
+gap between elements. Default 13.
+.TP
+.B spacing.cardGap
+gap between stacked popups. Default 8.
+.TP
+.B spacing.screenMargin
+distance from the screen edge. Default 10.
+.TP
+.B spacing.osdTopMargin
+how far down the OSD sits. Default 118.
+.TP
+.B size.icon
+icon size. Default 21.
+.TP
+.B size.notifyIcon
+notification icon size. Default 30.
+.TP
+.B size.centreWidth
+no longer used; the notification centre follows NotifyWidth in the Appearance
+group.
+.TP
+.B level.segments
+blocks in the segmented indicator. Default 16.
+.TP
+.B stack.depth
+sheets showing behind a grouped card. Default 2.
+.TP
+.B stack.offset
+how far each sheet peeks below the one in front. Default 9.
+.TP
+.B stack.inset
+how far each sheet is drawn in at the sides. Default 8.
+.TP
+.B stack.falloff
+taper applied to each successive peek. Default 0.78.
+.TP
+.B stack.radius
+corner radius on the sheets. Default radius.card.
+.TP
+.B shadow.opacity
+shadow strength. Default 0.48.
+.TP
+.B shadow.blur
+shadow softness. Default 40.
+.TP
+.B shadow.offsetY
+shadow drop distance. Default 8.
+.TP
+.B shadow.pad
+room reserved for the shadow to render into. Default 42.
+.TP
+.B blur.saturation
+backdrop saturation; 1.0 is off. Default 1.8.
+.TP
+.B blur.contrast
+backdrop contrast, KWin only. Default 0.32.
+.TP
+.B blur.intensity
+backdrop intensity, KWin only. Default 0.92.
+.TP
+.B motion.in
+arrival duration, ms. Default 225.
+.TP
+.B motion.out
+dismissal duration, ms. Default 195.
+.TP
+.B motion.rise
+how far a card rises as it arrives. Default 14.
+.TP
+.B motion.swipeTravel
+how far a card follows a swipe before it stops, in pixels. It cannot leave
+the screen \(em the surface is only as wide as the card and its shadow
+padding \(em so the travel saturates here and the fade carries the rest.
+Defaults to shadow.pad, 42.
+.TP
+.B motion.swipeCommit
+how far the pointer or finger must travel to dismiss, as a fraction of the
+card's width. Default 0.28. Raise it if cards are going away by accident.
+.TP
+.B motion.swipeSpring
+how long a swipe that did not go far enough takes to settle back, ms.
+Default 200.
+.TP
+.B font.family
+Parsed for compatibility but ignored; it no longer decides the interface
+typeface. Configure fonts in the Configure view instead.
+.TP
+.BR font.title.family ", " font.title.generic ,
+.BR font.title.weight ", " font.title.letterSpacing
+Parsed for compatibility but ignored; they no longer decide title fonts,
+weight or letter spacing.
+.TP
+.BR font.body.family ", " font.body.generic ,
+.BR font.body.weight ", " font.body.letterSpacing
+Parsed for compatibility but ignored; they no longer decide body fonts,
+weight or letter spacing.
+.TP
+.B font.size
+Parsed for compatibility but ignored; font sizes are configured in
+.B FONT CONFIGURATION
+above.
+.TP
+.B size.barHeight
+height of the continuous level bar. Default 6.
+.TP
+.B size.osdMinWidth
+minimum OSD width when a level bar is showing. Default 268.
+.TP
+.B size.osdMinWidthText
+minimum OSD width for a text\-only OSD, which needs no room for a bar.
+Default 150.
+.TP
+.BR size.controlHeight ", " size.hitTarget
+Default control height, and the minimum pointer hit target. When
+.B size.hitTarget
+is larger than a control, its interactive area is expanded to that size
+without changing its visual height. Default 0 (legacy size).
+.TP
+.BR size.osdMinHeight ", " size.osdValue
+Minimum OSD panel height, and the OSD readout size in pixels. Zero keeps the
+legacy geometry. The matte\-night theme sets 104 and 40.
+.TP
+.B level.segmentHeight
+height of one block in the segmented indicator. Default 14.
+.TP
+.B level.segmentGap
+gap between blocks in the segmented indicator. Default 3.
+.TP
+.B spacing.pillPaddingH
+horizontal padding inside a fully\-rounded control. Larger than
+.BR spacing.padding ,
+because a pill curves inward at the ends and uniform padding leaves content
+crowding the edge. Default 20.
+.TP
+.B chip.haloWidth
+width of the glow around an active lock chip. Default 5.
+.TP
+.B icon.dimmedOpacity
+opacity of an icon standing in for an off state where there is no distinct
+glyph. Default 0.32.
+.TP
+.B shadow.spread
+how much of
+.B blurMax
+the shadow uses, 0 to 1. Default 1.0.
+.TP
+.B shadow.layers
+A list of shadow layers, each with
+.BR x ,
+.BR y ,
+.BR blur ,
+.BR spread ,
+.B color
+and optional
+.BR inset .
+Non\-inset layers are drawn behind cards, panels and the OSD; when present
+they replace the single
+.B shadow.*
+shadow.
+.TP
+.B shadow.pressed
+Inset shadow layers drawn while a button or card is pressed, using the same
+members. Absent means no pressed shadow.
+.TP
+.B shadow.cards
+Boolean, default false. When true, settings cards in the configuration view
+are drawn as raised cards using
+.B shadow.layers
+when present (and the glass surface when glass is enabled).
+.TP
+.B edge.inner
+second, inner hairline. Unused by the shipped themes; kept because a two\-tone
+edge is what sells glass at OSD size.
+.PP
+.B shadow.pad
+must cover
+.B shadow.blur
+plus
+.BR shadow.offsetY ,
+or the falloff is clipped against the surface edge and the shadow looks weak
+rather than soft.
+.SS A minimal theme
+.nf
+{
+  "accent": "#ff7043",
+  "card.background": "#1a1a1a",
+  "radius.card": 4
+}
+.fi
+.SS Referencing other keys
+A value starting with
+.B @
+resolves to another key, the way
+.B @define\-color
+values get reused in a stylesheet:
+.PP
+.nf
+{
+  "accent": "#88c0d0",
+  "control.edge": "@glass.edge",
+  "slider.track": "@control.fill"
+}
+.fi
+.SS Making it not look like glass
+Set opaque surfaces and turn the sheen off.
+.I material\-dark.json
+and
+.I nord.json
+both do this and are worth reading as worked examples.
+.PP
+.nf
+{
+  "card.background": "#211f26",
+  "panel.background": "#1d1b20",
+  "glass.sheen": "rgba(0, 0, 0, 0)",
+  "card.sheen": "rgba(0, 0, 0, 0)",
+  "blur.saturation": 1.0
+}
+.fi
+.PP
+There is also a one\-shot escape hatch needing no theme file:
+.B notihubctl solidity 1.0
+pushes every glass surface toward opaque.
+.SS If a theme does not load
+A malformed file is reported with the exact byte offset, and the daemon falls
+back to the next theme in the search path rather than starting unstyled. Watch
+for it with
+.BR "journalctl \-\-user \-u notihub \-f" .
+.SH FILES
+.TP
+.I ~/.config/notihubrc
+This file.
+.TP
+.I ~/.config/notihub/fonts.json
+Panel and popup font configuration; see
+.B FONT CONFIGURATION
+above.
+.TP
+.I ~/.config/notihub/themes/
+Themes, highest priority.
+.TP
+.I ~/.local/share/notihub/themes/
+Themes, per user.
+.TP
+.I /usr/share/notihub/themes/
+Themes, shipped.
+.TP
+.I ~/.local/share/notihub/history.json
+Notification history.
+.TP
+.I ~/.local/share/notihub/snoozed.json
+Snoozed notifications and their wake times.
+.SH SEE ALSO
+.BR notihub (1),
+.BR notihubctl (1)
+.SH AUTHORS
+The notihub contributors.

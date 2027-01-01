@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 notiHub contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+# System-wide notiHub notification configuration shipped by
+# notihub-notify-config. Every key below is documented in notihubrc(5) and
+# set to its documented default; edit ~/.config/notihubrc to override it per
+# user.
+#
+# This preset intentionally has 20 default keys and does not set Language
+# or DoNotDisturb.
+
+[Notifications]
+Enabled=true
+Limit=4
+HistoryLength=200
+Timeout=6000
+TimeoutLow=4000
+TimeoutCritical=0
+HoverPause=true
+IndicateHidden=true
+CoalesceThreshold=3
+CoalesceWindowMs=20000
+AutoCollapseOver=3
+IdleThresholdMs=120000
+NewestFirst=false
+SnoozeMinutes=10
+QuietWhileBusy=false
+JobProgress=true
+AppProgress=true
+LockscreenPrivacy=show
+Portal=true
+
+[Appearance]
+NotifyPosition=top-right

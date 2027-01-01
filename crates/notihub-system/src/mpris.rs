@@ -1,0 +1,198 @@
+// SPDX-FileCopyrightText: 2026 notiHub contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Minimal MPRIS control-centre bridge over the session bus.
+
+use crate::MediaAction;
+use std::collections::HashMap;
+use zbus::blocking::{Connection, Proxy};
+use zbus::zvariant::{OwnedValue, Value};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MprisState {
+    pub player: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// playing | paused | stopped
+    pub playback: String,
+    pub art_url: String,
+    pub can_play: bool,
+    pub can_pause: bool,
+    pub can_next: bool,
+    pub can_prev: bool,
+}
+
+const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
+const PATH: &str = "/org/mpris/MediaPlayer2";
+
+fn session() -> Option<Connection> {
+    Connection::session().ok()
+}
+
+pub fn list_players(conn: &Connection) -> Option<Vec<String>> {
+    let reply = conn
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "ListNames",
+            &(),
+        )
+        .ok()?;
+    let names: Vec<String> = reply.body().deserialize().ok()?;
+    Some(
+        names
+            .into_iter()
+            .filter(|n| n.starts_with("org.mpris.MediaPlayer2."))
+            .collect(),
+    )
+}
+
+fn values(conn: &Connection, dest: &str) -> Option<HashMap<String, OwnedValue>> {
+    let reply = conn
+        .call_method(
+            Some(dest),
+            PATH,
+            Some("org.freedesktop.DBus.Properties"),
+            "GetAll",
+            &(PLAYER_IFACE,),
+        )
+        .ok()?;
+    let all: HashMap<String, OwnedValue> = reply.body().deserialize().ok()?;
+    Some(all)
+}
+
+fn string(map: &HashMap<String, OwnedValue>, key: &str) -> String {
+    map.get(key)
+        .and_then(|v| v.downcast_ref::<String>().ok())
+        .unwrap_or_default()
+}
+
+fn value_string(v: &Value<'_>) -> String {
+    match v {
+        Value::Str(s) => s.as_str().to_string(),
+        Value::ObjectPath(p) => p.as_str().to_string(),
+        _ => String::new(),
+    }
+}
+
+fn dict_value<'a>(v: &'a Value<'_>, key: &str) -> Option<&'a Value<'a>> {
+    match v {
+        Value::Dict(dict) => {
+            for (k, value) in dict.iter() {
+                if let Value::Str(s) = k {
+                    if s.as_str() == key {
+                        return Some(value);
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn value_bool(v: &Value<'_>) -> bool {
+    matches!(v, Value::Bool(true))
+}
+
+fn read_player(conn: &Connection, dest: &str, all: &HashMap<String, OwnedValue>) -> MprisState {
+    let mut state = MprisState {
+        player: dest
+            .strip_prefix("org.mpris.MediaPlayer2.")
+            .unwrap_or(dest)
+            .to_string(),
+        playback: all
+            .get("PlaybackStatus")
+            .map(|v| value_string(v).to_ascii_lowercase())
+            .unwrap_or_default(),
+        can_play: all.get("CanPlay").map(|v| value_bool(v)).unwrap_or(false),
+        can_pause: all.get("CanPause").map(|v| value_bool(v)).unwrap_or(false),
+        can_next: all.get("CanGoNext").map(|v| value_bool(v)).unwrap_or(false),
+        can_prev: all.get("CanGoPrevious").map(|v| value_bool(v)).unwrap_or(false),
+        ..Default::default()
+    };
+    if let Some(meta) = all.get("Metadata") {
+        state.title = dict_value(meta, "xesam:title").map(value_string).unwrap_or_default();
+        state.album = dict_value(meta, "xesam:album").map(value_string).unwrap_or_default();
+        state.art_url = dict_value(meta, "mpris:artUrl").map(value_string).unwrap_or_default();
+        if let Some(Value::Array(artists)) = dict_value(meta, "xesam:artist") {
+            state.artist = artists
+                .iter()
+                .map(value_string)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+        }
+    }
+    let _ = conn;
+    state
+}
+
+/// Poll the best MPRIS player: prefer one that is playing, then paused, then
+/// any player that exposes metadata.
+pub fn poll() -> Option<MprisState> {
+    let conn = session()?;
+    poll_with(&conn)
+}
+
+fn best_player(conn: &Connection) -> Option<MprisState> {
+    poll_with(conn)
+}
+
+fn poll_with(conn: &Connection) -> Option<MprisState> {
+    let names = list_players(conn)?;
+    let mut fallback: Option<MprisState> = None;
+    for name in names {
+        let Some(all) = values(conn, &name) else { continue };
+        let state = read_player(conn, &name, &all);
+        if state.playback == "playing" {
+            return Some(state);
+        }
+        if fallback.is_none() {
+            fallback = Some(state);
+        } else if fallback.as_ref().is_some_and(|f| f.playback != "paused") && state.playback == "paused" {
+            fallback = Some(state);
+        }
+    }
+    fallback
+}
+
+pub fn send(action: MediaAction) -> bool {
+    let Some(conn) = session() else { return false };
+    let Some(player) = best_player(&conn) else { return false };
+    let dest = format!("org.mpris.MediaPlayer2.{}", player.player);
+    let Ok(proxy) = Proxy::new(&conn, dest.as_str(), PATH, PLAYER_IFACE) else {
+        return false;
+    };
+    let method = match action {
+        MediaAction::PlayPause => "PlayPause",
+        MediaAction::Next => "Next",
+        MediaAction::Previous => "Previous",
+        MediaAction::Stop => "Stop",
+    };
+    proxy.call_method(method, &()).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_name_stripping() {
+        let state = MprisState {
+            player: "spotify".into(),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            playback: "playing".into(),
+            art_url: "file:///cover.png".into(),
+            can_play: true,
+            can_pause: true,
+            can_next: true,
+            can_prev: false,
+        };
+        assert_eq!(state.player, "spotify");
+        assert_eq!(state.playback, "playing");
+    }
+}

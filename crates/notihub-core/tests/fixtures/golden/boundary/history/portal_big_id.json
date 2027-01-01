@@ -1,0 +1,42 @@
+[
+    {
+        "app": "合成应用 P",
+        "at": "2026-01-01T10:00:00Z",
+        "body": "门户 id",
+        "desktopEntry": "org.example.portal",
+        "icon": "synthetic-p",
+        "id": 2147483648,
+        "summary": "门户标题",
+        "urgency": 1
+    },
+    {
+        "app": "合成应用 P",
+        "at": "2026-01-01T10:01:00Z",
+        "body": "门户 id 2",
+        "desktopEntry": "org.example.portal",
+        "icon": "synthetic-p",
+        "id": 2147483649,
+        "summary": "门户标题 2",
+        "urgency": 1
+    },
+    {
+        "app": "合成应用 P",
+        "at": "2026-01-01T10:02:00Z",
+        "body": "最大 u32",
+        "desktopEntry": "org.example.portal",
+        "icon": "synthetic-p",
+        "id": 4294967295,
+        "summary": "门户标题 3",
+        "urgency": 1
+    },
+    {
+        "app": "合成应用 Q",
+        "at": "2026-01-01T10:03:00Z",
+        "body": "普通 id",
+        "desktopEntry": "",
+        "icon": "synthetic-q",
+        "id": 42,
+        "summary": "普通标题",
+        "urgency": 1
+    }
+]

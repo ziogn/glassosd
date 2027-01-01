@@ -1,567 +1,236 @@
-# glassosd
+<!--
+SPDX-FileCopyrightText: 2026 notihub contributors
+SPDX-License-Identifier: GPL-2.0-or-later
+-->
+
+# notiHub
 
 **English** | [简体中文](README.zh-CN.md)
 
-**A themeable notification daemon, on-screen display and control centre for Wayland.**
+notiHub is a single Wayland daemon that provides notification popups, an on-screen display (OSD), lock-key indicators, and a notification centre with control-centre widgets. It is written in Rust and implements `org.freedesktop.Notifications` with the KDE extensions, the xdg-desktop-portal notification backend, and its own control interface.
 
-Most desktops split these across three programs that look nothing like each
-other: a notification daemon, whatever the compositor uses for its volume
-popup, and a separate control centre. glassosd draws all three from one
-stylesheet, and behaves the way a notification daemon should when the desktop
-gets busy.
+- Binaries: `notihub` (daemon), `notihubctl` (CLI), `notihub-setup` (first-run helper)
+- Service: `notihub.service` (systemd user unit)
+- Packages: `notihub` and `notihub-notify-config`
+- Configuration: `~/.config/notihubrc`, system defaults in `/etc/xdg/notihubrc`, themes in `/usr/share/notihub/themes`
+- D-Bus: `org.notihub.Daemon` / `org.notihub.Control`, plus the standard `org.freedesktop.Notifications` and the portal backend `org.freedesktop.impl.portal.desktop.notihub`
 
-![A notification over the desktop](screenshots/01-notification.png)
+Releases and source: <https://github.com/ziogn/notiHub>
 
-It ships with a glass look because that is what it was built for. It is not
-locked to it — every colour, radius and shadow comes from a JSON theme file,
-while fonts are configured separately in the Configure view and stored
-independently of themes. The repository includes Material, Nord and flat
-themes with no
-translucency at all, plus four curated presets (soft neumorphic, light glass,
-luxury dark and matte night). See [Theming](#configuring-it).
+## Requirements
 
-```bash
-glassosdctl theme-file material-dark   # or nord, frosted, rose, glass-dark, liquid-glass
-glassosdctl theme-file glass-light     # or soft-neumorphic, luxury-dark, matte-night
-```
+- A Wayland session with a compositor that implements `wlr-layer-shell` (for example Plasma, Hyprland, sway, river, Wayfire, or labwc). GNOME and X11 are not supported.
+- One process must own `org.freedesktop.Notifications`; stop any other notification daemon before starting notiHub.
+- Optional helpers enable parts of the interface when present: `wpctl` (PipeWire) or `pactl` for volume, `brightnessctl` for backlight, `nmcli` for Wi-Fi, `rfkill` for Bluetooth, `power-profiles-daemon` for power saving, `playerctl` for MPRIS, `canberra-gtk-play`/`paplay`/`pw-play` for sounds, and `systemctl --user` for the Restart button.
+- Blur is optional. Without compositor blur, glass surfaces become more opaque; raise `Solidity` if needed.
 
-> **Blur strength is your compositor's setting, not ours.**
-> `ext-background-effect-v1` lets a client name the *region* to blur, not how
-> hard. On KWin: System Settings → Desktop Effects → Blur, or
-> `kwriteconfig6 --file kwinrc --group Effect-blur --key BlurStrength <1-15>`.
-> A stronger blur samples a wider area, so over a bright window it pulls that
-> brightness in — the surface gets lighter as well as hazier.
-
-## About this fork
-
-This repository is an independent fork based on
-[SmallTardigrade/glassosd][upstream] **v0.3.5** (commit `1a08839`,
-2026-11-15). It does not track upstream releases, does not merge upstream
-changes, and does not submit changes back upstream. The notification daemon,
-on-screen display and control centre originate from that version; this fork
-builds on them with:
-
-- a built-in **Configure** view in the notification centre, with live editing
-  of settings, themes, component styles and per-app rules — no browser or
-  separately installed settings application;
-- **Simplified Chinese and English** translations, with a `Language` setting
-  (`system`, `en` or `zh_CN`) for the daemon and the notification centre;
-- **Application management**, listing desktop applications and system
-  services and editing each application's rule group;
-- a **Debian extension package** (`glassosd-notify-config`) that ships the
-  documented `[Notifications]` defaults as `/etc/xdg/glassosdrc`;
-- build compatibility with KF6 6.13 and layer-shell-qt 6.3.
-
-Everything in this repository is maintained as part of this fork.
-
----
-## Contents
-
-- [About this fork](#about-this-fork)
-- [What it does](#what-it-does)
-- [How it compares](#how-it-compares)
-- [Install](#install)
-- [Setup](#setup)
-- [Compositor support](#compositor-support)
-- [Configuring it](#configuring-it)
-- [Documentation](#documentation)
-- [Reporting bugs](#reporting-bugs)
-- [Licence](#licence)
-
----
-
-## What it does
-
-Three modules, each of which can be turned off independently — you are not
-made to take the OSD to get the notification daemon, or the other way round.
+## Features
 
 ### Notifications
 
-A full [freedesktop Desktop Notifications][spec] implementation, plus the KDE
-extensions: inline reply, action icons, raw image hints and
-`NotificationReplied`. Nothing about the layout is special-cased per
-application — buttons, reply fields and progress bars appear because the
-sending application published them.
+- Native `org.freedesktop.Notifications` server with KDE extensions: action buttons and icons, inline replies, activation tokens, progress values, images, stack tags, `replaces_id`, sound names, categories, desktop entries, and lock-screen hints.
+- Queue and display limits, replacement and merging, burst coalescing, per-app grouping, hover pause, idle detection, snooze, and dismiss gestures.
+- Persistent notification history with per-app groups, auto-collapse, drill-down, search, unread state, and Clear.
+- Do Not Disturb, screen-sharing inhibition, Quiet While Busy, and lock-screen privacy (`show`, `hide-content`, `hide`).
+- Notification sounds selected by category and urgency, with a single final volume sound for rapid changes.
+- Scheduled snoozes that survive restarts and do not require the sender to resend.
 
-The behaviour that matters once the desktop is actually busy:
+### Notification and control centre
 
-| | |
-|---|---|
-| **Rate limiting** | at most *N* on screen; the rest queue behind a "+N more" indicator |
-| **Burst coalescing** | 30 mails arriving at once become one card that says 30 |
-| **Replace by tag** | stack tags and `replaces_id` update a card in place |
-| **Idle threshold** | popups that appeared while you were away wait for you to come back |
-| **Hover to hold** | the dwell timer pauses while the pointer is over a card |
-| **Swipe to dismiss** | drag a card aside with a pointer or a finger |
-| **Multiple displays** | follows the screen you're using, or pin popups, OSD and centre to different ones |
-| **Persistent history** | survives a restart, grouped by app, collapsible |
-| **Do Not Disturb** | persists across login |
-| **Per-app rules** | match on app, summary, body, category or urgency |
+- The centre opens at the left or right edge, shows history grouped by application, and supports search and per-app drill-down.
+- Optional widgets: title bar, MPRIS player controls, Do Not Disturb, search, notifications list, volume, backlight, and a button grid configured with `[Button]` sections.
+- Tray badge for unread notifications received while the centre was closed (requires a StatusNotifierItem host).
+- Opens with keyboard focus, closes on Escape or focus loss; popups and the OSD never steal focus.
 
-### On-screen display
+### OSD and lock keys
 
-Volume, microphone, brightness, keyboard backlight, caps/num/Fn lock,
-touchpad, wifi, bluetooth and power profile — as a continuous bar or as
-discrete segments. Optional volume feedback sounds once, when you stop
-adjusting, at the level you settled on, rather than stuttering on every step.
+- Volume, microphone, brightness, keyboard backlight, keyboard layout, and other indicators driven by Plasma's OSD service; on other compositors bind the media keys to `notihubctl osd`.
+- Caps Lock, Num Lock, and Fn indicators read the kernel LED and `fn_lock` sysfs attributes on any compositor.
+- Indicators hide after about 1.8 seconds, refresh on updates, and never take keyboard focus.
 
-### Control centre
+### Configure view, themes, and fonts
 
-Notification history grouped by app, plus optional widgets: an MPRIS media
-player, volume and brightness sliders, a Do Not Disturb toggle, and a
-configurable quick-action button grid.
+- Built-in Configure view with seven categories: Basic display, Panel configuration, Popups & timeouts, Grouping & idle, Privacy & integration, Theme, and Application management; includes Test, Restart, Back, a save notice, and an error bar.
+- Per-application settings are stored as `[Rule app-<id>]` entries and take effect immediately.
+- JSON themes with a search path, hot reload, and ten bundled themes: `soft-neumorphic`, `glass-light`, `luxury-dark`, `matte-night`, `frosted`, `glass-dark`, `liquid-glass`, `material-dark`, `nord`, and `rose`.
+- Accent color, dark/light palette, scale, notification width, and interface fonts with separate title/body families, sizes, weights, and spacing.
 
-### Configuration UI and languages
+### Languages
 
-The notification centre includes a native **Configure** view (the button sits
-immediately left of **Clear**). It edits `~/.config/glassosdrc` and the
-selected theme file directly and saves every control as soon as it changes.
-The left sidebar has eight categories:
-
-| Category | What it changes |
-|---|---|
-| **Basic display** | language, popup on/off, popup limit, history length, newest-first order, the "+N more" hint |
-| **Popups & timeouts** | popup position and margins, normal/low/critical timeouts, hover pause, snooze duration |
-| **Grouping & idle** | merge threshold and window, auto-collapse size, idle threshold, hold-while-busy |
-| **Privacy & integration** | file-operation and taskbar progress cards, lock-screen privacy, portal handling |
-| **Theme Configuration** | dark/light palette, theme file, accent colour and component styles in a writable custom theme |
-| **Font Configuration** | panel and popup fonts, shared or separate title/body main and fallback fonts, title/body size, weight and letter spacing, saved to `~/.config/glassosd/fonts.json` |
-| **Application management** | per-application and system-service rule groups: popups, ignore, always collapsed, timeouts and snooze |
-
-The header has **Test** to fire a notification through the current popup
-settings and **Restart** to restart the user service. `JobProgress`,
-`AppProgress`, `Portal` and — on KF6 older than 6.8 — `Language` take effect
-after a restart; the view marks those rows accordingly.
-
-The interface is available in English and Simplified Chinese. `Language =
-system` follows the desktop locale, while `en` and `zh_CN` force a language;
-with KF6 6.8 or newer the switch is applied live, otherwise it is read at
-startup.
-
-### What that looks like
-
-| | |
-|---|---|
-| ![Grouping, mixed apps and a critical notification](screenshots/02-grouping.png) | ![Inline reply, actions and a progress bar](screenshots/03-actions.png) |
-| Five messages from one app collapse into one counted card. Critical urgency is marked on the app name and nowhere else. | Inline reply, action buttons and progress bars appear because the sender published them — nothing is special-cased per application. |
-| ![The notification centre](screenshots/05-centre.png) | ![A busy desktop](screenshots/06-busy.png) |
-| History grouped by app, searchable, with per-app settings behind the sliders icon on any group header. | At most *N* on screen and the rest queued behind a count, rather than thirty cards covering the desktop. |
-
-![Volume, brightness, microphone and the lock-key indicators](screenshots/04-osd.png)
-
-The OSD covers volume, microphone, brightness and the caps, num and Fn lock
-indicators. A locked key fills its chip with the accent colour, so the state
-reads without stopping to read the words.
-
----
-
----
-
-## How it compares
-
-glassosd exists because dunst and swaync each had half of what was wanted.
-
-| | glassosd | dunst | swaync |
-|---|---|---|---|
-| Rate limiting | ✅ | ✅ | ✗ |
-| Burst coalescing (wake-from-suspend) | ✅ | partial¹ | ✗ |
-| Idle threshold | ✅ | ✅ | ✗ |
-| Persistent history | ✅ | ✗² | ✅ |
-| Control centre | ✅ | ✗ | ✅ |
-| Media player widget | ✅ | ✗ | ✅ |
-| Inline reply | ✅ | ✗ | ✅ |
-| App icons | ✅ | ✅ | ✅ |
-| Volume / brightness OSD | ✅ | ✗ | ✗³ |
-| Lock-key OSD | ✅ (KWin only) | ✗ | ✗ |
-| Theming | JSON | config file | CSS |
-| X11 | ✗ | ✅ | ✗ |
-
-¹ dunst's `notification_limit` queues rather than merges, so a 30-message
-burst still drips through one at a time.
-² dunst keeps history in memory for the session only.
-³ swayosd is a separate program.
-
-**dunst is still the right choice if you need X11.** glassosd is Wayland only.
-
----
-
----
+- English and Simplified Chinese. `Language` accepts `system`, `en`, or `zh_CN`, follows the locale when set to `system`, and falls back to English. Changes apply immediately; application-supplied titles and bodies are never translated.
+- `notihubctl` help and error messages are bilingual and follow the configured language.
 
 ## Install
 
-### Fedora
+Release packages are published on the [GitHub Releases page](https://github.com/ziogn/notiHub/releases). Download the packages for version 1.0.0 together with `SHA256SUMS`.
 
-```bash
-sudo dnf copr enable smalltardigrade/glassosd
-sudo dnf install glassosd
+1.0.0 supports Debian 12 and Ubuntu 24.04 (amd64) and Fedora 42+, including Rawhide (x86_64). It is distributed as direct packages only; there is no apt or dnf repository.
+
+Verify the downloads in the directory that contains them:
+
+```sh
+sha256sum -c SHA256SUMS
 ```
 
-The package installs `man glassosd`, `man glassosdctl` and `man glassosdrc`,
-so the full configuration reference is available offline.
+`notihub-notify-config` is optional. It installs only `/etc/xdg/notihubrc`, the system-wide default configuration; without it, notiHub uses its built-in defaults.
 
-Built for Fedora 43, 44 and Rawhide (x86_64). `glassosd --help` and
-`glassosdctl --help` both work without a session, so you can check what you
-got before logging in to a desktop.
+### Debian 12 and Ubuntu 24.04 (amd64)
 
-This COPR repository is the upstream package and does not include this fork's
-Configure view, translations or application-management additions. Build from
-source to get those.
-
-### Arch
-
-Every dependency is in `extra`. A PKGBUILD sketch is in
-[packaging/DEPENDENCIES.md](packaging/DEPENDENCIES.md).
-
-### Debian package preset
-
-The `extensions/notify-config` directory builds the `glassosd-notify-config`
-.deb, which installs `/etc/xdg/glassosdrc` with a `[Notifications]` preset of
-the documented defaults. A user's `~/.config/glassosdrc` still overrides it.
-
-```bash
-cd extensions/notify-config
-sudo ./install.sh
+```sh
+sudo apt install ./notihub_<version>_amd64.deb ./notihub-notify-config_<version>_all.deb
 ```
 
-The configure view itself is built into glassosd; this package only supplies
-the system-wide preset. See
-[extensions/notify-config/README.md](extensions/notify-config/README.md) for
-the full key list and package details.
+### Fedora 42+ and Rawhide (x86_64)
 
-### From source
-
-See [Building](#building). Live language switching additionally uses the KI18n
-QML context from KF6 6.8+; older KF6 releases still build and apply `Language`
-at startup.
-
----
-
----
-
-## Setup
-
-```bash
-glassosd-setup
+```sh
+sudo dnf install ./notihub-<version>-<release>.x86_64.rpm ./notihub-notify-config-<version>-<release>.noarch.rpm
 ```
 
-That walks through everything below, asking before each change, and
-`glassosd-setup --undo` reverts all of it. If you would rather do it by hand:
+Replace `<version>` and `<release>` with the values in the downloaded file names.
 
-```bash
-systemctl --user enable --now glassosd.service
+## Build from source
+
+Building requires Rust 1.88 or newer, Cargo, and the tracked `Cargo.lock`:
+
+```sh
+git clone https://github.com/ziogn/notiHub.git
+cd notiHub
+cargo build --release --locked -p notihub-daemon -p notihub-cli
 ```
 
-glassosd is also D-Bus activated, so the next application to post a
-notification would start it anyway — but the OSD and the control centre need
-it running for the whole session.
+The binaries are `target/release/notihub`, `target/release/notihubctl`, and `target/release/notihub-setup`. Run the test suite with:
 
-**If you already run a notification daemon**, stop it first. Only one program
-can own `org.freedesktop.Notifications`:
-
-```bash
-systemctl --user disable --now dunst.service       # or swaync.service, mako.service
+```sh
+cargo test --locked --workspace
 ```
 
-**On Plasma**, turn off the built-in popups so they do not double up:
+`packaging/build-deb.sh` builds the two Debian packages into `dist/`; RPM packaging is described by `packaging/notihub.spec` and built by CI. See [CI notes](docs/notihub/ci.md) for the Debian and Fedora build environments and smoke tests.
 
-```bash
-kwriteconfig6 --file plasmarc --group OSD --key Enabled false
+## Quick start
+
+```sh
+notihub-setup
+systemctl --user enable --now notihub.service
+notihubctl status
+notify-send "notiHub" "Notifications are working"
 ```
 
-That setting lives in your own `plasmarc`, so removing glassosd later will not
-put it back and Plasma's volume and brightness popups stay gone. To restore
-them:
+- `notihub-setup` walks through first-run choices, including portal routing and offering to disable a competing notification daemon or Plasma's built-in OSD. `--yes` applies the proposed changes non-interactively and `--undo` reverses only the changes it made. It never writes to `/etc` and never stops an older daemon.
+- notiHub can be started by D-Bus when the first notification arrives, but enable the user service at login if you want the OSD, tray badge, and lock-key indicators ready before that.
+- Open the centre with `notihubctl history show`, close every popup with `notihubctl dismiss`, and run the demo sequence with `notihubctl test`.
 
-```bash
-kwriteconfig6 --notify --file plasmarc --group OSD --key Enabled true
+## Command line
+
+`notihubctl` talks to the daemon and reads or writes `~/.config/notihubrc`. Most commands print their current value when called without an argument:
+
+```sh
+notihubctl status                # daemon state and current settings
+notihubctl dnd on                # toggle Do Not Disturb
+notihubctl history show          # open the notification centre
+notihubctl dismiss               # close all popups
+notihubctl position bottom-right # move popups
+notihubctl theme-file nord       # switch theme
+notihubctl width 420             # set popup width
+notihubctl set Limit 5           # write a Notifications setting
+notihubctl rule-set quiet-mail appname=Thunderbird skip_display=true
+notihubctl focus-set work allow=Slack,Thunderbird
+notihubctl focus work            # switch focus mode; 'off' disables it
+notihubctl osd volume 40         # post an OSD (non-Plasma fallback)
+notihubctl test                  # run the demo notifications
 ```
 
-To keep the notification daemon you already have and use glassosd only for the
-OSD:
+Changes apply live except settings that are read at startup: `Modules`, `Blur`, `JobProgress`, `AppProgress`, and `Portal`. After changing those, run `notihubctl restart` or restart the service.
 
-```bash
-glassosdctl module notifications off
-glassosdctl restart
+`notihubctl get <key>` and `notihubctl set <key> <value>` access only `[Notifications]` settings; use the dedicated commands or edit the file for other groups. Run `man notihubctl` for the full command list, including `export`/`import`, `rules`, `focus`, `snooze`, `lockscreen`, `output`, `widgets`, and `sounds`.
+
+## Configuration
+
+| Path | Purpose |
+| --- | --- |
+| `~/.config/notihubrc` | User configuration (INI/KConfig style). Created and updated by `notihubctl` and the Configure view. |
+| `/etc/xdg/notihubrc` | System-wide defaults from `notihub-notify-config`. User keys take precedence; notiHub never writes to `/etc`. |
+| `~/.config/notihub/fonts.json` | Interface font families, sizes, weights, and line spacing for panel and popup text. |
+| `~/.config/notihub/themes/`, `~/.local/share/notihub/themes/`, `/usr/share/notihub/themes/` | Theme search path, in that order. |
+| `~/.local/share/notihub/history.json`, `~/.local/share/notihub/snoozed.json` | Persistent notification history and snoozed notifications. |
+| `~/.config/notihub-setup/backup/` | Backups of portal files made by `notihub-setup` before changes; `--undo` restores them. |
+| `$XDG_CONFIG_HOME/notihub-backup-*.tar.gz` | Automatic backups made by `notihubctl import` before overwriting existing configuration. |
+| `$XDG_CONFIG_HOME/notihub-setup.state` | Changes recorded by `notihub-setup` for `--undo` (defaults to `~/.config/notihub-setup.state`). |
+
+`notihubrc` is divided into `[Notifications]`, `[Appearance]`, `[Modules]`, `[Sounds]`, `[Rule <name>]`, `[Focus <name>]`, and `[Button <name>]`. `man notihubrc` documents every key. `Modules` also accepts `notifications`, `centre`, `osd`, and `lockkeys`.
+
+### Configure view categories
+
+| Category | What it changes |
+| --- | --- |
+| Basic display | Language (immediate), Enabled, Limit, HistoryLength, NewestFirst, IndicateHidden. |
+| Panel configuration | NotifyWidth (240–900; Reset restores 380). Dragging the centre edge previews the width and saves on release. |
+| Popups & timeouts | NotifyPosition, NotifyMarginX/Y, Timeout, TimeoutLow, TimeoutCritical, HoverPause, SnoozeMinutes. |
+| Grouping & idle | CoalesceThreshold, CoalesceWindowMs, AutoCollapseOver, IdleThresholdMs, QuietWhileBusy. |
+| Privacy & integration | JobProgress, AppProgress, LockscreenPrivacy, Portal. JobProgress, AppProgress, and Portal are marked for restart. |
+| Theme | Dark/light palette, ThemeFile, AccentColor, component colors for the selected custom theme, and interface font/typography choices. |
+| Application management | Application and system-service list; seven per-app settings stored in `[Rule app-<id>]`. Ignored disables and locks Enabled; the mapping is described in the [user guide](docs/notihub/USER-GUIDE.md#application-management). |
+
+Changes are written immediately, one key at a time, to `~/.config/notihubrc`; invalid or unwritable values are rejected and reported without losing the previous value. Do Not Disturb is not part of this view; use the control-centre toggle or `notihubctl dnd`.
+
+Themes are JSON files. Resolution is `~/.config/notihub/themes`, then `~/.local/share/notihub/themes`, then `/usr/share/notihub/themes`; an invalid file reports its byte offset and falls back to the next candidate. `notihubctl themes` lists available themes and paths, and `notihubctl edit-theme` copies the current theme to `~/.config/notihub/themes/` and opens it. Theme `font.*` keys and `[Appearance] FontSize` are ignored; interface fonts are configured in Configure → Theme and stored in `fonts.json`.
+
+## Migrating from glassosd
+
+notiHub 1.0.0 is a full Rust rewrite of glassosd 0.3.5 and replaces every user-visible name. Old binaries, commands, package names, and D-Bus names are not kept as aliases. The [migration guide](docs/notihub/MIGRATION.md) documents every edge case; the essentials follow.
+
+| Previous name (glassosd) | notiHub 1.0.0 |
+| --- | --- |
+| `glassosd`, `glassosdctl`, `glassosd-setup` | `notihub`, `notihubctl`, `notihub-setup` |
+| Packages `glassosd`, `glassosd-notify-config` | `notihub`, `notihub-notify-config` |
+| `~/.config/glassosdrc`, `/etc/xdg/glassosdrc` | `~/.config/notihubrc`, `/etc/xdg/notihubrc` |
+| `glassosd.service` | `notihub.service` |
+| `org.glassosd.Daemon`, `org.glassosd.Control` | `org.notihub.Daemon`, `org.notihub.Control` |
+| `org.freedesktop.impl.portal.desktop.glassosd`, `glassosd.portal` | `org.freedesktop.impl.portal.desktop.notihub`, `notihub.portal` |
+| Environment variable `GLASSOSD_APP` | `NOTIHUB_APP` |
+
+Back up the old user files before starting:
+
+```sh
+cp -a ~/.config/glassosdrc ~/glassosdrc.bak
+cp -a ~/.config/glassosd ~/glassosd-config.bak
+cp -a ~/.local/share/glassosd ~/glassosd-data.bak
 ```
 
-### File operations
+1. Install the notiHub packages. They conflict with and replace the old packages, but they do not stop the old service or change its systemd enablement. Stop and disable the old user service manually (`glassosd.service`), then enable and start `notihub.service`. If the old unit was already removed, end any remaining old process or log out.
+2. On first start, notiHub copies existing data once, byte for byte, and leaves the old files in place: `glassosdrc` to `notihubrc`, `fonts.json`, both theme directories, `history.json`, and `snoozed.json`. New files are never overwritten; a failed item is only logged.
+3. Merge system defaults by hand: `diff -u /etc/xdg/glassosdrc /etc/xdg/notihubrc`, then put only your changed keys in `~/.config/notihubrc` or the system default. The migration never writes `/etc`. If an old `/etc/xdg/glassosdrc` or old portal backend entry is detected, a one-time read-only notice appears in the notification centre and Configure view.
+4. Update portal routing. Run `notihub-setup` to add `[preferred]` with `org.freedesktop.impl.portal.Notification=notihub` to the user's `~/.config/xdg-desktop-portal/portals.conf`; it backs up the original under `~/.config/notihub-setup/backup/` and `--undo` restores it. Other portal interfaces are left alone. Alternatively edit the file manually, restart `xdg-desktop-portal.service` or log out, and remove `glassosd.portal` from the user portal directory.
+5. Update scripts and rules. Old commands do not exist, so replace `glassosdctl` with `notihubctl` (arguments keep their meaning). Rule commands receive `NOTIHUB_APP`, `SUMMARY`, `BODY`, `CATEGORY`, `URGENCY`, `ID`, and `DESKTOP_ENTRY`; `GLASSOSD_APP` is the only renamed environment variable, and notiHub does not inject old variables. Rule commands do not run through a shell; never interpolate `%s` into `sh -c`.
+6. Review the [Known differences](#known-differences) below and run `notihubctl status`.
 
-Dolphin, Ark and everything else built on KIO report a copy or an extraction to
-Plasma's job view (`org.kde.JobViewServer`), not to the notification interface.
-Plasma shows those in its own notification popups, which are not there while
-glassosd is the notification daemon, so a long transfer would show nothing.
-glassosd listens for those jobs and shows each as a progress card: what is
-happening and where, the file, how far it has got, the speed and the time left.
-When it finishes the card says so ("Copied to Documents") with the totals. A job
-that finishes within a moment gets no card, a job you cancel or skip leaves no
-card, and a card you dismiss stays dismissed while the job carries on.
+## Roll back
 
-Apps with no KDE job that publish a taskbar progress bar (the Unity launcher
-entry that Chromium-based browsers and Steam send) are shown the same way, with
-the percentage. Firefox-based browsers do not send it, so their downloads show
-no progress card.
+1. Stop and disable the new service, and end any leftover daemon if needed: `systemctl --user disable --now notihub.service` (or `pkill -x notihub`), or log out.
+2. If portal routing was changed, run `notihub-setup --undo`, or restore `~/.config/xdg-desktop-portal/portals.conf` from the backup in `~/.config/notihub-setup/backup/`.
+3. Remove the new packages: `sudo apt remove notihub notihub-notify-config` or `sudo dnf remove notihub notihub-notify-config`.
+4. Reinstall the old glassosd 0.3.5 packages or binaries and enable the old user service again; reinstall its unit if removing the packages removed it.
+5. The old configuration and history were never deleted: the migration only copies. They can be used directly. If the old version needs data that was changed only in notiHub, restore the backups made in the [migration section](#migrating-from-glassosd).
 
-The cards are **read-only**: there is no pause or cancel. Those commands have to
-come from the owner of `org.kde.JobViewServer`, which is plasmashell and cannot
-be replaced, and a listener cannot send. glassosd does not take anything from
-plasmashell, so its taskbar progress is unaffected. Turning this off
-(`glassosdctl set JobProgress false && glassosdctl restart`) does not bring
-Plasma's cards back; it means no file progress is shown at all. To drop only the
-taskbar-progress cards (terminals report `apt` and `cargo` this way) and keep
-Dolphin's, set `AppProgress` to false; to hide one app, use a rule such as
-`glassosdctl rule-set no-term-progress category=transfer desktop_entry=org.kde.konsole skip_display=true`.
+## Known differences
 
-### Sandboxed apps
-
-Flatpaks cannot reach `org.freedesktop.Notifications` — it is outside their
-sandbox. They go through `xdg-desktop-portal`, which hands off to whichever
-backend the desktop nominates, and which has no fallback: with no backend it
-exports no notification interface at all.
-
-glassosd implements that backend, so it can serve sandboxed applications
-directly rather than through `xdg-desktop-portal-gtk` as a relay. It declares
-version 2 of the interface, which is what keeps sounds, categories, markup
-bodies, display hints and reply buttons from being stripped on the way
-through — and the app id it receives is verified by the portal rather than
-claimed by the sender, so per-app rules are reliable for Flatpaks.
-
-It is not selected automatically: that would take notifications away from the
-desktop's own daemon on any machine that merely has glassosd installed.
-`glassosd-setup` detects the situation and offers to point the portal here.
-The full explanation, and how to diagnose one application end to end, is in
-[docs/portal-routing.md](docs/portal-routing.md).
-
----
-
-## Compositor support
-
-glassosd needs `wlr-layer-shell-unstable-v1`. That covers KDE Plasma,
-Hyprland, sway, river, Wayfire, labwc and anything else wlroots-based.
-
-**It does not work on GNOME**, which does not implement layer-shell, or on
-X11.
-
-Plasma integration is detected at runtime, never required at build time.
-Where a feature has no portable equivalent there is a CLI way in:
-
-| Feature | Plasma | Elsewhere |
-|---|---|---|
-| Notifications, centre, history, DND, rules | ✅ | ✅ |
-| Background blur | ✅ automatic | compositor config, below |
-| Volume/brightness OSD | ✅ automatic | route media keys through `glassosdctl osd` |
-| Global shortcuts | ✅ registered for you | bind `glassosdctl` in your config |
-| Caps/Num Lock OSD | ✅ | ✗ — needs `org_kde_kwin_keystate`, KWin only |
-| Tray icon | ✅ | ✅ with any StatusNotifierItem host (waybar) |
-
-Per-compositor configuration — layer rules for blur, and media-key and shortcut
-bindings for Hyprland and sway — is in
-[docs/compositors.md](docs/compositors.md).
-
----
-
-## Configuring it
-
-Everything lives in `~/.config/glassosdrc`, and nearly every key has a
-`glassosdctl` equivalent that applies live, with no restart. `Modules`,
-`Blur`, `JobProgress`, `AppProgress` and `Portal` are read at startup, as is
-`Language` on KF6 older than 6.8; change them and restart the service.
-
-```bash
-glassosdctl status               # what is running, and every current setting
-glassosdctl set Limit 5          # popups on screen at once
-glassosdctl position bottom-right
-glassosdctl theme-file nord
-glassosdctl test                 # fire the demo sequence
-```
-
-Themes are JSON, not CSS — QML has no CSS engine, and pretending otherwise
-would mean shipping a fake one. A theme only needs the keys it changes, so a
-two-line theme is a valid theme:
-
-```json
-{
-  "accent": "#ff7043",
-  "card.background": "#1a1a1a",
-  "radius.card": 4
-}
-```
-
-Saving the file re-themes the running daemon. `material-dark.json` and
-`nord.json` in [`themes/`](themes/) are worked examples of turning the glass
-off entirely.
-
-Ten themes ship in [`themes/`](themes/). Four newer presets carry a
-`displayName` shown in the Configure view:
-
-- `soft-neumorphic.json` (柔和立体) — light neumorphism, two outer shadows and
-  inset pressed shadows, no glass or backdrop spots.
-- `glass-light.json` (玻璃质感) — light translucent glass on cards, panels and
-  the OSD over fixed radial backdrop spots, with solid content rows; it falls
-  back to `#F7F9FC` when compositor blur is unavailable or Solidity is 1.0.
-- `luxury-dark.json` (深色高级) — `#0E0E10` base with `#18181B` cards, sparing
-  champagne-gold accents, and roughly 1.25× spacing.
-- `matte-night.json` (智控哑光夜) — matte dark surfaces, an amber primary with
-  ice-blue graphics, no glass or halo, 64px hit targets and a 40px OSD readout.
-
-The new token families are optional: a theme that omits them keeps the old
-behaviour (single `shadow.*` layer, accent for links and graphics, glass on
-every surface). They cover `accent.on`,
-`accent.graphic`, `link`, `divider`, `font.title.*` / `font.body.*`,
-`radius.panel` / `radius.settings` / `radius.osd` / `radius.button`,
-`shadow.layers` / `shadow.pressed` / `shadow.cards`, `glass.enabled` / `glass.card` /
-`glass.panel` / `glass.osd` / `glass.fallback`, `background.enabled` /
-`background.color` / `background.spots`, `input.*`, `toggle.*`, `slider.*`,
-`osd.*` and `size.hitTarget` / `size.osdMinHeight` / `size.osdValue`.
-`shadow.cards` (default false) opts settings cards into `shadow.layers` / glass
-surfaces; the other themes keep plain cards. See
-`man glassosdrc`. `accent.graphic` is reserved for icons, graphics, large
-numbers and progress, never body or button text, and is not replaced by an
-`AccentColor` override.
-
-Theme `font.*` keys (`font.family`, `font.size`, `font.title.*` and
-`font.body.*`) are still accepted and parsed without error, but they no
-longer decide any interface font. The `[Appearance] FontSize` key is also
-parsed and ignored. Old theme fonts are never migrated into the font
-configuration, and switching themes never changes configured fonts.
-
-The notification centre's **Configure** view provides the same controls in the
-GUI. Under **Popups & timeouts** it changes the popup position and margins
-live. Its **Theme Configuration** category switches the theme file, dark/light
-palette and accent colour without restarting the daemon, and edits component
-styles (such as `card.background`, `panel.background`, `osd.background`,
-`accent`, `text.primary` or `radius.card`) in the selected custom theme JSON
-file with an immediate reload. The built-in default has no file to edit, and
-no other theme file is changed. **Font Configuration** sets panel and popup
-fonts independently: a **Shared font** checkbox (on by default) uses one main
-font and fallback list for title and body, or it can be unchecked for separate
-title and body families. Fonts are chosen from a searchable list of installed
-families; fallback fonts can be added, removed, reordered by drag or keyboard,
-or cleared, and saved fonts that are no longer installed stay visible marked
-**Unavailable**. Title and body always have separate font size (10–64 px),
-weight (extraLight, light, regular, medium, bold, heavy) and letter spacing
-(−0.5–2 em). Defaults are title 20 px bold at 1.4 em letter spacing and body
-14 px regular at 1 em. Every change applies immediately and is saved to
-`~/.config/glassosd/fonts.json`. **Application
-management** writes per-app entries to the same `[Rule app-…]` groups that
-`glassosdctl rule-set` uses, so the GUI and a hand-edited file cannot
-disagree. Settings that the rules engine cannot express are offered only in
-the global categories.
-
-**The full reference is `man glassosdrc`** — every setting, the rules engine,
-focus modes, sounds, widgets, the button grid and all the theme keys.
-
----
+- All binaries, man pages, packages, service units, D-Bus names, and portal names changed; old commands are gone. Scripts need the replacements above; argument semantics are unchanged.
+- `notihubctl` help and error messages are bilingual and follow the configured `Language`.
+- `Language` takes effect immediately. (The old Qt version could require a restart on KF6 versions before 6.8.)
+- Configuration keys and semantics, theme JSON fields, and the history/snooze JSON structures are unchanged. Input that cannot be parsed follows the documented fallback rules or is reported and preserved rather than silently rewritten.
+- Do Not Disturb is not edited by the Configure view and is not affected by changing the language.
+- The old system configuration and old portal backend are never migrated or rewritten automatically; only a one-time notice is shown.
+- Package names, versions, `--version` output, and release tags are 1.0.0.
+- Only Layer Shell Wayland is supported; GNOME and X11 remain unsupported. Full keyboard navigation and screen-reader accessibility are not part of 1.0.0.
 
 ## Documentation
 
-| | |
-|---|---|
-| `man glassosd` | the daemon and its modules |
-| `man glassosdctl` | every command |
-| `man glassosdrc` | **configuration, rules, sounds, widgets, themes** |
-| [docs/troubleshooting.md](docs/troubleshooting.md) | when something does not work |
-| [docs/portal-routing.md](docs/portal-routing.md) | sandboxed apps whose notifications never arrive |
-| [docs/compositors.md](docs/compositors.md) | Hyprland and sway setup |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | building from source |
-| [packaging/DEPENDENCIES.md](packaging/DEPENDENCIES.md) | package names per distribution |
-| [extensions/notify-config/README.md](extensions/notify-config/README.md) | Debian preset package and its `[Notifications]` keys |
+- [User guide](docs/notihub/USER-GUIDE.md) — notifications, OSD, centre widgets, configuration, rules, service management, troubleshooting
+- [Per-compositor setup](docs/compositors.md), [sandboxed apps and the portal](docs/portal-routing.md), [troubleshooting](docs/troubleshooting.md)
+- [Migration guide](docs/notihub/MIGRATION.md) — full naming map, data migration, portal and environment-variable details, rollback
+- Man pages: [notihub(1)](man/notihub.1), [notihubctl(1)](man/notihubctl.1), [notihubrc(5)](man/notihubrc.5)
+- [CLI implementation notes (Chinese)](docs/notihub/cli.md), [CI notes](docs/notihub/ci.md), [golden samples](docs/notihub/golden-samples.md), [performance baseline](docs/notihub/performance-baseline.md), [Rust selection notes](docs/notihub/rust-selection.md), [stage 0 environment](docs/notihub/stage0-environment.md)
+- [Product requirements](docs/prd/PRD-notiHub重写与打包.md)
 
-Everything `glassosdctl` does goes through `org.glassosd.Control` on the session
-bus, so it works identically on every compositor:
+## License
 
-```bash
-busctl --user introspect org.glassosd.Daemon /Control org.glassosd.Control
-```
-
----
-
-## Reporting bugs
-
-Please use the [issue tracker][issues]. Include:
-
-```bash
-glassosdctl version
-glassosdctl status
-journalctl --user -u glassosd -n 100 --no-pager
-echo "$XDG_CURRENT_DESKTOP / $XDG_SESSION_TYPE"
-```
-
-For a rendering problem, a screenshot helps — please check it for anything
-private before attaching it.
-
-For a problem with one application's notifications, capture what it actually
-sends:
-
-```bash
-dbus-monitor --session "interface='org.freedesktop.Notifications'"
-```
-
-Feature ideas and questions belong in this repository's [issue tracker][issues].
-
----
-
----
-
-## Building
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
----
-
-## Stopping or uninstalling
-
-Disabling the service is not enough on its own. glassosd is started on demand —
-by any application posting a notification, and by `xdg-desktop-portal`
-whenever its configuration still names glassosd as the notification backend —
-so a disabled glassosd comes back. If that happens while another daemon is
-showing your notifications, glassosd relays Flatpak notifications to it and
-tells you once why it was started, rather than leaving the portal waiting.
-
-The off switch is the same as the first step of uninstalling. It leaves the
-settings it asked you to change, because they are yours and live in your own
-config, so put them back:
-
-```bash
-glassosd-setup --undo
-```
-
-That re-enables Plasma's built-in OSD and restores portal notification
-routing, asking before each one. It works whether or not you used
-`glassosd-setup` to make the changes in the first place.
-
-Then remove the package however you installed it. Your notification history,
-settings, font configuration and themes stay in `~/.local/share/glassosd`,
-`~/.config/glassosd/fonts.json` and `~/.config/glassosdrc`; delete those too
-if you want nothing left.
-
-If you have already uninstalled and your volume and brightness popups are
-gone, that is Plasma's own OSD still switched off. One command brings it back:
-
-```bash
-kwriteconfig6 --notify --file plasmarc --group OSD --key Enabled true
-```
-
-## Licence
-
-GPL-2.0-or-later.
-
-This is not a free choice. `src/osdmodel.cpp` is a port of `shell/osd.cpp`
-from [plasma-workspace][pw], which is GPL-2.0-or-later; the original authors'
-copyright is carried in that file's header, and everything derived from it
-inherits those terms.
-
-The icon set in `qml/icons/` and the bundled themes are CC0-1.0, so they can be
-lifted into a bar, a theme or another shell without inheriting the GPL.
-
-The project is [REUSE][reuse] compliant — every file carries an SPDX header or
-is covered by `REUSE.toml`.
-
----
-
-*Developed with [Claude](https://claude.com/claude-code).*
-
-[spec]: https://specifications.freedesktop.org/notification-spec/latest/
-[pw]: https://invent.kde.org/plasma/plasma-workspace
-[reuse]: https://reuse.software/
-[issues]: https://github.com/ziogn/glassosd/issues
-[upstream]: https://github.com/SmallTardigrade/glassosd
+The code, themes and documentation are licensed under GPL-2.0-or-later; see [LICENSE](LICENSE) and [LICENSES/GPL-2.0-or-later.txt](LICENSES/GPL-2.0-or-later.txt). The icon set in `crates/notihub-ui/icons/` is provided under CC0-1.0; see [LICENSES/CC0-1.0.txt](LICENSES/CC0-1.0.txt). The vendored `iced_exdevtools` crate under `vendor/iced_exdevtools/` is MIT-licensed; see [LICENSES/MIT.txt](LICENSES/MIT.txt).

@@ -1,0 +1,17 @@
+{
+    "_comment": "未知字段与颜色格式边界样本",
+    "displayName": "合成主题 ✨",
+    "accent": "#abc",
+    "accent.on": "#11223344",
+    "panel.background": "rgba(255, 0, 0, 0.5)",
+    "card.background": "@accent",
+    "future.theme.key": {
+        "nested": true
+    },
+    "radius.card": 16,
+    "radius.chipRatio": 0.5,
+    "radius.pill": true,
+    "font.family": "合成字体 SC",
+    "motion.in": 200,
+    "unknown.number": 1.5
+}

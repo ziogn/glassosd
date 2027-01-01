@@ -1,0 +1,26 @@
+[
+    {
+        "wakeAt": "2030-01-01T00:00:00Z",
+        "app": "合成应用 S",
+        "summary": "缺省字段",
+        "body": "缺省正文"
+    },
+    {
+        "wakeAt": "2030-01-02T00:00:00Z",
+        "app": "合成应用 S",
+        "summary": "显式字段",
+        "body": "显式正文",
+        "urgency": 2,
+        "timeout": 5000,
+        "actions": [
+            "default",
+            "打开",
+            "dismiss",
+            "关闭"
+        ],
+        "desktopEntry": "org.example.s",
+        "icon": "synthetic-s",
+        "category": "im",
+        "stackTag": "tag-1"
+    }
+]

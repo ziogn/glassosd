@@ -1,0 +1,5 @@
+Accepting client connections on sockets: QList("ui-baseline-622623")
+"applications.menu"  not found in  QList()
+amdgpu: amdgpu_cs_ctx_create2 failed. (-13)
+amdgpu: amdgpu_cs_ctx_create2 failed. (-13)
+kwin_screencast: Failed to connect PipeWire context
