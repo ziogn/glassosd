@@ -86,6 +86,11 @@ impl BurstGate {
         self.quiet_ms
     }
 
+    /// Change the quiet window in place, keeping any in-flight burst state.
+    pub fn set_quiet_ms(&mut self, quiet_ms: i64) {
+        self.quiet_ms = quiet_ms.max(0);
+    }
+
     pub fn is_active(&self) -> bool {
         self.active
     }
@@ -270,7 +275,7 @@ pub enum VolumeOutcome {
 /// Rate limiting and volume burst state (the pure part of SoundPlayer).
 #[derive(Debug, Clone)]
 pub struct SoundGate {
-    pub settings: SoundSettings,
+    settings: SoundSettings,
     pub last_notification_ms: Option<i64>,
     pub last_osd_ms: Option<i64>,
     volume_gate: BurstGate,
@@ -284,6 +289,23 @@ impl SoundGate {
 
     pub fn volume_gate(&self) -> &BurstGate {
         &self.volume_gate
+    }
+
+    pub fn settings(&self) -> &SoundSettings {
+        &self.settings
+    }
+
+    /// Replace the settings at runtime; the volume quiet window takes effect
+    /// immediately without discarding an in-flight volume burst.
+    pub fn set_settings(&mut self, settings: SoundSettings) {
+        self.settings = settings;
+        self.volume_gate.set_quiet_ms(self.settings.volume_quiet_ms);
+    }
+
+    /// Update only the volume quiet window (hot-reload path).
+    pub fn set_quiet_ms(&mut self, quiet_ms: i64) {
+        self.settings.volume_quiet_ms = quiet_ms.max(0);
+        self.volume_gate.set_quiet_ms(self.settings.volume_quiet_ms);
     }
 
     pub fn notification_allowed(&self, now_ms: i64) -> bool {
@@ -723,12 +745,16 @@ mod tests {
         assert_eq!(gate.request_notification("message", 1000), Some("message".to_string()));
         assert_eq!(gate.request_notification("message", 1300), None);
         assert_eq!(gate.request_notification("message", 1400), Some("message".to_string()));
-        gate.settings.notifications_enabled = false;
+        let mut settings = gate.settings().clone();
+        settings.notifications_enabled = false;
+        gate.set_settings(settings);
         assert_eq!(gate.request_notification("message", 5000), None);
 
         let mut gate = SoundGate::default();
         assert_eq!(gate.on_osd_event("bell", 1000), OsdAction::Ignore);
-        gate.settings.osd_enabled = true;
+        let mut settings = gate.settings().clone();
+        settings.osd_enabled = true;
+        gate.set_settings(settings);
         assert_eq!(gate.on_osd_event("bell", 1000), OsdAction::Play { name: "bell".into() });
         assert_eq!(gate.on_osd_event("bell", 1030), OsdAction::Ignore);
         assert_eq!(gate.on_osd_event("bell", 1060), OsdAction::Play { name: "bell".into() });
@@ -737,13 +763,55 @@ mod tests {
     #[test]
     fn sound_gate_volume_burst_and_early_timer() {
         let mut gate = SoundGate::default();
-        gate.settings.osd_enabled = true;
+        let mut settings = gate.settings().clone();
+        settings.osd_enabled = true;
+        gate.set_settings(settings);
         assert_eq!(gate.on_osd_event("audio-volume-change", 1000), OsdAction::ScheduleVolume { delay_ms: 350 });
         assert_eq!(gate.on_osd_event("audio-volume-change", 1300), OsdAction::ScheduleVolume { delay_ms: 350 });
         assert_eq!(gate.volume_timer_fired(1640), VolumeOutcome::Wait { delay_ms: 10 });
         assert_eq!(gate.volume_timer_fired(1650), VolumeOutcome::Play { name: "audio-volume-change".into() });
         assert_eq!(gate.volume_timer_fired(2000), VolumeOutcome::NotDue);
-        gate.settings.osd_sound = "custom".into();
+        let mut settings = gate.settings().clone();
+        settings.osd_sound = "custom".into();
+        gate.set_settings(settings);
         assert_eq!(gate.volume_sound_name(), "custom");
+    }
+
+    #[test]
+    fn sound_gate_hot_reload_applies_volume_quiet_ms() {
+        let mut gate = SoundGate::default();
+        let mut settings = gate.settings().clone();
+        settings.osd_enabled = true;
+        gate.set_settings(settings);
+
+        // A burst started under the default window keeps its state when the
+        // configuration hot-reloads, but the new window governs timing.
+        assert_eq!(
+            gate.on_osd_event("audio-volume-change", 1000),
+            OsdAction::ScheduleVolume { delay_ms: 350 }
+        );
+        let mut settings = gate.settings().clone();
+        settings.volume_quiet_ms = 800;
+        gate.set_settings(settings);
+        assert_eq!(gate.volume_gate().quiet_ms(), 800);
+        assert_eq!(gate.settings().volume_quiet_ms, 800);
+        assert_eq!(gate.on_osd_event("audio-volume-change", 1100), OsdAction::ScheduleVolume { delay_ms: 800 });
+        assert_eq!(gate.volume_timer_fired(1700), VolumeOutcome::Wait { delay_ms: 200 });
+        assert_eq!(
+            gate.volume_timer_fired(1900),
+            VolumeOutcome::Play { name: "audio-volume-change".into() }
+        );
+
+        // set_quiet_ms updates the same state directly; negative values clamp.
+        gate.set_quiet_ms(120);
+        assert_eq!(gate.on_osd_event("audio-volume-change", 2000), OsdAction::ScheduleVolume { delay_ms: 120 });
+        assert_eq!(gate.volume_timer_fired(2119), VolumeOutcome::Wait { delay_ms: 1 });
+        assert_eq!(
+            gate.volume_timer_fired(2120),
+            VolumeOutcome::Play { name: "audio-volume-change".into() }
+        );
+        gate.set_quiet_ms(-50);
+        assert_eq!(gate.settings().volume_quiet_ms, 0);
+        assert_eq!(gate.volume_gate().quiet_ms(), 0);
     }
 }

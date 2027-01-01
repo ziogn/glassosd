@@ -425,6 +425,17 @@ fn migrate_file(kind: MigrationKind, source: &Path, destination: &Path) -> Migra
 }
 
 fn copy_one(source: &Path, destination: &Path) -> MigrationStatus {
+    copy_one_impl(source, destination, |_, _| {})
+}
+
+/// Shared implementation of `copy_one` with a hook right before the atomic
+/// install step, so tests can inspect the staged temporary file and simulate
+/// a concurrent writer without changing production behavior.
+fn copy_one_impl(
+    source: &Path,
+    destination: &Path,
+    before_install: impl FnOnce(&Path, &Path),
+) -> MigrationStatus {
     match fs::symlink_metadata(source) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
@@ -482,32 +493,73 @@ fn copy_one(source: &Path, destination: &Path) -> MigrationStatus {
     if !meta.is_file() {
         return MigrationStatus::Failed("Source is not a regular file".to_string());
     }
-    let mut dst_file = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(destination)
-    {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return MigrationStatus::SkippedExisting,
-        Err(e) => return MigrationStatus::Failed(format!("Could not create destination file: {e}")),
+    let mode = meta.permissions().mode() & 0o7777;
+    let mut tmp_path = PathBuf::new();
+    let mut dst_file = None;
+    let file_name = destination
+        .file_name()
+        .map(|s| s.to_os_string())
+        .unwrap_or_else(|| OsString::from("notihub-migrate"));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for attempt in 0..100u32 {
+        let mut name = OsString::from(".");
+        name.push(&file_name);
+        name.push(format!(".tmp.{}.{}.{}.", std::process::id(), nanos, attempt));
+        let candidate = destination.with_file_name(name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                tmp_path = candidate;
+                dst_file = Some(file);
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return MigrationStatus::Failed(format!("Could not create temporary destination file: {e}")),
+        }
+    }
+    let Some(mut dst_file) = dst_file else {
+        return MigrationStatus::Failed("Could not allocate a temporary destination file".to_string());
     };
     let copy_result = (|| -> io::Result<()> {
         let mut reader = BufReader::new(&src_file);
         let mut writer = BufWriter::new(&mut dst_file);
         io::copy(&mut reader, &mut writer)?;
         writer.flush()?;
-        Ok(())
+        drop(writer);
+        dst_file.sync_all()
     })();
     if let Err(e) = copy_result {
         drop(dst_file);
-        let _ = fs::remove_file(destination);
+        let _ = fs::remove_file(&tmp_path);
         return MigrationStatus::Failed(format!("Could not write destination file: {e}"));
     }
     drop(dst_file);
-    let mode = meta.permissions().mode() & 0o7777;
-    if let Err(e) = fs::set_permissions(destination, fs::Permissions::from_mode(mode)) {
-        let _ = fs::remove_file(destination);
+    if let Err(e) = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(mode)) {
+        let _ = fs::remove_file(&tmp_path);
         return MigrationStatus::Failed(format!("Could not preserve file permissions: {e}"));
+    }
+    before_install(&tmp_path, destination);
+    // Hard-linking into place is atomic and never overwrites an existing
+    // destination, unlike rename(2). Remove the temporary link afterwards.
+    match fs::hard_link(&tmp_path, destination) {
+        Ok(()) => {
+            let _ = fs::remove_file(&tmp_path);
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(&tmp_path);
+            return MigrationStatus::SkippedExisting;
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_path);
+            return MigrationStatus::Failed(format!("Could not install destination file: {e}"));
+        }
     }
     MigrationStatus::Migrated
 }
@@ -657,4 +709,45 @@ pub fn current_legacy_notices() -> Vec<LegacyNotice> {
     }
     let system_config = xdg.old_system_config_file();
     check_legacy_environment(&xdg.config_home, &slug, &system_portal_dirs, &system_config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn copy_one_stages_atomically_and_never_overwrites_a_concurrent_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let destination = dir.path().join("destination");
+        fs::write(&source, b"payload").unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let mut hook_ran = false;
+        let status = copy_one_impl(&source, &destination, |tmp, dest| {
+            hook_ran = true;
+            // The destination must not be visible before the atomic install,
+            // while the fully written and permission-restored temp file is.
+            assert!(!dest.exists(), "destination visible before install");
+            assert_eq!(fs::read(tmp).unwrap(), b"payload");
+            assert_eq!(
+                fs::symlink_metadata(tmp).unwrap().permissions().mode() & 0o7777,
+                0o600
+            );
+            // Simulate a concurrent writer landing the destination during the
+            // copy window; the atomic install must not overwrite it.
+            fs::write(dest, b"concurrent").unwrap();
+        });
+
+        assert!(hook_ran);
+        assert_eq!(status, MigrationStatus::SkippedExisting);
+        assert_eq!(fs::read(&destination).unwrap(), b"concurrent");
+        let mut names: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["destination".to_string(), "source".to_string()]);
+    }
 }

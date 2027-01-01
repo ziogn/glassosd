@@ -271,7 +271,7 @@ impl State {
         self.history.set_auto_collapse_over(s.history_auto_collapse_over);
         let collapsed = notihub_core::rules::always_collapsed_apps(&self.config);
         self.history.reload_rules(collapsed);
-        self.sound.settings = s.sounds.clone();
+        self.sound.set_settings(s.sounds.clone());
     }
 
     pub fn hints(&self) -> Vec<LegacyHint> {

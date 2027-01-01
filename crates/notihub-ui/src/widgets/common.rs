@@ -514,7 +514,7 @@ pub fn estimate_popup_height(style: &UiStyle, cards: &[PopupCard], more_hint: bo
         if card.primary.progress_value >= 0 {
             h += 10.0;
         }
-        if !card.primary.actions.is_empty() {
+        if !card.primary.actions.is_empty() || card.primary.has_default_action {
             h += 38.0;
         }
         if card.primary.inline_reply {
@@ -642,39 +642,51 @@ pub fn osd_spec(style: &UiStyle, osd: Option<&crate::model::UiOsd>) -> SurfaceSp
 pub fn parse_config_buttons(snapshot: &UISnapshot) -> Vec<crate::model::ControlButton> {
     let mut buttons: Vec<(i32, crate::model::ControlButton)> = Vec::new();
     for (section_name, group) in &snapshot.config.values {
-        let trimmed = section_name.trim().trim_start_matches('[').trim_end_matches(']');
+        let trimmed = section_name.trim();
         let Some(name) = trimmed.strip_prefix("Button ") else { continue };
         let name = name.trim();
-        if name.is_empty() { continue; }
         let get = |k: &str| group.get(k).map(|s| s.trim().to_string()).unwrap_or_default();
-        let action = get("Action");
+        let icon = get("Icon");
+        let label = get("Label");
         let command = get("Command");
-        let mut id = name.to_string();
-        if !action.is_empty() {
-            id = format!("{name}:{action}");
-        } else if !command.is_empty() {
-            id = format!("{name}:{command}");
+        let action = get("Action");
+        if (icon.is_empty() && label.is_empty()) || (command.is_empty() && action.is_empty()) {
+            continue;
         }
-        let enabled = !(action.is_empty() && command.is_empty());
-        let toggle = action.starts_with("toggle-");
+        let tooltip = {
+            let raw = get("Tooltip");
+            if raw.is_empty() { name.to_string() } else { raw }
+        };
+        let order = group
+            .get("Order")
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .unwrap_or(100);
+        let span = group
+            .get("Span")
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .unwrap_or(1)
+            .clamp(1, 10) as u8;
+        let toggle = matches!(
+            action.as_str(),
+            "toggle-dnd" | "toggle-wifi" | "toggle-bluetooth" | "toggle-power-saver"
+        );
+        let id = if action.is_empty() { name.to_string() } else { format!("{name}:{action}") };
         let active = get("Active").eq_ignore_ascii_case("true");
-        let order = get("Order").parse::<i32>().unwrap_or(i32::MAX);
-        let span = get("Span").parse::<u8>().unwrap_or(0);
         buttons.push((
             order,
             crate::model::ControlButton {
                 id,
-                icon: get("Icon"),
-                label: get("Label").replace('_', " "),
-                tooltip: get("Tooltip"),
+                icon,
+                label,
+                tooltip,
                 toggle,
                 active,
                 span,
-                enabled,
+                enabled: true,
             },
         ));
     }
-    buttons.sort_by(|a, b| a.0.cmp(&b.0));
+    buttons.sort_by_key(|b| b.0);
     buttons.into_iter().map(|(_, b)| b).collect()
 }
 
@@ -713,6 +725,13 @@ mod tests {
             received_ms: received,
             ..UiNotification::default()
         }
+    }
+
+    fn button_group(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
@@ -774,23 +793,130 @@ mod tests {
     }
 
     #[test]
+    fn estimate_popup_height_counts_default_action() {
+        let style = UiStyle::default();
+        let (plain, _) = popup_cards(&[note(1, "app", "", 1)], 4);
+        let base = estimate_popup_height(&style, &plain, false);
+
+        let mut with_default = note(1, "app", "", 1);
+        with_default.has_default_action = true;
+        let (default_action, _) = popup_cards(&[with_default.clone()], 4);
+        let with_button = estimate_popup_height(&style, &default_action, false);
+        assert_eq!(with_button - base, 38);
+
+        // Explicit actions and a default action share one button row.
+        with_default.actions = vec![UiAction { key: "open".into(), label: "Open".into() }];
+        let (both, _) = popup_cards(&[with_default], 4);
+        assert_eq!(estimate_popup_height(&style, &both, false), with_button);
+    }
+
+    #[test]
     fn config_button_fallback_parses_groups() {
         let mut snap = UISnapshot::default();
-        let mut b = std::collections::BTreeMap::new();
-        b.insert("Label".into(), "Do_nothing".into());
-        b.insert("Action".into(), "toggle-dnd".into());
-        b.insert("Order".into(), "2".into());
-        let mut a = std::collections::BTreeMap::new();
-        a.insert("Label".into(), "Lock".into());
-        a.insert("Command".into(), "loginctl lock-session".into());
-        a.insert("Order".into(), "1".into());
-        snap.config.values.insert("Button Lock".into(), a);
-        snap.config.values.insert("Button Dnd".into(), b);
+        snap.config.values.insert(
+            "Button Lock".into(),
+            button_group(&[("Label", "Lock"), ("Command", "loginctl lock-session"), ("Order", "1")]),
+        );
+        snap.config.values.insert(
+            "Button Dnd".into(),
+            button_group(&[("Label", "Do_nothing"), ("Action", "toggle-dnd"), ("Order", "2")]),
+        );
         let buttons = parse_config_buttons(&snap);
         assert_eq!(buttons.len(), 2);
-        assert_eq!(buttons[0].id, "Lock:loginctl lock-session");
+        assert_eq!(buttons[0].id, "Lock");
+        assert_eq!(buttons[0].label, "Lock");
+        assert_eq!(buttons[0].tooltip, "Lock");
+        assert_eq!(buttons[0].span, 1);
         assert!(buttons[0].enabled);
-        assert_eq!(buttons[1].label, "Do nothing");
+        assert!(!buttons[0].toggle);
+        assert_eq!(buttons[1].id, "Dnd:toggle-dnd");
+        assert_eq!(buttons[1].label, "Do_nothing");
+        assert_eq!(buttons[1].tooltip, "Dnd");
         assert!(buttons[1].toggle);
+        assert!(buttons[1].enabled);
+    }
+
+    #[test]
+    fn config_button_fallback_defaults_skip_and_clamp() {
+        let mut snap = UISnapshot::default();
+        snap.config.values.insert(
+            "Button Broken".into(),
+            button_group(&[("Label", "Broken")]),
+        );
+        snap.config.values.insert(
+            "Button Unnamed".into(),
+            button_group(&[("Command", "true")]),
+        );
+        snap.config.values.insert(
+            " Button  Minimal ".into(),
+            button_group(&[("Icon", "  gear  "), ("Command", "  echo hi "), ("Order", "5"), ("Span", "0")]),
+        );
+        snap.config.values.insert(
+            "Button Custom".into(),
+            button_group(&[
+                ("Icon", "star"),
+                ("Label", "Custom"),
+                ("Action", "toggle-custom"),
+                ("Tooltip", "Custom tip"),
+                ("Order", "abc"),
+                ("Span", "99"),
+                ("Active", "TRUE"),
+            ]),
+        );
+        snap.config.values.insert(
+            "Button Late".into(),
+            button_group(&[("Label", "Late"), ("Command", "true"), ("Order", "200")]),
+        );
+        let buttons = parse_config_buttons(&snap);
+        assert_eq!(buttons.len(), 3);
+        assert_eq!(buttons[0].id, "Minimal");
+        assert_eq!(buttons[0].icon, "gear");
+        assert_eq!(buttons[0].label, "");
+        assert_eq!(buttons[0].tooltip, "Minimal");
+        assert_eq!(buttons[0].span, 1);
+        assert!(!buttons[0].toggle);
+        assert!(buttons[0].enabled);
+        assert_eq!(buttons[1].id, "Custom:toggle-custom");
+        assert_eq!(buttons[1].tooltip, "Custom tip");
+        assert_eq!(buttons[1].span, 10);
+        assert!(buttons[1].active);
+        assert!(!buttons[1].toggle);
+        assert_eq!(buttons[2].id, "Late");
+    }
+
+    #[test]
+    fn config_button_fallback_toggle_only_known_actions() {
+        let mut snap = UISnapshot::default();
+        let actions = [
+            "toggle-dnd",
+            "toggle-wifi",
+            "toggle-bluetooth",
+            "toggle-power-saver",
+            "toggle-custom",
+            "toggle-",
+        ];
+        for (i, action) in actions.iter().enumerate() {
+            let order = i.to_string();
+            snap.config.values.insert(
+                format!("Button B{i}"),
+                button_group(&[("Label", "L"), ("Action", action), ("Order", order.as_str())]),
+            );
+        }
+        let buttons = parse_config_buttons(&snap);
+        let toggles: Vec<(String, bool)> = buttons
+            .into_iter()
+            .map(|b| (b.id, b.toggle))
+            .collect();
+        assert_eq!(
+            toggles,
+            vec![
+                ("B0:toggle-dnd".to_string(), true),
+                ("B1:toggle-wifi".to_string(), true),
+                ("B2:toggle-bluetooth".to_string(), true),
+                ("B3:toggle-power-saver".to_string(), true),
+                ("B4:toggle-custom".to_string(), false),
+                ("B5:toggle-".to_string(), false),
+            ]
+        );
     }
 }

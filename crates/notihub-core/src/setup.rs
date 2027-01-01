@@ -10,11 +10,12 @@
 //! those changes and leaves user data alone.
 
 use std::env;
-use std::fs;
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +104,9 @@ fn is_executable(path: &Path) -> bool {
 pub trait SetupFs {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
     fn write(&self, path: &Path, data: &[u8]) -> io::Result<()>;
+    /// Atomically replace `path` with `data` (or create it), preserving the
+    /// previous content if writing or sync fails.
+    fn write_atomic(&self, path: &Path, data: &[u8]) -> io::Result<()>;
     fn remove_file(&self, path: &Path) -> io::Result<()>;
     fn exists(&self, path: &Path) -> bool;
     fn create_dir_all(&self, path: &Path) -> io::Result<()>;
@@ -119,6 +123,60 @@ impl SetupFs for SystemFs {
 
     fn write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
         fs::write(path, data)
+    }
+
+    fn write_atomic(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        fs::create_dir_all(&parent)?;
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("notihub-setup");
+        let mut tmp_path = None;
+        let mut file = None;
+        for _ in 0..100 {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let candidate = parent.join(format!(".{file_name}.tmp.{}.{n}", std::process::id()));
+            match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+                Ok(f) => {
+                    tmp_path = Some(candidate);
+                    file = Some(f);
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        let (Some(tmp), Some(mut file)) = (tmp_path, file) else {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "could not allocate a temporary setup state file",
+            ));
+        };
+        let write_result = (|| -> io::Result<()> {
+            file.write_all(data)?;
+            file.flush()?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        drop(file);
+        if let Err(e) = write_result {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Ok(dir) = fs::File::open(&parent) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
@@ -361,6 +419,8 @@ enum RecordedChange {
     },
     ServiceEnabled {
         unit: String,
+        #[serde(default)]
+        was_active: bool,
     },
     UnitDisabled {
         unit: String,
@@ -423,7 +483,7 @@ fn save_state(env: &SetupEnv, fs: &dyn SetupFs, state: &SetupState) -> Result<()
         fs.create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let bytes = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
-    fs.write(&path, &bytes).map_err(|e| e.to_string())
+    fs.write_atomic(&path, &bytes).map_err(|e| e.to_string())
 }
 
 fn record_change(
@@ -446,7 +506,7 @@ fn write_new_file(fs: &dyn SetupFs, path: &Path, data: &[u8]) -> io::Result<()> 
             fs.create_dir_all(parent)?;
         }
     }
-    fs.write(path, data)
+    fs.write_atomic(path, data)
 }
 
 fn backup_bytes(
@@ -656,11 +716,27 @@ fn disable_unit(
                     StepStatus::Changed,
                     Message::new("%1 stopped and disabled", [unit]),
                 ),
-                Err(e) => report.step(
-                    "daemon",
-                    StepStatus::Failed(e.clone()),
-                    Message::new("Could not write setup state: %1", [e]),
-                ),
+                Err(e) => {
+                    let mut args = vec!["--user", "enable"];
+                    if was_active {
+                        args.push("--now");
+                    }
+                    args.push(&unit);
+                    let rolled_back = matches!(
+                        runner.run("systemctl", &args),
+                        Ok(output) if output.success()
+                    );
+                    let detail = if rolled_back {
+                        e.clone()
+                    } else {
+                        format!("{e}; could not roll back {unit}")
+                    };
+                    report.step(
+                        "daemon",
+                        StepStatus::Failed(detail.clone()),
+                        Message::new("Could not write setup state: %1", [detail]),
+                    );
+                }
             }
         }
         Ok(output) => {
@@ -822,14 +898,34 @@ fn disable_autostart(
     }
     let change = RecordedChange::Autostart {
         path: path_string(&user_path),
-        original,
-        backup,
+        original: original.clone(),
+        backup: backup.clone(),
     };
     if let Err(e) = record_change(env, fs, state, change) {
+        let restored = match &original {
+            Some(bytes) => write_new_file(fs, &user_path, bytes),
+            None => {
+                if fs.exists(&user_path) {
+                    fs.remove_file(&user_path)
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        if restored.is_ok() {
+            if let Some(backup_path) = &backup {
+                let _ = fs.remove_file(Path::new(backup_path));
+            }
+        }
+        let detail = if restored.is_ok() {
+            e.clone()
+        } else {
+            format!("{e}; could not roll back {}", user_path.display())
+        };
         report.step(
             "autostart",
-            StepStatus::Failed(e.clone()),
-            Message::new("Could not write setup state: %1", [e]),
+            StepStatus::Failed(detail.clone()),
+            Message::new("Could not write setup state: %1", [detail]),
         );
         return;
     }
@@ -1016,14 +1112,34 @@ fn portal_step(
         }
         let change = RecordedChange::PortalFile {
             path: path_string(&path),
-            original,
-            backup,
+            original: original.clone(),
+            backup: backup.clone(),
         };
         if let Err(e) = record_change(env, fs, state, change) {
+            let restored = match &original {
+                Some(bytes) => write_new_file(fs, &path, bytes),
+                None => {
+                    if fs.exists(&path) {
+                        fs.remove_file(&path)
+                    } else {
+                        Ok(())
+                    }
+                }
+            };
+            if restored.is_ok() {
+                if let Some(backup_path) = &backup {
+                    let _ = fs.remove_file(Path::new(backup_path));
+                }
+            }
+            let detail = if restored.is_ok() {
+                e.clone()
+            } else {
+                format!("{e}; could not roll back {}", path.display())
+            };
             report.step(
                 "portal",
-                StepStatus::Failed(e.clone()),
-                Message::new("Could not write setup state: %1", [e]),
+                StepStatus::Failed(detail.clone()),
+                Message::new("Could not write setup state: %1", [detail]),
             );
             return;
         }
@@ -1135,11 +1251,38 @@ fn plasma_step(
         ],
     ) {
         Ok(output) if output.success() => {
-            if let Err(e) = record_change(env, fs, state, RecordedChange::PlasmaOsd { previous }) {
+            if let Err(e) = record_change(
+                env,
+                fs,
+                state,
+                RecordedChange::PlasmaOsd { previous: previous.clone() },
+            ) {
+                let value = previous.as_deref().unwrap_or("true");
+                let rolled_back = matches!(
+                    runner.run(
+                        "kwriteconfig6",
+                        &[
+                            "--notify",
+                            "--file",
+                            "plasmarc",
+                            "--group",
+                            "OSD",
+                            "--key",
+                            "Enabled",
+                            value,
+                        ],
+                    ),
+                    Ok(output) if output.success()
+                );
+                let detail = if rolled_back {
+                    e.clone()
+                } else {
+                    format!("{e}; could not restore the Plasma OSD setting")
+                };
                 report.step(
                     "plasma-osd",
-                    StepStatus::Failed(e.clone()),
-                    Message::new("Could not write setup state: %1", [e]),
+                    StepStatus::Failed(detail.clone()),
+                    Message::new("Could not write setup state: %1", [detail]),
                 );
                 return;
             }
@@ -1322,6 +1465,10 @@ fn service_step(
         ));
         return;
     }
+    let was_active = matches!(
+        runner.run("systemctl", &["--user", "is-active", NOTIHUB_SERVICE]),
+        Ok(output) if output.success() && output.stdout.trim() == "active"
+    );
     match runner.run(
         "systemctl",
         &["--user", "enable", "--now", NOTIHUB_SERVICE],
@@ -1329,6 +1476,7 @@ fn service_step(
         Ok(output) if output.success() => {
             let change = RecordedChange::ServiceEnabled {
                 unit: NOTIHUB_SERVICE.to_string(),
+                was_active,
             };
             match record_change(env, fs, state, change) {
                 Ok(()) => report.step(
@@ -1336,11 +1484,27 @@ fn service_step(
                     StepStatus::Changed,
                     Message::plain("notihub.service enabled and started"),
                 ),
-                Err(e) => report.step(
-                    "service",
-                    StepStatus::Failed(e.clone()),
-                    Message::new("Could not write setup state: %1", [e]),
-                ),
+                Err(e) => {
+                    let mut args = vec!["--user", "disable"];
+                    if !was_active {
+                        args.push("--now");
+                    }
+                    args.push(NOTIHUB_SERVICE);
+                    let rolled_back = matches!(
+                        runner.run("systemctl", &args),
+                        Ok(output) if output.success()
+                    );
+                    let detail = if rolled_back {
+                        e.clone()
+                    } else {
+                        format!("{e}; could not roll back {NOTIHUB_SERVICE}")
+                    };
+                    report.step(
+                        "service",
+                        StepStatus::Failed(detail.clone()),
+                        Message::new("Could not write setup state: %1", [detail]),
+                    );
+                }
             }
         }
         Ok(output) => {
@@ -1375,8 +1539,12 @@ fn undo_question(change: &RecordedChange) -> Message {
             Message::new("Restore portal file %1 to its previous state?", [path.clone()])
         }
         RecordedChange::PlasmaOsd { .. } => Message::plain("Re-enable Plasma's built-in OSD?"),
-        RecordedChange::ServiceEnabled { unit } => {
-            Message::new("Disable and stop %1?", [unit.clone()])
+        RecordedChange::ServiceEnabled { unit, was_active } => {
+            if *was_active {
+                Message::new("Disable %1 and leave it running?", [unit.clone()])
+            } else {
+                Message::new("Disable and stop %1?", [unit.clone()])
+            }
         }
         RecordedChange::UnitDisabled { unit, .. } => {
             Message::new("Re-enable %1?", [unit.clone()])
@@ -1391,7 +1559,7 @@ fn change_description(change: &RecordedChange) -> String {
     match change {
         RecordedChange::PortalFile { path, .. } => path.clone(),
         RecordedChange::PlasmaOsd { .. } => "Plasma OSD".to_string(),
-        RecordedChange::ServiceEnabled { unit } => unit.clone(),
+        RecordedChange::ServiceEnabled { unit, .. } => unit.clone(),
         RecordedChange::UnitDisabled { unit, .. } => unit.clone(),
         RecordedChange::Autostart { path, .. } => path.clone(),
     }
@@ -1509,11 +1677,20 @@ fn undo_change(
                 }
             }
         }
-        RecordedChange::ServiceEnabled { unit } => {
-            match runner.run("systemctl", &["--user", "disable", "--now", unit]) {
+        RecordedChange::ServiceEnabled { unit, was_active } => {
+            let mut args = vec!["--user", "disable"];
+            if !*was_active {
+                args.push("--now");
+            }
+            args.push(unit);
+            match runner.run("systemctl", &args) {
                 Ok(output) if output.success() => Ok(UndoOutcome {
                     step_id: "undo-service",
-                    message: Message::new("%1 disabled and stopped", [unit.clone()]),
+                    message: if *was_active {
+                        Message::new("%1 disabled and left running", [unit.clone()])
+                    } else {
+                        Message::new("%1 disabled and stopped", [unit.clone()])
+                    },
                     portal_file_changed: false,
                 }),
                 Ok(output) => {

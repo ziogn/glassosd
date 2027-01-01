@@ -36,6 +36,7 @@ struct MemFs {
     dirs: RefCell<HashSet<PathBuf>>,
     writes: RefCell<Vec<PathBuf>>,
     removals: RefCell<Vec<PathBuf>>,
+    fail_atomic: RefCell<Option<PathBuf>>,
 }
 
 impl MemFs {
@@ -57,6 +58,9 @@ impl MemFs {
         self.writes.borrow_mut().clear();
         self.removals.borrow_mut().clear();
     }
+    fn fail_atomic(&self, path: &str) {
+        *self.fail_atomic.borrow_mut() = Some(PathBuf::from(path));
+    }
 }
 
 impl SetupFs for MemFs {
@@ -69,6 +73,12 @@ impl SetupFs for MemFs {
         self.files.borrow_mut().insert(path.to_path_buf(), data.to_vec());
         self.writes.borrow_mut().push(path.to_path_buf());
         Ok(())
+    }
+    fn write_atomic(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+        if self.fail_atomic.borrow().as_deref() == Some(path) {
+            return Err(io::Error::new(io::ErrorKind::Other, "injected atomic write failure"));
+        }
+        self.write(path, data)
     }
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         let removed = self.files.borrow_mut().remove(path);
@@ -629,6 +639,87 @@ fn setup_undo_restores_only_its_own_changes_and_keeps_user_data() {
     assert!(again.is_success());
     assert_eq!(again.changed_count(), 0);
     assert!(again.steps[0].message.render(Lang::En).contains("Nothing to undo"));
+}
+
+#[test]
+fn setup_state_write_failure_rolls_back_every_step() {
+    let env = full_env();
+    let fs = full_fs();
+    let runner = full_runner();
+    fs.fail_atomic(STATE_FILE);
+
+    let report = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(!report.is_success());
+    assert_eq!(report.changed_count(), 0);
+    assert!(report.failed_count() >= 4, "steps: {:?}", report.steps);
+    assert!(!fs.exists(Path::new(STATE_FILE)));
+
+    // Unit, autostart, portal, Plasma and service changes are all undone.
+    assert!(runner.ran("systemctl --user disable --now dunst.service"));
+    assert!(runner.ran("systemctl --user enable --now dunst.service"));
+    assert!(!fs.exists(Path::new("/home/tester/.config/autostart/dunst.desktop")));
+    assert_eq!(
+        fs.get("/home/tester/.config/xdg-desktop-portal/portals.conf"),
+        Some(OLD_PORTAL.to_vec())
+    );
+    assert!(!fs.exists(Path::new("/home/tester/.config/notihub-setup/backup/1-portals.conf")));
+    let commands = runner.commands();
+    assert!(commands.contains(
+        &"kwriteconfig6 --notify --file plasmarc --group OSD --key Enabled false".to_string()
+    ));
+    assert!(commands.contains(
+        &"kwriteconfig6 --notify --file plasmarc --group OSD --key Enabled true".to_string()
+    ));
+    assert!(runner.ran("systemctl --user enable --now notihub.service"));
+    assert!(runner.ran("systemctl --user disable --now notihub.service"));
+}
+
+#[test]
+fn setup_state_write_failure_keeps_existing_state_file() {
+    let env = full_env();
+    let fs = full_fs();
+    let runner = full_runner();
+    let first = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(first.is_success());
+    let original = fs.get(STATE_FILE).expect("state file written by setup");
+    fs.clear_logs();
+    runner.clear_logs();
+    fs.fail_atomic(STATE_FILE);
+
+    let report = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(!report.is_success());
+    assert_eq!(report.failed_count(), 3, "steps: {:?}", report.steps);
+    assert_eq!(fs.get(STATE_FILE), Some(original));
+    assert!(runner.ran("systemctl --user disable --now dunst.service"));
+    assert!(runner.ran("systemctl --user enable --now dunst.service"));
+    assert!(runner.ran("kwriteconfig6 --notify --file plasmarc --group OSD --key Enabled false"));
+    assert!(runner.ran("kwriteconfig6 --notify --file plasmarc --group OSD --key Enabled true"));
+    assert!(runner.ran("systemctl --user enable --now notihub.service"));
+    assert!(runner.ran("systemctl --user disable --now notihub.service"));
+}
+
+#[test]
+fn undo_disables_service_without_stopping_when_it_was_already_active() {
+    let env = full_env();
+    let fs = full_fs();
+    let runner = full_runner();
+    runner.ok("systemctl", &["--user", "is-active", "notihub.service"], "active\n");
+    let setup = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(setup.is_success(), "steps: {:?}", setup.steps);
+    let state = String::from_utf8(fs.get(STATE_FILE).unwrap()).unwrap();
+    assert!(state.contains("\"was_active\": true"), "{state}");
+
+    runner.clear_logs();
+    let report = run_undo(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(report.is_success(), "steps: {:?}", report.steps);
+    let commands = runner.commands();
+    assert!(commands.contains(&"systemctl --user disable notihub.service".to_string()));
+    assert!(!runner.ran("disable --now notihub.service"));
+    assert!(report
+        .steps
+        .iter()
+        .any(|step| step.message.render(Lang::En).contains("notihub.service disabled and left running")));
+    assert!(!fs.exists(Path::new(STATE_FILE)));
 }
 
 #[test]

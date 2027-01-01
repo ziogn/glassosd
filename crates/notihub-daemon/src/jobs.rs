@@ -711,6 +711,10 @@ fn apply_event(
                 return;
             };
             if job.dismissed {
+                // #10: the user already dismissed the card, so the final
+                // update must not re-present a notification, but the stale
+                // UiJob entry still has to go away.
+                handle.remove_job(&path);
                 return;
             }
             let shown = job.notification_id != 0;
@@ -930,3 +934,105 @@ async fn run_monitor(shared: Arc<Shared>) {
 // Keep PlayerCache import referenced (shared player cache is owned by Shared).
 #[allow(dead_code)]
 fn _unused(_p: PlayerCache) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handle::tests::test_shared;
+    use crate::ui::UiJob;
+    use notihub_core::notification::Notification;
+
+    fn running_job(_path: &str, notification_id: u32, dismissed: bool) -> BridgeJob {
+        BridgeJob {
+            app_id: "org.example.Job".into(),
+            props: BTreeMap::new(),
+            started_ms: 0,
+            notification_id,
+            dismissed,
+            dirty: false,
+            smooth_speed: 0.0,
+        }
+    }
+
+    fn ui_job(path: &str) -> UiJob {
+        UiJob {
+            path: path.into(),
+            app_id: "org.example.Job".into(),
+            summary: "Copying".into(),
+            body: String::new(),
+            percent: 50,
+        }
+    }
+
+    // #10: a dismissed job still has to clear its UiJob when the job ends;
+    // only the user-visible final card/presentation is suppressed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dismissed_job_ended_removes_ui_job_without_presenting() {
+        let shared = test_shared("issue10-dismissed");
+        let handle = DaemonHandle::new(shared.clone());
+        let path = "/org/example/Job/1";
+        let mut jobs = HashMap::new();
+        jobs.insert(path.to_string(), running_job(path, 0, true));
+        handle.update_job(ui_job(path));
+        assert_eq!(handle.jobs().len(), 1);
+
+        apply_event(
+            &shared,
+            &handle,
+            &mut jobs,
+            JobEvent::Ended {
+                path: path.to_string(),
+                code: 0,
+                message: String::new(),
+            },
+        );
+
+        assert!(jobs.is_empty(), "BridgeJob entry must be removed");
+        assert!(
+            handle.jobs().is_empty(),
+            "dismissed job Ended must still call handle.remove_job"
+        );
+        assert!(shared.state.lock().unwrap().jobs.is_empty());
+        assert!(
+            shared.state.lock().unwrap().model.displayed().is_empty(),
+            "dismissed job Ended must not present a new final card"
+        );
+    }
+
+    // Non-dismissed jobs keep the existing behaviour: a shown job presents a
+    // final card and clears its UiJob.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shown_job_ended_presents_final_card_and_removes_ui_job() {
+        let shared = test_shared("issue10-shown");
+        let handle = DaemonHandle::new(shared.clone());
+        let mut progress = Notification::new("org.example.Job", "Copying");
+        progress.timeout_ms = 0;
+        let id = shared.deliver(progress);
+        assert!(shared.state.lock().unwrap().model.is_live(id));
+
+        let path = "/org/example/Job/2";
+        let mut jobs = HashMap::new();
+        jobs.insert(path.to_string(), running_job(path, id, false));
+        handle.update_job(ui_job(path));
+
+        apply_event(
+            &shared,
+            &handle,
+            &mut jobs,
+            JobEvent::Ended {
+                path: path.to_string(),
+                code: 0,
+                message: String::new(),
+            },
+        );
+
+        assert!(jobs.is_empty());
+        assert!(handle.jobs().is_empty(), "final card must remove the UiJob");
+        let st = shared.state.lock().unwrap();
+        let row = st
+            .model
+            .notification(id)
+            .expect("final card should be live under the same id");
+        assert_eq!(row.category, "transfer.complete");
+    }
+}

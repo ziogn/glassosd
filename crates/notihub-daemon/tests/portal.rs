@@ -7,7 +7,10 @@
 mod common;
 
 use std::collections::HashMap;
+use std::io::{Cursor, Seek, SeekFrom};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use common::*;
 use zbus::zvariant::{OwnedValue, Str, Value};
@@ -396,4 +399,446 @@ async fn notifications_disabled_without_fdo_owner_serves_no_cards() {
     let msg = control_call(&conn, "Version", &()).await.unwrap();
     let (ver,): (String,) = msg.body().deserialize().unwrap();
     assert_eq!(ver, notihub_core::VERSION);
+}
+
+/// A relay-mode daemon with a fake org.freedesktop.Notifications owner and a
+/// frontend connection owning org.freedesktop.portal.Desktop.
+struct RelayHarness {
+    fake_conn: zbus::Connection,
+    fake: FakeFdo,
+    front_conn: zbus::Connection,
+    _handle: notihub_daemon::DaemonHandle,
+    _daemon: notihub_daemon::Daemon,
+    _bus: TestBus,
+    _env: TestEnv,
+}
+
+async fn start_relay(tag: &str) -> RelayHarness {
+    let env = TestEnv::new(tag);
+    env.write_config("[Modules]\nNotifications=false\n");
+    let bus = TestBus::start(&env);
+
+    let fake_conn = connect(&bus).await;
+    let fake = FakeFdo::default();
+    fake_conn
+        .object_server()
+        .at("/org/freedesktop/Notifications", fake.clone())
+        .await
+        .unwrap();
+    fake_conn
+        .request_name_with_flags(
+            "org.freedesktop.Notifications",
+            zbus::fdo::RequestNameFlags::DoNotQueue.into(),
+        )
+        .await
+        .unwrap();
+    let front_conn = connect(&bus).await;
+    front_conn
+        .request_name("org.freedesktop.portal.Desktop")
+        .await
+        .unwrap();
+    let daemon = notihub_daemon::Daemon::start(daemon_config(&env, &bus, false))
+        .expect("relay daemon must start");
+    let handle = daemon.handle();
+    assert!(handle.is_ready());
+    RelayHarness { fake_conn, fake, front_conn, _handle: handle, _daemon: daemon, _bus: bus, _env: env }
+}
+
+fn tiny_png() -> Vec<u8> {
+    let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        1,
+        1,
+        image::Rgba([255, 0, 0, 255]),
+    ));
+    let mut cursor = Cursor::new(Vec::new());
+    img.write_to(&mut cursor, image::ImageFormat::Png)
+        .expect("encode png");
+    cursor.into_inner()
+}
+
+fn make_pipe() -> (OwnedFd, OwnedFd) {
+    let mut fds = [0i32; 2];
+    let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
+    assert_eq!(rc, 0, "pipe failed");
+    unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+}
+
+fn write_pipe(fd: &OwnedFd, data: &[u8]) {
+    let mut off = 0;
+    while off < data.len() {
+        let n = unsafe {
+            libc::write(
+                fd.as_raw_fd(),
+                data[off..].as_ptr() as *const libc::c_void,
+                data.len() - off,
+            )
+        };
+        assert!(n > 0, "pipe write failed: {}", std::io::Error::last_os_error());
+        off += n as usize;
+    }
+}
+
+fn fd_icon(fd: OwnedFd) -> OwnedValue {
+    OwnedValue::try_from(Value::from((
+        "file-descriptor",
+        Value::Fd(zbus::zvariant::Fd::from(fd)),
+    )))
+    .expect("fd icon variant")
+}
+
+const FDO_PATH: &str = "/org/freedesktop/Notifications";
+const FDO_IFACE: &str = "org.freedesktop.Notifications";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_relay_rejects_forged_fdo_signals_and_tracks_owner() {
+    let h = start_relay("portal-relay-forged").await;
+    let mut action_sig = subscribe_portal_action(&h.front_conn).await;
+    let props = map(vec![
+        ("title", ov_str("Relayed")),
+        ("default-action", ov_str("open")),
+        ("default-action-target", ov_str("conv:1")),
+    ]);
+    call_ok(
+        &h.front_conn,
+        PORTAL,
+        PORTAL_PATH,
+        PORTAL_IFACE,
+        "AddNotification",
+        &("org.example.Relay", "p1", props),
+    )
+    .await;
+    assert!(wait_until(|| h.fake.calls.lock().unwrap().len() == 1, 2000).await);
+
+    // A connection that does not own org.freedesktop.Notifications must not
+    // be able to impersonate the notification daemon (review #6).
+    let intruder = connect(&h._bus).await;
+    intruder
+        .emit_signal(None::<&str>, FDO_PATH, FDO_IFACE, "ActionInvoked", &(42u32, "default"))
+        .await
+        .unwrap();
+    intruder
+        .emit_signal(None::<&str>, FDO_PATH, FDO_IFACE, "ActivationToken", &(42u32, "evil-token"))
+        .await
+        .unwrap();
+    intruder
+        .emit_signal(None::<&str>, FDO_PATH, FDO_IFACE, "NotificationClosed", &(42u32, 2u32))
+        .await
+        .unwrap();
+    assert!(
+        next_msg(&mut action_sig, 400).await.is_none(),
+        "signals from a non-owner connection must be ignored"
+    );
+
+    // The real owner's signal is accepted and carries no forged token.
+    h.fake_conn
+        .emit_signal(None::<&str>, FDO_PATH, FDO_IFACE, "ActionInvoked", &(42u32, "default"))
+        .await
+        .unwrap();
+    let msg = next_msg(&mut action_sig, 2000)
+        .await
+        .expect("genuine ActionInvoked must be relayed");
+    let (app, pid, action, params): (String, String, String, Vec<OwnedValue>) =
+        msg.body().deserialize().unwrap();
+    assert_eq!(
+        (app.as_str(), pid.as_str(), action.as_str()),
+        ("org.example.Relay", "p1", "open")
+    );
+    assert!(val_contains(&params[0], "conv:1"), "params: {params:?}");
+    assert!(
+        params.iter().all(|p| !val_contains(p, "evil-token")),
+        "forged ActivationToken must not be attached: {params:?}"
+    );
+
+    // Ownership changes: the previous owner's signals are rejected, the new
+    // owner's are accepted.
+    h.fake_conn.release_name(FDO_IFACE).await.unwrap();
+    intruder
+        .request_name_with_flags(FDO_IFACE, zbus::fdo::RequestNameFlags::DoNotQueue.into())
+        .await
+        .unwrap();
+    h.fake_conn
+        .emit_signal(None::<&str>, FDO_PATH, FDO_IFACE, "ActionInvoked", &(42u32, "default"))
+        .await
+        .unwrap();
+    assert!(
+        next_msg(&mut action_sig, 400).await.is_none(),
+        "signals from the previous owner must be ignored"
+    );
+    intruder
+        .emit_signal(None::<&str>, FDO_PATH, FDO_IFACE, "ActionInvoked", &(42u32, "default"))
+        .await
+        .unwrap();
+    let msg = next_msg(&mut action_sig, 2000)
+        .await
+        .expect("new owner ActionInvoked must be relayed");
+    let (app, pid, action, _): (String, String, String, Vec<OwnedValue>) =
+        msg.body().deserialize().unwrap();
+    assert_eq!(
+        (app.as_str(), pid.as_str(), action.as_str()),
+        ("org.example.Relay", "p1", "open")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_relay_clips_oversized_title_and_body() {
+    let h = start_relay("portal-relay-clip").await;
+    let long_title = "T".repeat(4096);
+    let long_body = "B".repeat(200_000);
+    let props = map(vec![
+        ("title", ov_str(&long_title)),
+        ("body", ov_str(&long_body)),
+    ]);
+    call_ok(
+        &h.front_conn,
+        PORTAL,
+        PORTAL_PATH,
+        PORTAL_IFACE,
+        "AddNotification",
+        &("org.example.Big", "big1", props),
+    )
+    .await;
+    assert!(wait_until(|| h.fake.calls.lock().unwrap().len() == 1, 2000).await);
+    let calls = h.fake.calls.lock().unwrap();
+    let (_, _, _, summary, body, _, _, _) = &calls[0];
+    assert!(
+        summary.chars().count() <= 1024 && !summary.is_empty(),
+        "relay summary not clipped: {} chars",
+        summary.chars().count()
+    );
+    assert!(
+        body.chars().count() <= 64 * 1024 && !body.is_empty(),
+        "relay body not clipped: {} chars",
+        body.chars().count()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_direct_clips_oversized_title_and_body() {
+    let env = TestEnv::new("portal-direct-clip");
+    let bus = TestBus::start(&env);
+    let (_daemon, handle) = start_daemon(&env, &bus);
+    let conn = connect(&bus).await;
+    conn.request_name("org.freedesktop.portal.Desktop")
+        .await
+        .unwrap();
+    let props = map(vec![
+        ("title", ov_str(&"T".repeat(2000))),
+        ("body", ov_str(&"B".repeat(70_000))),
+    ]);
+    call_ok(
+        &conn,
+        PORTAL,
+        PORTAL_PATH,
+        PORTAL_IFACE,
+        "AddNotification",
+        &("org.example.Big", "big1", props),
+    )
+    .await;
+    assert!(wait_snapshot(&handle, |s| s.notifications.len() == 1, 2000).await);
+    let snap = handle.snapshot();
+    let n = &snap.notifications[0];
+    assert!(
+        n.summary.chars().count() <= 1024 && !n.summary.is_empty(),
+        "portal summary not clipped: {} chars",
+        n.summary.chars().count()
+    );
+    assert!(
+        n.body.chars().count() <= 64 * 1024 && n.body.chars().count() > 60_000,
+        "portal body not clipped: {} chars",
+        n.body.chars().count()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_direct_reads_non_seekable_pipe_and_rewinds_file_fd_icons() {
+    let env = TestEnv::new("portal-fd-icons");
+    let bus = TestBus::start(&env);
+    let (_daemon, handle) = start_daemon(&env, &bus);
+    let conn = connect(&bus).await;
+    conn.request_name("org.freedesktop.portal.Desktop")
+        .await
+        .unwrap();
+    let png = tiny_png();
+
+    // Non-seekable pipe: icon bytes must be drained before parsing.
+    let (read_end, write_end) = make_pipe();
+    write_pipe(&write_end, &png);
+    drop(write_end);
+    let props = map(vec![
+        ("title", ov_str("Pipe icon")),
+        ("icon", fd_icon(read_end)),
+    ]);
+    call_ok(
+        &conn,
+        PORTAL,
+        PORTAL_PATH,
+        PORTAL_IFACE,
+        "AddNotification",
+        &("org.example.Fd", "pipe1", props),
+    )
+    .await;
+    assert!(
+        wait_snapshot(
+            &handle,
+            |s| s
+                .notifications
+                .iter()
+                .any(|n| n.desktop_entry == "org.example.Fd" && n.has_image),
+            3000,
+        )
+        .await,
+        "icon read from a non-seekable pipe must decode: {:?}",
+        handle
+            .snapshot()
+            .notifications
+            .iter()
+            .map(|n| (n.desktop_entry.clone(), n.has_image))
+            .collect::<Vec<_>>()
+    );
+
+    // Regular file left at EOF: reading must rewind instead of returning
+    // zero bytes.
+    let icon_path = env.root.join("icon.png");
+    std::fs::write(&icon_path, &png).unwrap();
+    let mut file = std::fs::File::open(&icon_path).unwrap();
+    file.seek(SeekFrom::End(0)).unwrap();
+    let file_fd: OwnedFd = file.into();
+    let props = map(vec![
+        ("title", ov_str("File icon")),
+        ("icon", fd_icon(file_fd)),
+    ]);
+    call_ok(
+        &conn,
+        PORTAL,
+        PORTAL_PATH,
+        PORTAL_IFACE,
+        "AddNotification",
+        &("org.example.FdFile", "file1", props),
+    )
+    .await;
+    assert!(
+        wait_snapshot(
+            &handle,
+            |s| s
+                .notifications
+                .iter()
+                .any(|n| n.desktop_entry == "org.example.FdFile" && n.has_image),
+            3000,
+        )
+        .await,
+        "file fd positioned at EOF must be rewound before reading: {:?}",
+        handle
+            .snapshot()
+            .notifications
+            .iter()
+            .map(|n| (n.desktop_entry.clone(), n.has_image))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_relay_reads_pipe_fd_icon_into_image_data_hint() {
+    let h = start_relay("portal-relay-fd-icon").await;
+    let png = tiny_png();
+    let (read_end, write_end) = make_pipe();
+    write_pipe(&write_end, &png);
+    drop(write_end);
+    let props = map(vec![
+        ("title", ov_str("Pipe relay icon")),
+        ("icon", fd_icon(read_end)),
+    ]);
+    call_ok(
+        &h.front_conn,
+        PORTAL,
+        PORTAL_PATH,
+        PORTAL_IFACE,
+        "AddNotification",
+        &("org.example.RelayFd", "fd1", props),
+    )
+    .await;
+    assert!(wait_until(|| h.fake.calls.lock().unwrap().len() == 1, 3000).await);
+    let calls = h.fake.calls.lock().unwrap();
+    let (_, _, _, _, _, _, hints, _) = &calls[0];
+    assert!(
+        hints.contains_key("image-data"),
+        "relayed pipe icon must become an image-data hint: {:?}",
+        hints.keys().collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_direct_blocking_fd_does_not_stall_daemon() {
+    let env = TestEnv::new("portal-fd-blocking");
+    let bus = TestBus::start(&env);
+    let (_daemon, handle) = start_daemon(&env, &bus);
+    let conn = connect(&bus).await;
+    conn.request_name("org.freedesktop.portal.Desktop")
+        .await
+        .unwrap();
+
+    // Keep the write end open and write nothing: the descriptor blocks until
+    // the read timeout.
+    let (read_end, _write_end) = make_pipe();
+    let props = map(vec![
+        ("title", ov_str("Blocked fd")),
+        ("icon", fd_icon(read_end)),
+    ]);
+    let portal_call = {
+        let conn = conn.clone();
+        tokio::spawn(async move {
+            call_ok(
+                &conn,
+                PORTAL,
+                PORTAL_PATH,
+                PORTAL_IFACE,
+                "AddNotification",
+                &("org.example.Block", "block1", props),
+            )
+            .await;
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(250)).await;
+
+    // While the portal handler is stuck reading the fd, the daemon's D-Bus
+    // workers and state lock must stay responsive.
+    let other = connect(&bus).await;
+    let started = Instant::now();
+    let fast_id = tokio::time::timeout(
+        Duration::from_secs(1),
+        notify(&other, "org.example.Fast", "Fast", "still responsive"),
+    )
+    .await
+    .expect("daemon stalled while reading a blocking portal fd");
+    assert!(
+        started.elapsed() < Duration::from_millis(900),
+        "Notify took {:?} while a portal fd was blocking",
+        started.elapsed()
+    );
+    assert_ne!(fast_id, 0);
+
+    tokio::time::timeout(Duration::from_secs(4), portal_call)
+        .await
+        .expect("blocking fd read must be bounded")
+        .expect("portal call task panicked");
+    assert!(
+        wait_snapshot(
+            &handle,
+            |s| s
+                .notifications
+                .iter()
+                .any(|n| n.desktop_entry == "org.example.Block" && !n.has_image),
+            2000,
+        )
+        .await,
+        "timed-out fd read must still deliver the notification without an image"
+    );
+
+    let after = Instant::now();
+    let _ = tokio::time::timeout(
+        Duration::from_secs(1),
+        notify(&other, "org.example.After", "After", "still alive"),
+    )
+    .await
+    .expect("daemon unresponsive after blocking fd read");
+    assert!(after.elapsed() < Duration::from_secs(1));
 }

@@ -11,7 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 use notihub_core::apps::{
     parse_systemctl_units, scan_desktop_dirs, AppCatalog, AppEntry, AppSettings, CatalogLists,
 };
-use notihub_core::config::{parse_bool, parse_int, Config};
+use notihub_core::config::{parse_bool, parse_int, Config, ConfigError};
 use notihub_core::i18n::Language;
 use notihub_core::notifyconfig::{
     normalise_value, NotifyConfig, TestNotification, Value, RESTART_ARGS, TEST_NOTIFICATION_APP_NAME,
@@ -349,6 +349,70 @@ fn config_creates_missing_user_file_and_rejects_readonly() {
         let mut rw = Config::with_paths(&user, &system);
         rw.write_key("Notifications", "Limit", "8").unwrap();
         assert!(read(&user).contains("Limit=8"));
+    }
+}
+
+#[test]
+fn config_load_error_keeps_previous_values_and_refuses_edits() {
+    let tmp = TempDir::new("config-invalid");
+    let user = tmp.path().join("config/notihubrc");
+    let system = tmp.path().join("system/notihubrc");
+    write(&user, "[Notifications]\nLimit=5\n");
+    let mut config = Config::with_paths(&user, &system);
+    assert_eq!(config.get("Notifications", "Limit").as_deref(), Some("5"));
+    assert!(config.user_load_error().is_none());
+
+    fs::write(&user, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    config.reload();
+    assert_eq!(config.get("Notifications", "Limit").as_deref(), Some("5"));
+    assert!(config.user_load_error().is_some());
+    let before = fs::read(&user).unwrap();
+    assert!(matches!(config.edit(), Err(ConfigError::Io { .. })));
+    assert!(config.write_key("Notifications", "Limit", "9").is_err());
+    assert_eq!(fs::read(&user).unwrap(), before);
+    assert_eq!(config.get("Notifications", "Limit").as_deref(), Some("5"));
+
+    let fresh = Config::with_paths(&user, &system);
+    assert!(fresh.user_load_error().is_some());
+    assert_eq!(fresh.get("Notifications", "Limit"), None);
+}
+
+#[test]
+fn config_writability_checks_directory_and_permissions() {
+    let tmp = TempDir::new("config-writable");
+    let parent = tmp.path().join("config");
+    let user = parent.join("notihubrc");
+    let system = tmp.path().join("system/notihubrc");
+    write(&user, "[Notifications]\nLimit=1\n");
+
+    #[cfg(unix)]
+    {
+        // Root bypasses permission bits; the read-only cases below are only
+        // meaningful for an unprivileged user.
+        let root = unsafe { libc::geteuid() == 0 };
+        fs::set_permissions(&user, fs::Permissions::from_mode(0o644)).unwrap();
+        let mut config = Config::with_paths(&user, &system);
+        assert!(config.is_writable());
+        config.write_key("Notifications", "Limit", "2").unwrap();
+        assert!(read(&user).contains("Limit=2"));
+        if root {
+            return;
+        }
+
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o555)).unwrap();
+        let mut ro = Config::with_paths(&user, &system);
+        assert!(!ro.is_writable());
+        let before = read(&user);
+        assert!(matches!(
+            ro.write_key("Notifications", "Limit", "3"),
+            Err(ConfigError::ReadOnly(_))
+        ));
+        assert_eq!(read(&user), before);
+
+        let nested = parent.join("missing/notihubrc");
+        let nested_config = Config::with_paths(&nested, &system);
+        assert!(!nested_config.is_writable());
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
     }
 }
 
@@ -705,6 +769,30 @@ fn rules_glob_not_regex() {
     let mut other = note("Battery Monitor", "Warning: Device Battery Low");
     rules.apply(&mut other);
     assert!(other.stack_tag.is_empty());
+}
+
+#[test]
+fn rule_app_group_without_appname_matches_literal_suffix() {
+    let rules = rule_engine("[Rule app-Firefox*]\nset_stack_tag=app-rule\n", "");
+    let mut literal = note("Firefox*", "");
+    rules.apply(&mut literal);
+    assert_eq!(literal.stack_tag, "app-rule");
+    let mut glob = note("Firefoxes", "");
+    rules.apply(&mut glob);
+    assert!(glob.stack_tag.is_empty());
+
+    let named = rule_engine("[Rule app-Firefox]\nset_stack_tag=firefox\n", "");
+    let mut firefox = note("firefox", "");
+    named.apply(&mut firefox);
+    assert_eq!(firefox.stack_tag, "firefox");
+    let mut other = note("Slack", "");
+    named.apply(&mut other);
+    assert!(other.stack_tag.is_empty());
+
+    let non_app = rule_engine("[Rule Firefox]\nset_stack_tag=any-app\n", "");
+    let mut any = note("Slack", "");
+    non_app.apply(&mut any);
+    assert_eq!(any.stack_tag, "any-app");
 }
 
 #[test]

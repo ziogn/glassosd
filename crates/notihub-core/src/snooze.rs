@@ -289,7 +289,10 @@ impl SnoozeStore {
             notification: n,
             wake_at,
         });
-        let _ = self.save();
+        if self.save().is_err() {
+            self.items.pop();
+            log::warn!("notihub: rolled back snooze after failed save: {}", self.path.display());
+        }
         wake_at
     }
 
@@ -300,6 +303,7 @@ impl SnoozeStore {
     pub fn wake_due(&mut self, now: DateTime<FixedOffset>) -> Vec<SnoozedNotification> {
         let mut due = Vec::new();
         let mut keep = Vec::with_capacity(self.items.len());
+        let original = self.items.clone();
         for item in self.items.drain(..) {
             if item.wake_at <= now {
                 due.push(item.notification);
@@ -308,8 +312,10 @@ impl SnoozeStore {
             }
         }
         self.items = keep;
-        if !due.is_empty() {
-            let _ = self.save();
+        if !due.is_empty() && self.save().is_err() {
+            self.items = original;
+            log::warn!("notihub: rolled back due wakes after failed save: {}", self.path.display());
+            return Vec::new();
         }
         due
     }
@@ -322,7 +328,11 @@ impl SnoozeStore {
             return Vec::new();
         }
         let items = std::mem::take(&mut self.items);
-        let _ = self.save();
+        if self.save().is_err() {
+            self.items = items;
+            log::warn!("notihub: rolled back wake-all after failed save: {}", self.path.display());
+            return Vec::new();
+        }
         items.into_iter().map(|i| i.notification).collect()
     }
 
@@ -334,7 +344,11 @@ impl SnoozeStore {
             return None;
         }
         let item = self.items.remove(index);
-        let _ = self.save();
+        if self.save().is_err() {
+            self.items.insert(index, item);
+            log::warn!("notihub: rolled back snooze removal after failed save: {}", self.path.display());
+            return None;
+        }
         Some(item.notification)
     }
 

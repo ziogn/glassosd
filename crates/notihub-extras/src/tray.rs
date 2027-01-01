@@ -17,13 +17,14 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use notihub_core::i18n::{lookup, lookupf, Lang};
 use serde::Serialize;
 use zbus::blocking::Connection;
+use zbus::fdo::RequestNameFlags;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, StructureBuilder, Type, Value};
 
@@ -343,62 +344,118 @@ fn menu_layout(
 
 /// Shared state between the SNI and menu interfaces and [`TrayHandle`].
 struct TrayInner {
-    // Set right after the connection is built. Interfaces are registered via
-    // Builder::serve_at so the object-server dispatch task is spawned on
-    // zbus's blocking runtime instead of requiring a caller-owned runtime.
-    conn: OnceLock<Connection>,
+    // The exported objects hold an Arc back to this state. Keep the bus
+    // connection out of TrayInner: storing it here would create a reference
+    // cycle (connection -> object server -> TrayInner -> connection) that
+    // leaks the connection when startup fails or the service is dropped.
     state: Mutex<TrayState>,
     callback: TrayCallback,
     service_name: String,
 }
 
-impl TrayInner {
-    fn snapshot(&self) -> TrayState {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
+/// D-Bus signal jobs emitted by tray setters. They are queued on one FIFO
+/// worker so property updates are observed in the order the setters were
+/// called, regardless of which thread (or Tokio runtime) ran the setter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TraySignal {
+    NewIcon,
+    NewToolTip,
+    MenuLayout(u32),
+}
 
-    /// Emit a D-Bus signal without panicking when called from a Tokio
-    /// runtime context (e.g. a D-Bus interface callback). Outside a
-    /// runtime the signal is sent synchronously; inside one it is spawned
-    /// on the current runtime so state remains consistent and ordering
-    /// between the state change and the signal is preserved.
-    fn emit_signal<B>(&self, interface: &'static str, signal_name: &'static str, body: B)
-    where
-        B: Serialize + zbus::zvariant::DynamicType + Send + Sync + 'static,
-    {
-        let Some(conn) = self.conn.get().cloned() else {
-            return;
-        };
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            // We are on a Tokio worker thread (for example a zbus D-Bus
-            // dispatch task): a nested blocking call would panic, so use the
-            // async connection directly and let the runtime drive it.
-            let async_conn = conn.inner().clone();
-            handle.spawn(async move {
-                if let Err(err) = async_conn
-                    .emit_signal(None::<&str>, ITEM_PATH, interface, signal_name, &body)
-                    .await
-                {
-                    log::debug!("tray: {signal_name} signal failed: {err}");
-                }
-            });
-        } else if let Err(err) =
-            conn.emit_signal(None::<&str>, ITEM_PATH, interface, signal_name, &body)
-        {
-            log::debug!("tray: {signal_name} signal failed: {err}");
+impl TraySignal {
+    fn name(&self) -> &'static str {
+        match self {
+            TraySignal::NewIcon => "NewIcon",
+            TraySignal::NewToolTip => "NewToolTip",
+            TraySignal::MenuLayout(_) => "LayoutUpdated",
         }
     }
 
-    fn emit_icon(&self) {
-        self.emit_signal(SNI_INTERFACE, "NewIcon", ());
+    fn emit(&self, conn: &Connection) {
+        let result = match self {
+            TraySignal::NewIcon => {
+                conn.emit_signal(None::<&str>, ITEM_PATH, SNI_INTERFACE, "NewIcon", &())
+            }
+            TraySignal::NewToolTip => {
+                conn.emit_signal(None::<&str>, ITEM_PATH, SNI_INTERFACE, "NewToolTip", &())
+            }
+            TraySignal::MenuLayout(revision) => conn.emit_signal(
+                None::<&str>,
+                ITEM_PATH,
+                MENU_INTERFACE,
+                "LayoutUpdated",
+                &(*revision, MENU_ID_ROOT),
+            ),
+        };
+        if let Err(err) = result {
+            log::debug!("tray: {} signal failed: {err}", self.name());
+        }
+    }
+}
+
+/// Runs jobs in strict FIFO order on a dedicated thread. Queueing never
+/// blocks the caller and never performs a blocking D-Bus call on a Tokio
+/// worker thread.
+struct OrderedEmitter<T: Send + 'static> {
+    tx: Mutex<Option<mpsc::Sender<T>>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl<T: Send + 'static> OrderedEmitter<T> {
+    fn start<F>(mut sink: F) -> Arc<Self>
+    where
+        F: FnMut(T) + Send + 'static,
+    {
+        let (tx, rx) = mpsc::channel::<T>();
+        let worker = match std::thread::Builder::new()
+            .name("notihub-tray-signals".into())
+            .spawn(move || {
+                for item in rx {
+                    sink(item);
+                }
+            }) {
+            Ok(worker) => Some(worker),
+            Err(err) => {
+                log::warn!("tray: cannot start signal worker: {err}");
+                None
+            }
+        };
+        let tx = worker.as_ref().map(|_| tx);
+        Arc::new(Self {
+            tx: Mutex::new(tx),
+            worker: Mutex::new(worker),
+        })
     }
 
-    fn emit_tooltip(&self) {
-        self.emit_signal(SNI_INTERFACE, "NewToolTip", ());
+    fn enqueue(&self, item: T) {
+        let tx = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = tx.as_ref() {
+            if tx.send(item).is_err() {
+                log::debug!("tray: signal worker stopped");
+            }
+        }
     }
 
-    fn emit_menu_layout(&self, revision: u32) {
-        self.emit_signal(MENU_INTERFACE, "LayoutUpdated", (revision, MENU_ID_ROOT));
+    /// Stop accepting jobs, drain already queued jobs and wait for the worker
+    /// to finish.
+    fn shutdown(&self) {
+        self.tx.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(worker) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl<T: Send + 'static> Drop for OrderedEmitter<T> {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl TrayInner {
+    fn snapshot(&self) -> TrayState {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -657,6 +714,9 @@ impl TrayMenu {
 #[derive(Clone)]
 pub struct TrayHandle {
     inner: Arc<TrayInner>,
+    /// Weak so a handle clone does not keep the signal worker (and its bus
+    /// connection) alive after the owning TrayService is dropped.
+    signals: Weak<OrderedEmitter<TraySignal>>,
 }
 
 impl TrayHandle {
@@ -666,9 +726,27 @@ impl TrayHandle {
         &self.inner.service_name
     }
 
+    fn emit_signal(&self, signal: TraySignal) {
+        if let Some(signals) = self.signals.upgrade() {
+            signals.enqueue(signal);
+        }
+    }
+
+    fn emit_icon(&self) {
+        self.emit_signal(TraySignal::NewIcon);
+    }
+
+    fn emit_tooltip(&self) {
+        self.emit_signal(TraySignal::NewToolTip);
+    }
+
+    fn emit_menu_layout(&self, revision: u32) {
+        self.emit_signal(TraySignal::MenuLayout(revision));
+    }
+
     fn update_icon_and_tooltip(&self) {
-        self.inner.emit_icon();
-        self.inner.emit_tooltip();
+        self.emit_icon();
+        self.emit_tooltip();
     }
 
     pub fn set_dnd(&self, dnd: bool) {
@@ -682,7 +760,7 @@ impl TrayHandle {
             state.revision
         };
         self.update_icon_and_tooltip();
-        self.inner.emit_menu_layout(revision);
+        self.emit_menu_layout(revision);
     }
 
     pub fn set_unread(&self, unread: u32) {
@@ -732,7 +810,7 @@ impl TrayHandle {
             state.revision
         };
         self.update_icon_and_tooltip();
-        self.inner.emit_menu_layout(revision);
+        self.emit_menu_layout(revision);
     }
 
     /// Override the icon theme name, or pass `None` to return to the
@@ -761,7 +839,7 @@ impl TrayHandle {
             changed
         };
         if changed {
-            self.inner.emit_tooltip();
+            self.emit_tooltip();
         }
     }
 
@@ -846,8 +924,20 @@ fn sleep_interruptible(interval: Duration, stop: &AtomicBool) -> bool {
 pub struct TrayService {
     handle: TrayHandle,
     connection: Connection,
+    signals: Arc<OrderedEmitter<TraySignal>>,
     stop: Arc<AtomicBool>,
     watcher_thread: Option<JoinHandle<()>>,
+}
+
+fn close_connection(connection: &Connection) {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let async_conn = connection.inner().clone();
+        handle.spawn(async move {
+            let _ = async_conn.close().await;
+        });
+    } else {
+        let _ = connection.clone().close();
+    }
 }
 
 impl TrayService {
@@ -871,20 +961,43 @@ impl TrayService {
         callback: TrayCallback,
         retry_interval: Duration,
     ) -> Result<Self, TrayError> {
-        let service_name = next_service_name();
+        Self::start_at_with_name(
+            address,
+            next_service_name(),
+            config,
+            callback,
+            retry_interval,
+        )
+    }
+
+    fn start_at_with_name(
+        address: Option<&str>,
+        service_name: String,
+        config: TrayConfig,
+        callback: TrayCallback,
+        retry_interval: Duration,
+    ) -> Result<Self, TrayError> {
         let inner = Arc::new(TrayInner {
-            conn: OnceLock::new(),
             state: Mutex::new(TrayState::from_config(config)),
             callback,
             service_name: service_name.clone(),
         });
         let connection = build_connection(address, &inner)?;
-        if inner.conn.set(connection.clone()).is_err() {
-            return Err(TrayError::Serve("connection already initialized".to_string()));
+        // DoNotQueue makes a competing owner a hard failure instead of
+        // silently queueing this process for a name another tray owns.
+        if let Err(err) = connection.request_name_with_flags(
+            service_name.as_str(),
+            RequestNameFlags::DoNotQueue.into(),
+        ) {
+            // Release the bus connection and its exported objects before
+            // returning; otherwise a failed start leaks the connection.
+            close_connection(&connection);
+            return Err(TrayError::Name(err.to_string()));
         }
-        connection
-            .request_name(service_name.as_str())
-            .map_err(|e| TrayError::Name(e.to_string()))?;
+        let signal_connection = connection.clone();
+        let signals = OrderedEmitter::start(move |signal: TraySignal| {
+            signal.emit(&signal_connection);
+        });
 
         let stop = Arc::new(AtomicBool::new(false));
         let watcher_thread = match register_with_watcher(&connection, &service_name) {
@@ -928,8 +1041,12 @@ impl TrayService {
         };
 
         Ok(Self {
-            handle: TrayHandle { inner },
+            handle: TrayHandle {
+                inner,
+                signals: Arc::downgrade(&signals),
+            },
             connection,
+            signals,
             stop,
             watcher_thread,
         })
@@ -946,18 +1063,11 @@ impl Drop for TrayService {
         if let Some(thread) = self.watcher_thread.take() {
             let _ = thread.join();
         }
-        // Closing the bus connection removes the exported objects and releases
-        // the well-known name. The object server holds an Arc back to the tray
-        // state, so dropping the last handle alone would not necessarily close
-        // the connection promptly.
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let async_conn = self.connection.inner().clone();
-            handle.spawn(async move {
-                let _ = async_conn.close().await;
-            });
-        } else {
-            let _ = self.connection.clone().close();
-        }
+        // Drain queued signals while the connection is still open, then close
+        // it so the exported objects (and their Arc back to TrayInner) are
+        // released and the well-known name is freed.
+        self.signals.shutdown();
+        close_connection(&self.connection);
     }
 }
 
@@ -1084,5 +1194,220 @@ mod tests {
             Duration::from_millis(50),
         );
         assert!(matches!(result, Err(TrayError::Bus(_))));
+    }
+
+    fn test_handle_with_sink<F>(sink: F) -> (TrayHandle, Arc<OrderedEmitter<TraySignal>>)
+    where
+        F: FnMut(TraySignal) + Send + 'static,
+    {
+        let callback: TrayCallback = Arc::new(|_| {});
+        let inner = Arc::new(TrayInner {
+            state: Mutex::new(TrayState::default()),
+            callback,
+            service_name: "org.kde.StatusNotifierItem-test".to_string(),
+        });
+        let signals = OrderedEmitter::start(sink);
+        let handle = TrayHandle {
+            inner,
+            signals: Arc::downgrade(&signals),
+        };
+        (handle, signals)
+    }
+
+    #[test]
+    fn setter_signals_are_emitted_in_call_order() {
+        let recorded: Arc<Mutex<Vec<TraySignal>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink_recorded = recorded.clone();
+        let (handle, signals) = test_handle_with_sink(move |signal| {
+            sink_recorded.lock().unwrap().push(signal);
+        });
+
+        handle.set_dnd(true);
+        handle.set_unread(4);
+        handle.set_tooltip(Some("Title".into()), None);
+        handle.set_language(Lang::ZhCn);
+        signals.shutdown();
+
+        assert_eq!(
+            *recorded.lock().unwrap(),
+            vec![
+                TraySignal::NewIcon,
+                TraySignal::NewToolTip,
+                TraySignal::MenuLayout(1),
+                TraySignal::NewIcon,
+                TraySignal::NewToolTip,
+                TraySignal::NewToolTip,
+                TraySignal::NewIcon,
+                TraySignal::NewToolTip,
+                TraySignal::MenuLayout(2),
+            ]
+        );
+    }
+
+    #[test]
+    fn setters_do_not_block_on_the_signal_worker() {
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let recorded: Arc<Mutex<Vec<TraySignal>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink_recorded = recorded.clone();
+        let (handle, signals) = test_handle_with_sink(move |signal| {
+            let _ = gate_rx.recv();
+            sink_recorded.lock().unwrap().push(signal);
+        });
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let setter_handle = handle.clone();
+        let setter = std::thread::spawn(move || {
+            setter_handle.set_unread(7);
+            let _ = done_tx.send(());
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(2)).is_ok(),
+            "tray setters must not wait for the signal worker"
+        );
+        setter.join().unwrap();
+        gate_tx.send(()).unwrap();
+        gate_tx.send(()).unwrap();
+        signals.shutdown();
+        assert_eq!(
+            *recorded.lock().unwrap(),
+            vec![TraySignal::NewIcon, TraySignal::NewToolTip]
+        );
+    }
+
+    struct TestBus {
+        address: String,
+        pid: u32,
+    }
+
+    impl TestBus {
+        fn start() -> Option<Self> {
+            let output = std::process::Command::new("dbus-daemon")
+                .args(["--session", "--fork", "--print-address=1", "--print-pid=1"])
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let mut lines = stdout.lines();
+            let address = lines.next()?.trim().to_string();
+            let pid = lines.next()?.trim().parse().ok()?;
+            Some(Self { address, pid })
+        }
+    }
+
+    impl Drop for TestBus {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("kill")
+                .arg(self.pid.to_string())
+                .status();
+        }
+    }
+
+    fn list_bus_names(conn: &Connection) -> Vec<String> {
+        let reply = conn
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "ListNames",
+                &(),
+            )
+            .expect("ListNames succeeds");
+        let mut names: Vec<String> = reply.body().deserialize().expect("ListNames names");
+        names.sort();
+        names
+    }
+
+    fn wait_for_bus_names(
+        conn: &Connection,
+        expected: &[String],
+        timeout: Duration,
+    ) -> Vec<String> {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut names = list_bus_names(conn);
+        while names != expected && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            names = list_bus_names(conn);
+        }
+        names
+    }
+
+    #[test]
+    fn request_name_failure_releases_the_bus_connection() {
+        let Some(bus) = TestBus::start() else {
+            eprintln!("dbus-daemon unavailable; skipping tray failure-path test");
+            return;
+        };
+        let claim = zbus::blocking::connection::Builder::address(bus.address.as_str())
+            .expect("valid bus address")
+            .build()
+            .expect("connect claim connection");
+        let conflict_name = "org.kde.StatusNotifierItem-test-conflict";
+        claim.request_name(conflict_name).expect("claim conflict name");
+        let baseline = list_bus_names(&claim);
+        assert!(
+            baseline.iter().any(|name| name == conflict_name),
+            "claim connection should own the name; baseline={baseline:?}"
+        );
+
+        let callback: TrayCallback = Arc::new(|_| {});
+        let result = TrayService::start_at_with_name(
+            Some(&bus.address),
+            conflict_name.to_string(),
+            TrayConfig::default(),
+            callback,
+            Duration::from_millis(50),
+        );
+        assert!(
+            matches!(result, Err(TrayError::Name(_))),
+            "unexpected result: {}",
+            match &result {
+                Ok(_) => "Ok(service)".to_string(),
+                Err(error) => format!("Err({error:?})"),
+            }
+        );
+
+        let names = wait_for_bus_names(&claim, &baseline, Duration::from_secs(2));
+        assert_eq!(
+            names, baseline,
+            "failed tray start must release its bus connection"
+        );
+    }
+
+    #[test]
+    fn service_drop_releases_name_and_connection() {
+        let Some(bus) = TestBus::start() else {
+            eprintln!("dbus-daemon unavailable; skipping tray lifecycle test");
+            return;
+        };
+        let client = zbus::blocking::connection::Builder::address(bus.address.as_str())
+            .expect("valid bus address")
+            .build()
+            .expect("connect client");
+        let baseline = list_bus_names(&client);
+        let callback: TrayCallback = Arc::new(|_| {});
+        let service = TrayService::start_at_with_name(
+            Some(&bus.address),
+            "org.kde.StatusNotifierItem-test-drop".to_string(),
+            TrayConfig::default(),
+            callback,
+            Duration::from_millis(50),
+        )
+        .expect("start tray service");
+        let handle = service.handle();
+        let service_name = handle.service_name().to_string();
+        assert!(
+            list_bus_names(&client).iter().any(|name| name == &service_name),
+            "service name should be owned while running"
+        );
+
+        drop(handle);
+        drop(service);
+        let names = wait_for_bus_names(&client, &baseline, Duration::from_secs(2));
+        assert_eq!(
+            names, baseline,
+            "dropping the service must release the name and bus connection"
+        );
     }
 }

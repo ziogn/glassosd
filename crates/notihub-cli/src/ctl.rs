@@ -1,6 +1,7 @@
 //! notihubctl command handlers.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -17,7 +18,7 @@ use crate::help;
 use crate::lang::resolve_language;
 use crate::msg::Msg;
 use crate::parse::{parse, Action};
-use crate::runner::{CmdResult, CommandRunner};
+use crate::runner::{split_command_line, CmdResult, CommandRunner};
 
 const SETTINGS_KEYS: &[&str] = &[
     "Enabled",
@@ -68,10 +69,107 @@ const WIDGETS: &[&str] = &[
     "buttons-grid",
 ];
 
+/// Keys accepted by `rule-set` (the matchers and actions understood by
+/// `notihub_core::rules`).
+const RULE_KEYS: &[&str] = &[
+    "appname",
+    "summary",
+    "body",
+    "category",
+    "desktop_entry",
+    "match_urgency",
+    "set_stack_tag",
+    "timeout",
+    "set_urgency",
+    "skip_display",
+    "history_ignore",
+    "always_collapsed",
+    "sound",
+    "focus",
+    "run",
+    "snooze",
+    "repeat_window",
+];
+
+fn validate_rule_value(key: &str, value: &str) -> Result<String, Msg> {
+    let trimmed = value.trim();
+    match key {
+        "skip_display" | "history_ignore" | "always_collapsed" => {
+            match notihub_core::config::parse_bool(trimmed) {
+                Some(true) => Ok("true".to_string()),
+                Some(false) => Ok("false".to_string()),
+                None => Err(Msg::new(
+                    "invalid value for %1: expected true or false",
+                    [key],
+                )),
+            }
+        }
+        "match_urgency" | "set_urgency" => match trimmed.parse::<i64>() {
+            Ok(v) if (0..=2).contains(&v) => Ok(v.to_string()),
+            _ => Err(Msg::new(
+                "invalid value for %1: expected 0, 1 or 2",
+                [key],
+            )),
+        },
+        "timeout" | "snooze" | "repeat_window" => match trimmed.parse::<i64>() {
+            Ok(v) if v >= 0 => Ok(v.to_string()),
+            _ => Err(Msg::new(
+                "invalid value for %1: expected a non-negative integer",
+                [key],
+            )),
+        },
+        _ => {
+            if trimmed.is_empty() {
+                Err(Msg::new("invalid value for %1: must not be empty", [key]))
+            } else {
+                Ok(trimmed.to_string())
+            }
+        }
+    }
+}
+
+/// A ThemeFile value must be a single theme name, never a path.
+fn validate_theme_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+        && Path::new(name).file_name().and_then(|f| f.to_str()) == Some(name)
+}
+
+/// Resolve a theme name inside the user theme directory and reject any target
+/// that is not a plain file directly inside it (including symlink escapes).
+fn theme_target_in(dest: &Path, name: &str) -> Result<PathBuf, &'static str> {
+    if !validate_theme_name(name) {
+        return Err("not a single theme name");
+    }
+    let target = dest.join(format!("{name}.json"));
+    if target.parent() != Some(dest) {
+        return Err("target is outside the user theme directory");
+    }
+    let dest_canon = fs::canonicalize(dest).map_err(|_| "theme directory is unavailable")?;
+    if let Ok(meta) = fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err("target is not a regular file");
+        }
+        if let Ok(canon) = fs::canonicalize(&target) {
+            if canon.parent() != Some(dest_canon.as_path()) {
+                return Err("target is outside the user theme directory");
+            }
+        }
+    }
+    Ok(target)
+}
+
 /// Everything a command handler needs that is not a daemon call.
 #[derive(Debug, Clone)]
 pub struct CtlEnv {
     pub paths: XdgPaths,
+    /// Path to the system-wide notihubrc. Kept injectable so tests do not
+    /// depend on the host's /etc/xdg/notihubrc.
+    pub system_config: PathBuf,
     pub home: PathBuf,
     pub lang: Lang,
     pub self_dir: PathBuf,
@@ -95,6 +193,7 @@ impl CtlEnv {
             .unwrap_or_else(|| PathBuf::from("."));
         let non_empty = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
         Self {
+            system_config: paths.system_config_file(),
             paths,
             home,
             lang,
@@ -199,7 +298,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn cfg(&self) -> Config {
-        Config::with_paths(self.env.paths.user_config_file(), self.env.paths.system_config_file())
+        Config::with_paths(self.env.paths.user_config_file(), self.env.system_config.clone())
     }
 
     fn get(&self, section: &str, key: &str) -> Option<String> {
@@ -236,6 +335,23 @@ impl<'a> Ctx<'a> {
     fn write_key(&mut self, section: &str, key: &str, value: &str) -> Result<(), CmdError> {
         let mut cfg = self.cfg();
         if let Err(e) = cfg.write_key(section, key, value) {
+            return Err(self.write_error(e));
+        }
+        let _ = self.client.reload();
+        Ok(())
+    }
+
+    /// Apply several key writes as one atomic read-modify-write transaction.
+    fn write_keys(&mut self, writes: &[(&str, &str, &str)]) -> Result<(), CmdError> {
+        let mut cfg = self.cfg();
+        let result = (|| -> Result<(), ConfigError> {
+            let mut editor = cfg.edit()?;
+            for (section, key, value) in writes {
+                editor.set(section, key, value);
+            }
+            editor.commit()
+        })();
+        if let Err(e) = result {
             return Err(self.write_error(e));
         }
         let _ = self.client.reload();
@@ -314,9 +430,23 @@ impl<'a> Ctx<'a> {
             }
             Action::Rules => self.cmd_rules(),
             Action::RuleSet { name, pairs } => {
+                let mut writes = Vec::with_capacity(pairs.len());
                 for (k, v) in &pairs {
-                    self.write_key(&format!("Rule {name}"), k, v)?;
+                    if !RULE_KEYS.contains(&k.as_str()) {
+                        return fail(Msg::new(
+                            "unknown rule key '%1'; allowed: %2",
+                            [k.clone(), RULE_KEYS.join(", ")],
+                        ));
+                    }
+                    let stored = validate_rule_value(k, v).map_err(CmdError::Msg)?;
+                    writes.push((k.as_str(), stored));
                 }
+                let section = format!("Rule {name}");
+                let batch: Vec<(&str, &str, &str)> = writes
+                    .iter()
+                    .map(|(k, v)| (section.as_str(), *k, v.as_str()))
+                    .collect();
+                self.write_keys(&batch)?;
                 self.say(&format!("rule '{name}' saved (applied live)"));
                 Ok(())
             }
@@ -354,18 +484,26 @@ impl<'a> Ctx<'a> {
             Action::QuietWhileBusy(v) => self.cmd_quiet_while_busy(v.as_deref()),
             Action::Focus(v) => self.cmd_focus(v.as_deref()),
             Action::FocusSet { name, pairs } => {
+                let mut writes: Vec<(&str, &str)> = Vec::with_capacity(pairs.len());
                 for (k, v) in &pairs {
-                    match k.as_str() {
-                        "allow" | "Allow" => self.write_key(&format!("Focus {name}"), "Allow", v)?,
-                        "block" | "Block" => self.write_key(&format!("Focus {name}"), "Block", v)?,
+                    let key = match k.as_str() {
+                        "allow" | "Allow" => "Allow",
+                        "block" | "Block" => "Block",
                         other => {
                             return fail(Msg::new(
                                 "focus-set takes allow= and block=, not '%1'",
                                 [other],
-                            ))
+                            ));
                         }
-                    }
+                    };
+                    writes.push((key, v.as_str()));
                 }
+                let section = format!("Focus {name}");
+                let batch: Vec<(&str, &str, &str)> = writes
+                    .iter()
+                    .map(|(k, v)| (section.as_str(), *k, *v))
+                    .collect();
+                self.write_keys(&batch)?;
                 self.say(&format!("focus mode '{name}' saved"));
                 Ok(())
             }
@@ -600,8 +738,8 @@ impl<'a> Ctx<'a> {
                 Ok(())
             }
             Some(v) => {
-                let valid = v.starts_with('#')
-                    && v.len() >= 4
+                let valid = matches!(v.len(), 4 | 7)
+                    && v.starts_with('#')
                     && v[1..].chars().all(|c| c.is_ascii_hexdigit());
                 if !valid {
                     return fail(Msg::plain("accent must be a hex colour, e.g. #d95f02"));
@@ -1053,6 +1191,12 @@ impl<'a> Ctx<'a> {
                 Ok(())
             }
             Some(v) => {
+                if !validate_theme_name(v) {
+                    return fail(Msg::new(
+                        "invalid theme name '%1': use a single theme name without path separators",
+                        [v.to_string()],
+                    ));
+                }
                 self.write_key("Appearance", "ThemeFile", v)?;
                 self.say(&format!("theme-file = {v}"));
                 Ok(())
@@ -1062,14 +1206,28 @@ impl<'a> Ctx<'a> {
 
     fn cmd_edit_theme(&mut self) -> Result<(), CmdError> {
         let dest = self.env.paths.user_themes_dir();
+        let cur = self.get_or("Appearance", "ThemeFile", "glass-dark");
+        if !validate_theme_name(&cur) {
+            return fail(Msg::new(
+                "invalid theme name '%1': use a single theme name without path separators",
+                [cur],
+            ));
+        }
         if let Err(e) = fs::create_dir_all(&dest) {
             return fail(Msg::new(
                 "Could not write %1: %2",
                 [dest.display().to_string(), e.to_string()],
             ));
         }
-        let cur = self.get_or("Appearance", "ThemeFile", "glass-dark");
-        let target = dest.join(format!("{cur}.json"));
+        let target = match theme_target_in(&dest, &cur) {
+            Ok(target) => target,
+            Err(reason) => {
+                return fail(Msg::new(
+                    "invalid theme target for '%1': %2",
+                    [cur.clone(), reason.to_string()],
+                ))
+            }
+        };
         if !target.is_file() {
             for dir in [
                 self.env.paths.data_themes_dir(),
@@ -1099,11 +1257,22 @@ impl<'a> Ctx<'a> {
             .clone()
             .or_else(|| self.env.editor.clone())
             .unwrap_or_else(|| "nano".to_string());
+        let parts = split_command_line(&editor).map_err(|e| {
+            CmdError::Msg(Msg::new("Could not run %1: %2", [editor.clone(), e]))
+        })?;
+        let Some((program, extra)) = parts.split_first() else {
+            return Err(CmdError::Msg(Msg::new(
+                "Could not run %1: %2",
+                [editor.clone(), "empty command".to_string()],
+            )));
+        };
+        let mut args: Vec<&OsStr> = extra.iter().map(|s| OsStr::new(s.as_str())).collect();
+        args.push(target.as_os_str());
         let _ = self.out.flush();
         let _ = self.err.flush();
         let code = self
             .runner
-            .spawn_interactive(&editor, &[target.as_os_str()])
+            .spawn_interactive(program, &args)
             .map_err(|e| CmdError::Msg(Msg::new("Could not run %1: %2", [editor.clone(), e.to_string()])))?;
         if code == 0 {
             Ok(())
@@ -1672,12 +1841,36 @@ impl<'a> Ctx<'a> {
             .tempdir()
             .map_err(|e| CmdError::Msg(Msg::new("Could not write %1: %2", [input.to_string(), e.to_string()])))?;
         let tmp_arg = tmp.path().to_string_lossy().to_string();
-        let extract = self.exec("tar", &["-xzf", input, "-C", &tmp_arg])?;
+        // Inspect the archive before extracting: reject path traversal and
+        // anything that is not a plain file or directory (symlinks, hard
+        // links, devices, FIFOs) so extraction cannot escape the temp dir.
+        let listing = self.exec("tar", &["-tzf", input])?;
+        if !listing.success() {
+            return fail(Msg::new("could not read %1", [input.to_string()]));
+        }
+        let verbose = self.exec("tar", &["-tvzf", input])?;
+        if !verbose.success() {
+            return fail(Msg::new("could not read %1", [input.to_string()]));
+        }
+        if let Err(detail) = validate_archive_listing(&listing.stdout, &verbose.stdout) {
+            return fail(Msg::new("%1: %2", [input.to_string(), detail]));
+        }
+        let extract = self.exec(
+            "tar",
+            &[
+                "-xzf",
+                input,
+                "-C",
+                &tmp_arg,
+                "--no-same-owner",
+                "--no-same-permissions",
+            ],
+        )?;
         if !extract.success() {
             return fail(Msg::new("could not read %1", [input.to_string()]));
         }
         let stage = tmp.path().join("notihub");
-        if !stage.is_dir() {
+        if !is_dir_nofollow(&stage) {
             return fail(Msg::new("%1 is not a notiHub export", [input.to_string()]));
         }
         let backup_name = format!(
@@ -1696,7 +1889,7 @@ impl<'a> Ctx<'a> {
             ))
         };
         let src_rc = stage.join("notihubrc");
-        if src_rc.is_file() {
+        if is_regular_file_nofollow(&src_rc) {
             let dst = self.env.paths.user_config_file();
             if let Some(parent) = dst.parent() {
                 fs::create_dir_all(parent).map_err(|e| map_write(parent, e))?;
@@ -1705,14 +1898,14 @@ impl<'a> Ctx<'a> {
             self.say("  restored notihubrc");
         }
         let src_themes = stage.join("themes-config");
-        if src_themes.is_dir() {
+        if is_dir_nofollow(&src_themes) {
             let dst = self.env.paths.user_themes_dir();
             fs::create_dir_all(&dst).map_err(|e| map_write(&dst, e))?;
             copy_tree(&src_themes, &dst).map_err(|e| map_write(&dst, e))?;
             self.say("  restored ~/.config themes");
         }
         let src_data_themes = stage.join("themes-data");
-        if src_data_themes.is_dir() {
+        if is_dir_nofollow(&src_data_themes) {
             let dst = self.env.paths.data_themes_dir();
             fs::create_dir_all(&dst).map_err(|e| map_write(&dst, e))?;
             copy_tree(&src_data_themes, &dst).map_err(|e| map_write(&dst, e))?;
@@ -1723,7 +1916,7 @@ impl<'a> Ctx<'a> {
             ("snoozed.json", self.env.paths.snooze_file()),
         ] {
             let src_file = stage.join(name);
-            if src_file.is_file() {
+            if is_regular_file_nofollow(&src_file) {
                 if let Some(parent) = dst.parent() {
                     fs::create_dir_all(parent).map_err(|e| map_write(parent, e))?;
                 }
@@ -1837,16 +2030,79 @@ fn is_executable(path: &Path) -> bool {
 }
 
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    copy_tree_depth(src, dst, 0)
+}
+
+const MAX_TREE_DEPTH: usize = 32;
+
+fn copy_tree_depth(src: &Path, dst: &Path, depth: usize) -> std::io::Result<()> {
+    if depth > MAX_TREE_DEPTH {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("directory nesting exceeds {MAX_TREE_DEPTH} levels"),
+        ));
+    }
     fs::create_dir_all(dst)?;
     let mut entries: Vec<_> = fs::read_dir(src)?.filter_map(|e| e.ok()).collect();
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let from = entry.path();
         let to = dst.join(entry.file_name());
-        if from.is_dir() {
-            copy_tree(&from, &to)?;
-        } else {
+        let meta = fs::symlink_metadata(&from)?;
+        let kind = meta.file_type();
+        if kind.is_symlink() {
+            // Never follow links: they can point outside the tree or loop.
+            continue;
+        }
+        if kind.is_dir() {
+            copy_tree_depth(&from, &to, depth + 1)?;
+        } else if kind.is_file() {
             fs::copy(&from, &to)?;
+        } else {
+            // Sockets, FIFOs and device nodes are not part of a config backup.
+            continue;
+        }
+    }
+    Ok(())
+}
+
+fn is_regular_file_nofollow(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_file())
+        .unwrap_or(false)
+}
+
+fn is_dir_nofollow(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false)
+}
+
+fn archive_entry_path_is_safe(entry: &str) -> bool {
+    if entry.is_empty() || entry.starts_with('/') || entry.contains('\\') || entry.contains('\0') {
+        return false;
+    }
+    let trimmed = entry.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed
+        .split('/')
+        .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+fn validate_archive_listing(names: &str, verbose: &str) -> Result<(), String> {
+    for entry in names.lines() {
+        if !archive_entry_path_is_safe(entry) {
+            return Err(format!("unsafe archive entry: {entry}"));
+        }
+    }
+    for line in verbose.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        if !matches!(line.chars().next(), Some('-') | Some('d')) {
+            return Err(format!("unsupported archive entry: {line}"));
         }
     }
     Ok(())
@@ -2086,6 +2342,7 @@ mod tests {
                 .with_timezone(&Local);
             let env = CtlEnv {
                 paths,
+                system_config: home.join("etc/notihubrc"),
                 home,
                 lang,
                 self_dir: tmp.path().join("bin"),
@@ -2301,6 +2558,213 @@ mod tests {
         let (code, _, _) = h.run(&["accent", "#ff8800"]);
         assert_eq!(code, 0);
         assert!(h.env.paths.user_config_file().is_file());
+    }
+
+    #[test]
+    fn accent_accepts_only_rgb_or_rrggbb_hex() {
+        let h = Harness::new(Lang::En);
+        for bad in [
+            "#12345",
+            "#1234567",
+            "#12",
+            "#12345678",
+            "#ggg",
+            "ff8800",
+            "#",
+        ] {
+            let (code, _, err) = h.run(&["accent", bad]);
+            assert_eq!(code, 1, "{bad}");
+            assert!(err.contains("accent must be a hex colour"), "{err}");
+        }
+        for good in ["#abc", "#ABC", "#ff8800", "#FF8800"] {
+            let (code, _, err) = h.run(&["accent", good]);
+            assert_eq!(code, 0, "{good}: {err}");
+        }
+        assert_eq!(h.run(&["accent"]).1, "accent: #FF8800\n");
+    }
+
+    #[test]
+    fn focus_set_is_atomic_and_rule_set_validates() {
+        let h = Harness::new(Lang::En);
+        let cfg_path = h.env.paths.user_config_file();
+
+        let (code, _, err) = h.run(&["focus-set", "work", "allow=Slack", "bad=x"]);
+        assert_eq!(code, 1);
+        assert!(err.contains("focus-set takes allow= and block="), "{err}");
+        assert!(!cfg_path.exists());
+        assert!(h.client.calls().is_empty());
+
+        let (code, _, err) = h.run(&["focus-set", "work", "allow=Slack,Discord", "block=Games"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(h.client.calls(), vec!["Reload"]);
+        let cfg = Config::with_paths(cfg_path.clone(), h.env.system_config.clone());
+        assert_eq!(cfg.get("Focus work", "Allow").as_deref(), Some("Slack,Discord"));
+        assert_eq!(cfg.get("Focus work", "Block").as_deref(), Some("Games"));
+
+        let (code, _, err) = h.run(&["rule-set", "bad", "appname=Thunderbird", "bogus=1"]);
+        assert_eq!(code, 1);
+        assert!(err.contains("unknown rule key 'bogus'"), "{err}");
+        let raw = fs::read_to_string(&cfg_path).unwrap();
+        assert!(!raw.contains("[Rule bad]"));
+
+        let (code, _, err) = h.run(&["rule-set", "bad2", "appname=Thunderbird", "skip_display=maybe"]);
+        assert_eq!(code, 1);
+        assert!(err.contains("invalid value for skip_display"), "{err}");
+        assert!(!fs::read_to_string(&cfg_path).unwrap().contains("[Rule bad2]"));
+
+        for (key, value) in [
+            ("match_urgency", "3"),
+            ("set_urgency", "-1"),
+            ("timeout", "-5"),
+            ("snooze", "ten"),
+            ("repeat_window", "-1"),
+            ("appname", " "),
+        ] {
+            let pair = format!("{key}={value}");
+            let (code, _, err) = h.run(&["rule-set", "bad3", &pair]);
+            assert_eq!(code, 1, "{pair}");
+            assert!(err.contains("invalid value"), "{pair}: {err}");
+        }
+        assert!(!fs::read_to_string(&cfg_path).unwrap().contains("[Rule bad3]"));
+
+        let reloads_before = h.client.calls().len();
+        let (code, out, err) = h.run(&[
+            "rule-set",
+            "Slack",
+            "appname=Slack",
+            "set_urgency=2",
+            "skip_display=true",
+        ]);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("rule 'Slack' saved (applied live)"));
+        assert_eq!(h.client.calls().len(), reloads_before + 1);
+        assert_eq!(h.client.calls().last().map(String::as_str), Some("Reload"));
+        let cfg = Config::with_paths(cfg_path, h.env.system_config.clone());
+        assert_eq!(cfg.get("Rule Slack", "appname").as_deref(), Some("Slack"));
+        assert_eq!(cfg.get("Rule Slack", "set_urgency").as_deref(), Some("2"));
+        assert_eq!(cfg.get("Rule Slack", "skip_display").as_deref(), Some("true"));
+    }
+
+    #[test]
+    fn theme_file_and_edit_theme_reject_path_escape() {
+        let h = Harness::new(Lang::En);
+        for bad in ["../evil", "/etc/passwd", "a/b", "a\\b", ".", ".."] {
+            let (code, _, err) = h.run(&["theme-file", bad]);
+            assert_eq!(code, 1, "{bad}");
+            assert!(err.contains("invalid theme name"), "{bad}: {err}");
+        }
+        assert!(!h.env.paths.user_config_file().exists());
+
+        let cfg_path = h.env.paths.user_config_file();
+        fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
+        fs::write(&cfg_path, "[Appearance]\nThemeFile=../escape\n").unwrap();
+        let (code, _, err) = h.run(&["edit-theme"]);
+        assert_eq!(code, 1);
+        assert!(err.contains("invalid theme name"), "{err}");
+        assert!(!h.env.paths.user_themes_dir().join("../escape.json").exists());
+        assert!(h.runner.borrow().spawns.is_empty());
+
+        let outside = h.env.home.join("outside.json");
+        fs::write(&outside, "do not touch").unwrap();
+        let dest = h.env.paths.user_themes_dir();
+        fs::create_dir_all(&dest).unwrap();
+        std::os::unix::fs::symlink(&outside, dest.join("glass-dark.json")).unwrap();
+        fs::write(&cfg_path, "[Appearance]\nThemeFile=glass-dark\n").unwrap();
+        let (code, _, err) = h.run(&["edit-theme"]);
+        assert_eq!(code, 1);
+        assert!(err.contains("invalid theme target"), "{err}");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "do not touch");
+        assert!(h.runner.borrow().spawns.is_empty());
+    }
+
+    #[test]
+    fn edit_theme_copies_and_runs_editor_with_arguments() {
+        let mut h = Harness::new(Lang::En);
+        h.env.visual = Some("code --wait".into());
+        let src = h.env.paths.data_themes_dir();
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("glass-dark.json"), "{\"name\":\"glass-dark\"}").unwrap();
+        let (code, out, err) = h.run(&["edit-theme"]);
+        assert_eq!(code, 0, "{err}");
+        let target = h.env.paths.user_themes_dir().join("glass-dark.json");
+        assert!(target.is_file());
+        assert!(out.contains(&format!("editing {}", target.display())));
+        assert_eq!(
+            h.runner.borrow().spawns,
+            vec![format!("code --wait {}", target.display())]
+        );
+        let cfg = Config::with_paths(h.env.paths.user_config_file(), h.env.system_config.clone());
+        assert_eq!(cfg.get("Appearance", "ThemeFile").as_deref(), Some("glass-dark"));
+    }
+
+    #[test]
+    fn copy_tree_skips_symlinks_and_limits_depth() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let dst = tmp.path().join("dst");
+        let outside = tmp.path().join("secret.txt");
+        fs::write(&outside, "secret").unwrap();
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("sub/ok.txt"), "ok").unwrap();
+        std::os::unix::fs::symlink(&outside, src.join("link.txt")).unwrap();
+        std::os::unix::fs::symlink(src.join("sub"), src.join("dirlink")).unwrap();
+        std::os::unix::fs::symlink(".", src.join("self")).unwrap();
+        copy_tree(&src, &dst).unwrap();
+        assert_eq!(fs::read_to_string(dst.join("sub/ok.txt")).unwrap(), "ok");
+        assert!(!dst.join("link.txt").exists());
+        assert!(!dst.join("dirlink").exists());
+        assert!(!dst.join("self").exists());
+
+        let deep_src = tmp.path().join("deep-src");
+        let mut p = deep_src.clone();
+        for i in 0..(MAX_TREE_DEPTH + 3) {
+            p = p.join(format!("d{i}"));
+        }
+        fs::create_dir_all(&p).unwrap();
+        fs::write(p.join("leaf.txt"), "x").unwrap();
+        let err = copy_tree(&deep_src, &tmp.path().join("deep-dst")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn archive_listing_rejects_traversal_and_links() {
+        assert!(validate_archive_listing(
+            "notihub/\nnotihub/notihubrc\n",
+            "-rw-r--r-- 0/0 1 2027-01-01 00:00 notihub/notihubrc\n"
+        )
+        .is_ok());
+        assert!(validate_archive_listing("notihub/../evil\n", "-rw-r--r-- x\n").is_err());
+        assert!(validate_archive_listing("/etc/passwd\n", "-rw-r--r-- x\n").is_err());
+        assert!(validate_archive_listing("notihub/ok\n", "lrwxrwxrwx x\n").is_err());
+        assert!(validate_archive_listing("notihub/ok\n", "hrw-r--r-- x\n").is_err());
+    }
+
+    #[test]
+    fn import_rejects_archives_with_links_or_traversal() {
+        let h = Harness::new(Lang::En);
+        let archive = h._tmp.path().join("evil.tar.gz");
+        fs::write(&archive, b"not a tar").unwrap();
+        let path = archive.to_string_lossy().to_string();
+        h.runner.borrow_mut().results.insert(
+            format!("tar -tzf {path}"),
+            CmdResult {
+                status: Some(0),
+                stdout: "notihub/\nnotihub/link\n".into(),
+                stderr: String::new(),
+            },
+        );
+        h.runner.borrow_mut().results.insert(
+            format!("tar -tvzf {path}"),
+            CmdResult {
+                status: Some(0),
+                stdout: "lrwxrwxrwx 0/0 0 2027-01-01 00:00 notihub/link -> /etc\n".into(),
+                stderr: String::new(),
+            },
+        );
+        let (code, _, err) = h.run(&["import", &path]);
+        assert_eq!(code, 1);
+        assert!(err.contains("unsupported archive entry"), "{err}");
+        assert!(!h.env.paths.user_config_file().exists());
     }
 
     #[test]

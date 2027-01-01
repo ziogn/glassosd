@@ -1414,16 +1414,44 @@ fn is_readable_regular(path: &Path) -> bool {
 
 fn is_writable_file(path: &Path) -> bool {
     match fs::metadata(path) {
-        Ok(meta) => !meta.permissions().readonly(),
-        Err(_) => false,
+        Ok(meta) if meta.is_file() => {}
+        _ => return false,
+    }
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt as _;
+        let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // access(2) checks the effective user's permissions (mode bits, ACLs,
+        // read-only mounts); Permissions::readonly() only inspects the mode
+        // bits and would call a root-owned 0644 file writable.
+        if unsafe { libc::access(c_path.as_ptr(), libc::W_OK) } != 0 {
+            return false;
+        }
+        // Atomic saves create a temporary file next to the target, so the
+        // containing directory must be writable and searchable too.
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let Ok(c_parent) = CString::new(parent.as_os_str().as_bytes()) else {
+            return false;
+        };
+        unsafe { libc::access(c_parent.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        !fs::metadata(path)
+            .map(|meta| meta.permissions().readonly())
+            .unwrap_or(true)
     }
 }
 
 fn write_theme_file_atomic(path: &Path, content: &str) -> io::Result<()> {
-    if let Ok(meta) = fs::metadata(path) {
-        if meta.permissions().readonly() {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only"));
-        }
+    if fs::metadata(path).is_ok() && !is_writable_file(path) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only"));
     }
     let parent = path
         .parent()
@@ -1715,15 +1743,53 @@ impl ThemeConfig {
     }
 
     fn style_candidates(&self, current: &str) -> Vec<PathBuf> {
+        let current = current.trim();
+        if current.is_empty() {
+            return Vec::new();
+        }
         if Path::new(current).is_absolute() {
-            return vec![PathBuf::from(current)];
+            let path = PathBuf::from(current);
+            return if self.is_theme_dir_child(&path) { vec![path] } else { Vec::new() };
+        }
+        // Relative ThemeFile values must be a single theme name; anything
+        // with separators or dot segments could escape the theme directories.
+        if current == "."
+            || current == ".."
+            || current.contains('/')
+            || current.contains('\\')
+            || Path::new(current).file_name().and_then(|f| f.to_str()) != Some(current)
+        {
+            return Vec::new();
         }
         let mut out = Vec::new();
         for dir in &self.paths.search_dirs {
-            out.push(dir.join(format!("{current}.json")));
-            out.push(dir.join(current));
+            for candidate in [dir.join(format!("{current}.json")), dir.join(current)] {
+                if self.is_theme_dir_child(&candidate) {
+                    out.push(candidate);
+                }
+            }
         }
         out
+    }
+
+    /// True when `path` is an existing file whose canonical location is a
+    /// direct child of one of the configured theme directories. Symlinks that
+    /// resolve outside the theme directories are rejected.
+    fn is_theme_dir_child(&self, path: &Path) -> bool {
+        let Ok(canonical) = fs::canonicalize(path) else {
+            return false;
+        };
+        if !canonical.is_file() {
+            return false;
+        }
+        let Some(parent) = canonical.parent() else {
+            return false;
+        };
+        self.paths
+            .search_dirs
+            .iter()
+            .filter_map(|dir| fs::canonicalize(dir).ok())
+            .any(|dir| dir == parent)
     }
 
     fn refresh_style_state(&mut self) {
@@ -1995,8 +2061,12 @@ impl ThemeConfig {
             }
         };
         serialized.push('\n');
-        if write_theme_file_atomic(&path, &serialized).is_err() {
-            self.error = format!("Could not save {key} to {}", path.display());
+        if let Err(err) = write_theme_file_atomic(&path, &serialized) {
+            self.error = if err.kind() == io::ErrorKind::PermissionDenied {
+                format!("Theme file is read-only: {}", path.display())
+            } else {
+                format!("Could not save {key} to {}", path.display())
+            };
             return false;
         }
         let saved: Option<Map<String, Value>> = fs::read_to_string(&path)

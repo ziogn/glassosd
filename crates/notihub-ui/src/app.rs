@@ -16,6 +16,7 @@ use iced::{Element, Event, Subscription, Task, Theme};
 use iced_layershell::reexport::{KeyboardInteractivity, Layer};
 use iced_layershell::to_layer_message;
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
+use notihub_core::font::{FontRegionSettings, FontRole};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
@@ -390,7 +391,7 @@ impl AppState {
                 if self.style.component_style(&k).map(|v| v.eq_ignore_ascii_case(current.trim())).unwrap_or(false) {
                     self.local.config_dirty.remove(&(s, k));
                 }
-            } else {
+            } else if font_setting_matches(&self.style, &k, &current) {
                 self.local.config_dirty.remove(&(s, k));
             }
         }
@@ -437,9 +438,23 @@ impl AppState {
                     self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
                 }
             }
-            if !self.local.config_dirty.is_empty() {
-                self.local.config_dirty.clear();
-                self.local.config_drafts.clear();
+            // Only retire fields whose draft matches the newly applied
+            // configuration. Unrelated revisions (for example a change saved
+            // from another window or the CLI) must not discard local edits.
+            // Style/font drafts are reconciled by `refresh_style`.
+            let dirty_keys: Vec<(String, String)> = self.local.config_dirty.iter().cloned().collect();
+            for (s, k) in dirty_keys {
+                if s == "__style__" || s == "__font__" {
+                    continue;
+                }
+                let draft = match self.local.config_drafts.get(&(s.clone(), k.clone())) {
+                    Some(v) => v.clone(),
+                    None => self.effective_value(&s, &k),
+                };
+                if self.effective_value(&s, &k).trim() == draft.trim() {
+                    self.local.config_dirty.remove(&(s.clone(), k.clone()));
+                    self.local.config_drafts.remove(&(s, k));
+                }
             }
         }
         if let Some(err) = self.extras.config_error.clone() {
@@ -742,12 +757,7 @@ impl AppState {
                 self.backend.send(Command::CancelSnooze(index));
             }
             Message::DismissCentreHint => {
-                self.local.config_error = None;
-                self.backend.send(Command::EditConfig {
-                    section: "Appearance".into(),
-                    key: "CentreHintDismissed".into(),
-                    value: "true".into(),
-                });
+                self.save_config("Appearance", "CentreHintDismissed", "true");
             }
             Message::SetDnd(value) => {
                 self.backend.send(Command::SetDnd(value));
@@ -779,12 +789,13 @@ impl AppState {
                 self.backend.send(Command::ActivateButton(id));
             }
             Message::ConfigOpen { app } => {
+                let app_settings = app.is_some();
                 if let Some(app) = app {
                     self.backend.send(Command::HistoryGroup(app));
                 }
                 self.backend.send(Command::OpenHistory);
                 self.local.config_open = true;
-                self.local.config_category = if self.snapshot.history.group_filter.trim().is_empty() { 0 } else { 6 };
+                self.local.config_category = if app_settings { 6 } else { 0 };
                 self.local.config_error = None;
                 self.local.config_notice = None;
                 if self.local.config_category == 6 {
@@ -883,6 +894,38 @@ fn push_spec_changes(tasks: &mut Vec<Task<Message>>, id: iced::window::Id, spec:
     }
 }
 
+/// Whether a pending `__font__` draft matches the font currently applied by
+/// the loaded style. The key shape is `<region>.<role>.<field>`.
+fn font_setting_matches(style: &UiStyle, key: &str, draft: &str) -> bool {
+    let mut parts = key.split('.');
+    let (Some(region), Some(role), Some(field), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let settings: &FontRegionSettings = match region {
+        "popup" => &style.font_popup,
+        "panel" => &style.font_panel,
+        _ => return false,
+    };
+    let role = match role {
+        "title" => FontRole::Title,
+        "body" => FontRole::Body,
+        _ => return false,
+    };
+    let draft = draft.trim();
+    match field {
+        "main" => settings.main(role).trim() == draft,
+        "size" => draft.parse::<i32>().ok() == Some(settings.font_size(role)),
+        "weight" => draft.parse::<i32>().ok() == Some(settings.font_weight(role)),
+        "shared" => draft.eq_ignore_ascii_case("true") == settings.shared,
+        "spacing" => draft
+            .parse::<f64>()
+            .ok()
+            .map(|v| (v - settings.letter_spacing(role)).abs() < 1e-9)
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
 fn file_stamp(path: &std::path::Path) -> Option<(u64, u128)> {
     let meta = std::fs::metadata(path).ok()?;
     let modified = meta.modified().ok()?;
@@ -972,4 +1015,325 @@ pub fn run(backend: SharedBackend) -> iced_layershell::Result {
     .subscription(subscription)
     .theme(|_: &AppState, _: iced::window::Id| Theme::Dark)
     .run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{AppEntryInfo, Backend};
+    use std::sync::{Arc, Mutex};
+
+    struct TestBackendInner {
+        snapshot: UISnapshot,
+        extras: ControlExtras,
+        overrides: StyleOverrides,
+        commands: Vec<Command>,
+        apps: Vec<AppEntryInfo>,
+    }
+
+    #[derive(Clone)]
+    struct TestBackend {
+        inner: Arc<Mutex<TestBackendInner>>,
+    }
+
+    impl TestBackend {
+        fn new(snapshot: UISnapshot) -> Self {
+            let mut overrides = StyleOverrides::default();
+            overrides.font_panel = Some(FontRegionSettings::default());
+            overrides.font_popup = Some(FontRegionSettings::default());
+            Self {
+                inner: Arc::new(Mutex::new(TestBackendInner {
+                    snapshot,
+                    extras: ControlExtras::default(),
+                    overrides,
+                    commands: Vec::new(),
+                    apps: Vec::new(),
+                })),
+            }
+        }
+
+        fn edit_snapshot<R>(&self, f: impl FnOnce(&mut UISnapshot) -> R) -> R {
+            let mut inner = self.inner.lock().unwrap();
+            f(&mut inner.snapshot)
+        }
+
+        fn edit_overrides<R>(&self, f: impl FnOnce(&mut StyleOverrides) -> R) -> R {
+            let mut inner = self.inner.lock().unwrap();
+            f(&mut inner.overrides)
+        }
+
+        fn commands(&self) -> Vec<Command> {
+            self.inner.lock().unwrap().commands.clone()
+        }
+    }
+
+    impl Backend for TestBackend {
+        fn snapshot(&self) -> UISnapshot {
+            self.inner.lock().unwrap().snapshot.clone()
+        }
+
+        fn send(&self, cmd: Command) {
+            self.inner.lock().unwrap().commands.push(cmd);
+        }
+
+        fn extras(&self) -> ControlExtras {
+            self.inner.lock().unwrap().extras.clone()
+        }
+
+        fn style_overrides(&self) -> StyleOverrides {
+            self.inner.lock().unwrap().overrides.clone()
+        }
+
+        fn apps(&self) -> Vec<AppEntryInfo> {
+            self.inner.lock().unwrap().apps.clone()
+        }
+    }
+
+    fn base_snapshot(writable: bool) -> UISnapshot {
+        let mut snapshot = UISnapshot::default();
+        snapshot.config.revision = 1;
+        snapshot.config.writable = writable;
+        snapshot.config.language = "en".into();
+        let mut notifications = BTreeMap::new();
+        notifications.insert("Timeout".to_string(), "6000".to_string());
+        snapshot.config.values.insert("Notifications".to_string(), notifications);
+        let mut appearance = BTreeMap::new();
+        appearance.insert("Scale".to_string(), "1".to_string());
+        appearance.insert("Theme".to_string(), "dark".to_string());
+        snapshot.config.values.insert("Appearance".to_string(), appearance);
+        snapshot
+    }
+
+    fn app_for(backend: &TestBackend) -> AppState {
+        let shared: SharedBackend = Arc::new(backend.clone());
+        AppState::new(shared)
+    }
+
+    #[test]
+    fn config_revision_change_keeps_unsaved_draft() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::ConfigDraft {
+            section: "Notifications".into(),
+            key: "Timeout".into(),
+            value: "9000".into(),
+        });
+        assert!(app.is_dirty("Notifications", "Timeout"));
+
+        backend.edit_snapshot(|snapshot| {
+            snapshot.config.revision = 2;
+            snapshot
+                .config
+                .values
+                .get_mut("Appearance")
+                .unwrap()
+                .insert("Theme".into(), "light".into());
+        });
+        let _ = app.update(Message::Tick);
+
+        assert_eq!(app.local.last_revision, 2);
+        assert!(app.is_dirty("Notifications", "Timeout"));
+        assert_eq!(app.draft_or("Notifications", "Timeout"), "9000");
+        assert_eq!(
+            app.local
+                .config_drafts
+                .get(&("Notifications".into(), "Timeout".into()))
+                .map(String::as_str),
+            Some("9000")
+        );
+    }
+
+    #[test]
+    fn config_change_retires_only_matching_saved_drafts() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::ConfigDraft {
+            section: "Notifications".into(),
+            key: "Timeout".into(),
+            value: "9000".into(),
+        });
+        let _ = app.update(Message::ConfigSave {
+            section: "Appearance".into(),
+            key: "Scale".into(),
+            value: "1.2".into(),
+        });
+        assert!(app.is_dirty("Notifications", "Timeout"));
+        assert!(app.is_dirty("Appearance", "Scale"));
+        assert!(app.local.pending_save);
+
+        backend.edit_snapshot(|snapshot| {
+            snapshot.config.revision = 2;
+            snapshot
+                .config
+                .values
+                .get_mut("Appearance")
+                .unwrap()
+                .insert("Scale".into(), "1.2".into());
+        });
+        let _ = app.update(Message::Tick);
+
+        assert!(!app.is_dirty("Appearance", "Scale"));
+        assert!(!app.local.config_drafts.contains_key(&("Appearance".into(), "Scale".into())));
+        assert!(app.is_dirty("Notifications", "Timeout"));
+        assert_eq!(app.draft_or("Notifications", "Timeout"), "9000");
+        assert!(!app.local.pending_save);
+    }
+
+    #[test]
+    fn config_conflict_keeps_local_draft() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::ConfigDraft {
+            section: "Notifications".into(),
+            key: "Timeout".into(),
+            value: "9000".into(),
+        });
+
+        backend.edit_snapshot(|snapshot| {
+            snapshot.config.revision = 2;
+            snapshot
+                .config
+                .values
+                .get_mut("Notifications")
+                .unwrap()
+                .insert("Timeout".into(), "7000".into());
+        });
+        let _ = app.update(Message::Tick);
+
+        assert_eq!(app.effective_value("Notifications", "Timeout"), "7000");
+        assert!(app.is_dirty("Notifications", "Timeout"));
+        assert_eq!(app.draft_or("Notifications", "Timeout"), "9000");
+    }
+
+    #[test]
+    fn config_open_from_app_uses_apps_category() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::ConfigOpen { app: Some("org.kde.foo".into()) });
+
+        assert!(app.local.config_open);
+        assert_eq!(app.local.config_category, 6);
+        assert_eq!(app.local.apps.as_ref().map(Vec::len), Some(0));
+        assert_eq!(
+            backend.commands(),
+            vec![
+                Command::HistoryGroup("org.kde.foo".into()),
+                Command::OpenHistory,
+            ]
+        );
+    }
+
+    #[test]
+    fn config_open_from_centre_ignores_history_filter() {
+        let backend = TestBackend::new(base_snapshot(true));
+        backend.edit_snapshot(|snapshot| {
+            snapshot.history.group_filter = "app:chat".into();
+            snapshot.history.open = true;
+        });
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::ConfigOpen { app: None });
+
+        assert!(app.local.config_open);
+        assert_eq!(app.local.config_category, 0);
+        assert!(app.local.apps.is_none());
+        assert_eq!(backend.commands(), vec![Command::OpenHistory]);
+    }
+
+    #[test]
+    fn dismiss_centre_hint_respects_read_only_config() {
+        let backend = TestBackend::new(base_snapshot(false));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::DismissCentreHint);
+
+        assert!(backend.commands().is_empty());
+        assert!(!app.local.pending_save);
+        assert!(!app.is_dirty("Appearance", "CentreHintDismissed"));
+        assert_eq!(
+            app.local.config_error.as_deref(),
+            Some("Configuration is read-only; changes cannot be saved.")
+        );
+    }
+
+    #[test]
+    fn dismiss_centre_hint_saves_through_config_path() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::DismissCentreHint);
+
+        assert_eq!(
+            backend.commands(),
+            vec![Command::EditConfig {
+                section: "Appearance".into(),
+                key: "CentreHintDismissed".into(),
+                value: "true".into(),
+            }]
+        );
+        assert!(app.is_dirty("Appearance", "CentreHintDismissed"));
+        assert_eq!(app.draft_or("Appearance", "CentreHintDismissed"), "true");
+        assert!(app.local.pending_save);
+        assert_eq!(app.local.config_error, None);
+    }
+
+    #[test]
+    fn font_dirty_clears_only_when_effective_font_matches() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::FontSave {
+            region: "popup".into(),
+            role: "body".into(),
+            field: "size".into(),
+            value: "18".into(),
+        });
+        let key = ("__font__".to_string(), "popup.body.size".to_string());
+        assert!(app.local.config_dirty.contains(&key));
+        assert_eq!(app.local.config_drafts.get(&key).map(String::as_str), Some("18"));
+
+        // The applied style still has the default size: keep the dirty marker.
+        app.refresh_style();
+        assert!(app.local.config_dirty.contains(&key));
+
+        backend.edit_overrides(|overrides| {
+            overrides.font_popup.as_mut().unwrap().body_size = 18;
+        });
+        app.refresh_style();
+        assert!(!app.local.config_dirty.contains(&key));
+        assert_eq!(app.local.config_drafts.get(&key).map(String::as_str), Some("18"));
+    }
+
+    #[test]
+    fn font_setting_matches_checks_all_fields_and_rejects_bad_keys() {
+        let mut style = UiStyle::default();
+        style.font_popup = FontRegionSettings {
+            shared: false,
+            title_main: "Inter".into(),
+            title_fallbacks: vec!["Sans".into()],
+            body_main: "Noto Sans".into(),
+            body_fallbacks: Vec::new(),
+            title_size: 22,
+            title_weight: 700,
+            title_spacing: 1.25,
+            body_size: 15,
+            body_weight: 400,
+            body_spacing: -0.25,
+        };
+        style.font_panel = FontRegionSettings::default();
+
+        assert!(font_setting_matches(&style, "popup.title.main", " Inter "));
+        assert!(font_setting_matches(&style, "popup.body.size", "15"));
+        assert!(font_setting_matches(&style, "popup.title.weight", "700"));
+        assert!(font_setting_matches(&style, "popup.body.shared", " false "));
+        assert!(font_setting_matches(&style, "popup.title.spacing", "1.25"));
+        assert!(font_setting_matches(&style, "popup.body.spacing", "-0.25"));
+        assert!(font_setting_matches(&style, "panel.title.size", "20"));
+        assert!(font_setting_matches(&style, "panel.body.shared", "true"));
+
+        assert!(!font_setting_matches(&style, "popup.body.spacing", "-0.24"));
+        assert!(!font_setting_matches(&style, "popup.body.size", "18"));
+        assert!(!font_setting_matches(&style, "panel.title.main", "Inter"));
+        assert!(!font_setting_matches(&style, "popup.unknown.main", "Inter"));
+        assert!(!font_setting_matches(&style, "popup.body.bogus", "15"));
+        assert!(!font_setting_matches(&style, "desktop.body.size", "15"));
+        assert!(!font_setting_matches(&style, "popup.body", "15"));
+        assert!(!font_setting_matches(&style, "popup.body.size.extra", "15"));
+    }
 }

@@ -65,19 +65,16 @@ impl SystemMonitor {
             .spawn(move || {
                 let mut last_mpris = None;
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    let mut next = SystemState {
+                    // Poll MPRIS once per tick and merge the outcome into the
+                    // cached state before publishing a snapshot.
+                    poll_mpris_once(&mut last_mpris, mpris::poll_observed);
+                    let next = SystemState {
                         volume: audio::volume(),
                         microphone: audio::microphone(),
                         brightness: brightness::display(),
                         backlight: brightness::keyboard(),
-                        mpris: None,
+                        mpris: last_mpris.clone(),
                     };
-                    // MPRIS art URLs and metadata change slowly; only poll a
-                    // player every other tick to keep idle wakeups low.
-                    if last_mpris.is_none() {
-                        last_mpris = mpris::poll();
-                    }
-                    next.mpris = last_mpris.clone();
                     if let Ok(mut guard) = state.write() {
                         *guard = next;
                     }
@@ -86,10 +83,6 @@ impl SystemMonitor {
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(50));
-                    }
-                    // Refresh MPRIS every tick but reuse it if a new poll fails.
-                    if let Some(player) = mpris::poll() {
-                        last_mpris = Some(player);
                     }
                 }
             })
@@ -146,8 +139,91 @@ impl SystemMonitor {
     }
 }
 
+/// Merge one MPRIS poll outcome into the cached player state.
+///
+/// * A polled player replaces the cache.
+/// * An empty bus (no players) clears the cache so the UI stops showing a
+///   player that exited.
+/// * A bus failure keeps the previous state to avoid flicker, and never
+///   invents a player when nothing was cached.
+pub fn merge_mpris_poll(
+    previous: Option<mpris::MprisState>,
+    outcome: mpris::MprisPoll,
+) -> Option<mpris::MprisState> {
+    match outcome {
+        mpris::MprisPoll::Player(state) => Some(state),
+        mpris::MprisPoll::NoPlayers => None,
+        mpris::MprisPoll::Unavailable => previous,
+    }
+}
+
+/// Poll MPRIS exactly once for a monitor tick and update the cache.
+pub fn poll_mpris_once<F>(cached: &mut Option<mpris::MprisState>, poll: F)
+where
+    F: FnOnce() -> mpris::MprisPoll,
+{
+    *cached = merge_mpris_poll(cached.take(), poll());
+}
+
 impl Drop for SystemMonitor {
     fn drop(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn player(name: &str) -> mpris::MprisState {
+        mpris::MprisState {
+            player: name.to_string(),
+            playback: "playing".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn mpris_poll_clears_state_when_all_players_exit() {
+        let mut cached = Some(player("spotify"));
+        poll_mpris_once(&mut cached, || mpris::MprisPoll::NoPlayers);
+        assert_eq!(cached, None);
+    }
+
+    #[test]
+    fn mpris_poll_keeps_state_on_bus_failure() {
+        let mut cached = Some(player("vlc"));
+        poll_mpris_once(&mut cached, || mpris::MprisPoll::Unavailable);
+        assert_eq!(cached, Some(player("vlc")));
+
+        let mut empty = None;
+        poll_mpris_once(&mut empty, || mpris::MprisPoll::Unavailable);
+        assert_eq!(empty, None);
+    }
+
+    #[test]
+    fn mpris_poll_updates_state_and_polls_once_per_tick() {
+        let mut cached = None;
+        let mut calls = 0;
+        poll_mpris_once(&mut cached, || {
+            calls += 1;
+            mpris::MprisPoll::Player(player("mpv"))
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(cached, Some(player("mpv")));
+
+        poll_mpris_once(&mut cached, || {
+            calls += 1;
+            mpris::MprisPoll::Player(player("spotify"))
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(cached, Some(player("spotify")));
+
+        poll_mpris_once(&mut cached, || {
+            calls += 1;
+            mpris::MprisPoll::NoPlayers
+        });
+        assert_eq!(calls, 3);
+        assert_eq!(cached, None);
     }
 }

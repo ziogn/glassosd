@@ -80,6 +80,9 @@ fn inode(path: &Path) -> u64 {
     fs::metadata(path).unwrap().ino()
 }
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 // ---------------------------------------------------------------------------
 // HistoryModel: persistence and JSON compatibility
 // ---------------------------------------------------------------------------
@@ -777,6 +780,13 @@ fn history_set_search_immediate_and_direct_apply_stop_timer() {
     assert_eq!(m.match_count(), 0);
     m.set_search_immediate("beta"); // already equal: no rebuild needed
     assert_eq!(m.applied_search(), "beta");
+
+    // Immediate search with the same pending text must still stop the timer.
+    m.set_search("gamma");
+    assert!(m.search_pending());
+    m.set_search_immediate("gamma");
+    assert!(!m.search_pending());
+    assert_eq!(m.applied_search(), "gamma");
 }
 
 #[test]
@@ -1427,5 +1437,70 @@ fn snooze_snooze_uses_injectable_clock_and_second_precision_on_disk() {
     assert_eq!(
         reloaded.items()[1].wake_at,
         parse_iso_datetime(at).unwrap()
+    );
+}
+
+#[test]
+fn snooze_mutations_roll_back_when_saving_fails() {
+    let dir = TempDir::new().unwrap();
+    let blocked = dir.path().join("blocker");
+    fs::write(&blocked, "not a directory").unwrap();
+    let base = dt("2026-01-01T00:00:00Z");
+
+    let mut empty = SnoozeStore::empty(blocked.join("snoozed.json"));
+    let wake = empty.snooze_at(note("new"), 5, base);
+    assert_eq!(wake, dt("2026-01-01T00:05:00Z"));
+    assert_eq!(empty.count(), 0);
+
+    let path = dir.path().join("snoozed.json");
+    let mut store = SnoozeStore::empty(&path);
+    store.snooze_at(note("due"), 1, base);
+    store.snooze_at(note("later"), 60, base);
+    let before = snooze_summaries(&store);
+    // A directory in place of the file makes the atomic rename fail.
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+
+    assert!(store.wake_due(dt("2026-01-01T00:02:00Z")).is_empty());
+    assert_eq!(snooze_summaries(&store), before);
+    assert!(store.wake_all().is_empty());
+    assert_eq!(snooze_summaries(&store), before);
+    assert!(store.remove(0).is_none());
+    assert_eq!(snooze_summaries(&store), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn history_and_snooze_saves_preserve_permissions_and_create_private() {
+    let dir = TempDir::new().unwrap();
+    let history_path = dir.path().join("history.json");
+    let mut model = HistoryModel::empty(&history_path, 10);
+    model.record(entry(1, "App", "one", "body"));
+    model.save().unwrap();
+    assert_eq!(
+        fs::metadata(&history_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    fs::set_permissions(&history_path, fs::Permissions::from_mode(0o644)).unwrap();
+    model.record(entry(2, "App", "two", "body"));
+    model.save().unwrap();
+    assert_eq!(
+        fs::metadata(&history_path).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+
+    let snooze_path = dir.path().join("snoozed.json");
+    let mut store = SnoozeStore::empty(&snooze_path);
+    let base = dt("2026-01-01T00:00:00Z");
+    store.snooze_at(note("one"), 60, base);
+    assert_eq!(
+        fs::metadata(&snooze_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    fs::set_permissions(&snooze_path, fs::Permissions::from_mode(0o644)).unwrap();
+    store.snooze_at(note("two"), 60, base);
+    assert_eq!(
+        fs::metadata(&snooze_path).unwrap().permissions().mode() & 0o777,
+        0o644
     );
 }
