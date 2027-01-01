@@ -5,17 +5,18 @@
 - 分支：`feat/code-review-2027-01-01`，审查基线 HEAD `cbdc3202e42722d8328f940c77f0ce9b36df477e`
 - 范围：`crates/` 下 6 个 crate（core、daemon、ui、extras、system、cli）的 `src/` 与测试
 - 方式：只读；4 个只读子代理并行审查，主代理回读源码与测试日志复核关键结论
-- 状态：未修复（仅提交本报告）
+- 状态：39 条问题已修复（修复提交 `a705e2c0210b3b49037f22af6912a41476ef414a`，2027-01-01），本报告随修复一并提交
 
 ## 一、当前代码情况
 
-- 未提交改动：`git status --porcelain` 输出为空；工作区干净。本报告为审查后新增的唯一未跟踪文件。
+- 审查基线工作区：`git status --porcelain` 输出为空；工作区干净。审查后新增本报告。
 - 规模：workspace 6 个 crate（`notihub-core`、`notihub-daemon`、`notihub-ui`、`notihub-extras`、`notihub-system`、`notihub-cli`），版本 `1.0.0`，`rust-version = 1.88`；`crates/` 下 83 个 `.rs` 文件，共 44,854 行（含测试）。
 - 构建/测试实际状态：
   - `cargo test --locked --workspace` → EXIT 101；唯一失败 `notihub-cli ctl::tests::status_does_not_require_daemon_and_shows_defaults`（`crates/notihub-cli/src/ctl.rs:2175`）。
   - `cargo test --locked --workspace --no-fail-fast` → 27 个 `test result`，400 passed / 1 failed / 0 ignored，EXIT 101；日志 `/tmp/notihub-test-nff.log`。
   - 失败根因：`Harness::cfg()` 用 `Config::with_paths(user, system)`，`system_config_file()` 固定 `/etc/xdg/notihubrc`（`crates/notihub-core/src/paths.rs:82-84`）；宿主 `notihub-notify-config` 安装的系统配置设置了 `Enabled=true`，使 `status` 输出 `true` 而非测试断言的 `true (default)`，测试未隔离系统配置。
-- 全程只读：未修改源码、配置或 CI，未启动 daemon/GUI，未执行任何写入/格式化命令。
+  - 修复后（`a705e2c`）：`cargo test --locked --workspace` 与 `--no-fail-fast` 均为 EXIT 0，28 个 `test result`，466 passed / 0 failed / 0 ignored；`git diff --check` EXIT 0。
+- 审查阶段全程只读：未修改源码、配置或 CI，未启动 daemon/GUI，未执行任何写入/格式化命令；后续修复、提交与本机安装验证见下文。
 
 ## 二、问题清单
 
@@ -341,11 +342,57 @@
 
 ## 三、未覆盖范围
 
-- 未启动 daemon/GUI，未做真实 D-Bus 会话、锁屏、通知 portal、MPRIS、systemd、tray、编辑器启动等运行时集成验证；上述结论均基于源码与测试日志。
+- 审查阶段未启动 daemon/GUI，未做真实 D-Bus 会话、锁屏、通知 portal、MPRIS、systemd、tray、编辑器启动等运行时集成验证；上述结论均基于源码与测试日志。修复后已做本机安装、服务重启与在线通知验证（见验证记录），其余运行时集成仍未覆盖。
 - 未审查 `docs/`、`packaging/`、`themes/`、`vendor/`、`prototype/`、`build/`、`build-local/`、`.mnemon/` 及 CI 配置；旧 C++/QML 问题不重复列出。
 - `crates/notihub-core/src/osd.rs` 仅 1 行占位，未做实质审查。
 - 未逐行通读测试文件全部约 4,300 行；测试覆盖判断依据用例名与针对性片段核对；未运行单独的 per-crate 测试或覆盖率工具。
 - 低置信/低影响观察未列入问题清单：`apps.rs:435-457` 未按 Desktop Entry 规范反转义且忽略 `Name[locale]`；`scan_desktop_dirs_checked`（490-541）不扫描子目录；`markup.rs:155-164` 引号属性内 `>` 可能提前截断标签；`font.rs/theme.rs` 原子写 rename 后未 fsync 父目录；`setup.rs:1372` 附近 undo 后备份文件未清理。
+
+## 四、修复状态
+
+全部 39 条已按建议修复并补齐回归测试，修复与测试位于提交 `a705e2c`。下表测试名可在 `crates/` 下直接检索。
+
+| 编号 | 修复摘要 | 回归测试 |
+|---|---|---|
+| 1 | 读取失败记录 `user/system_load_error` 并保留旧配置，`edit/commit` 拒绝写入 | `config_load_error_keeps_previous_values_and_refuses_edits` |
+| 2 | 锁屏清理 waiting 中 Hide 项，晋升前检查锁屏与隐私策略 | `lock_screen_does_not_promote_queued_hide_notification` |
+| 3 | `copy_tree` 拒绝符号链接/非普通文件并限深 32；导入前校验 tar 路径与条目类型 | `copy_tree_skips_symlinks_and_limits_depth`、`archive_listing_rejects_traversal_and_links`、`import_rejects_archives_with_links_or_traversal` |
+| 4 | `SetupFs::write_atomic` 临时文件 + `sync_all` + `rename`，失败保留旧状态 | `setup_state_write_failure_keeps_existing_state_file` |
+| 5 | 锁屏中热更新默认隐私值重新清理 Hide 通知 | `hot_reloading_lock_privacy_hides_unset_notifications_while_locked` |
+| 6 | relay 校验信号 sender 为 `org.freedesktop.Notifications` 当前 owner | `portal_relay_rejects_forged_fdo_signals_and_tracks_owner` |
+| 7 | 查询失败保留上次观测状态并限频告警 | `watcher_failures_keep_last_observed_state`、`watcher_unavailable_at_start_keeps_false_and_recovers` |
+| 8 | fd 读取移出全局锁，阻塞线程池 + 超时，支持不可 seek 流 | `portal_direct_reads_non_seekable_pipe_and_rewinds_file_fd_icons`、`portal_relay_reads_pipe_fd_icon_into_image_data_hint`、`portal_direct_blocking_fd_does_not_stall_daemon`、`read_fd_blocking_*`、`read_fd_async_reads_variant_descriptor` |
+| 9 | replace 提前返回分支先关闭旧通知并同步 portal/协议关闭 | `replace_with_snooze_closes_previous_notification`、`replace_with_empty_text_closes_previous_and_forgets_portal` |
+| 10 | dismissed job 收到 Ended 时仍调用 `remove_job` 清理 UiJob | `dismissed_job_ended_removes_ui_job_without_presenting`、`shown_job_ended_presents_final_card_and_removes_ui_job` |
+| 11 | `disable_unit`/`disable_autostart`/`service_step` 记录失败时回滚副作用 | `setup_state_write_failure_rolls_back_every_step` |
+| 12 | 用 `access(2)` 与父目录写探测判断可写性，返回明确只读错误 | `config_writability_checks_directory_and_permissions`、`themeconfig_style_rejects_file_in_non_writable_directory` |
+| 13 | 原子写临时文件 0600，rename 前保留目标已有权限 | `history_and_snooze_saves_preserve_permissions_and_create_private` |
+| 14 | `copy_one` 同目录临时文件 + 设置权限 + `sync_all` + 原子安装，不覆盖并发目标 | `copy_one_stages_atomically_and_never_overwrites_a_concurrent_writer` |
+| 15 | 保存失败回滚内存并记录告警，返回原状态 | `snooze_mutations_roll_back_when_saving_fails` |
+| 16 | 卡片降级离开 displayed 时清理 hovered，重新晋升后可正常过期 | `demoted_hovered_card_clears_hover_and_expires_after_repromotion` |
+| 17 | 非 live id 拒绝 action/reply/activate，不发出外部信号 | `closed_ids_do_not_emit_actions_replies_or_activation_tokens` |
+| 18 | 配置修订按字段清理已保存草稿，保留未保存与冲突草稿 | `config_revision_change_keeps_unsaved_draft`、`config_change_retires_only_matching_saved_drafts`、`config_conflict_keeps_local_draft` |
+| 19 | MPRIS 区分 Player/NoPlayers/Unavailable，无播放器清空状态，每轮只 poll 一次 | `mpris_poll_clears_state_when_all_players_exit`、`mpris_poll_keeps_state_on_bus_failure`、`mpris_poll_updates_state_and_polls_once_per_tick` |
+| 20 | 弹窗高度估算计入默认动作按钮 | `estimate_popup_height_counts_default_action` |
+| 21 | ConfigOpen 按入口 `app.is_some()` 选初始分类并加载 apps | `config_open_from_app_uses_apps_category`、`config_open_from_centre_ignores_history_filter` |
+| 22 | SoundGate 提供 `set_settings`/`set_quiet_ms`，热更新重建 BurstGate | `sound_gate_hot_reload_applies_volume_quiet_ms` |
+| 23 | focus-set 全量校验后单次提交；rule-set 白名单与值校验 | `focus_set_is_atomic_and_rule_set_validates` |
+| 24 | Harness/CtlEnv 注入临时 system 配置路径，隔离宿主 `/etc/xdg/notihubrc` | `status_does_not_require_daemon_and_shows_defaults`（宿主存在系统配置时通过） |
+| 25 | `Rule app-*` 缺 appname 回退组名后缀并按字面转义 | `rule_app_group_without_appname_matches_literal_suffix` |
+| 26 | immediate 搜索同文本仍清除待处理定时器并应用搜索 | `history_set_search_immediate_and_direct_apply_stop_timer` |
+| 27 | `timer_wanted` 计入 closing 行 | `timer_wanted_true_while_closing_row_waits_for_exit` |
+| 28 | UI 回退按钮解析对齐 daemon adapter 的 id/order/span/toggle/tooltip 语义 | `config_button_fallback_defaults_skip_and_clamp`、`config_button_fallback_toggle_only_known_actions` |
+| 29 | portal 直连/relay title 与 body 按协议上限裁剪 | `portal_relay_clips_oversized_title_and_body`、`portal_direct_clips_oversized_title_and_body` |
+| 30 | `set_hovered` 合并为单次 mutate 并只保留 live id | `set_hovered_pauses_live_card_and_drops_non_live_ids` |
+| 31 | `ServiceEnabled` 记录 `was_active`，undo 用 `disable` 不 `--now` | `undo_disables_service_without_stopping_when_it_was_already_active` |
+| 32 | ThemeFile 仅接受单段主题名，拒绝绝对路径、`..` 与 symlink 逃逸 | `theme_file_and_edit_theme_reject_path_escape`、`themeconfig_themefile_cannot_escape_theme_directories` |
+| 33 | DismissCentreHint 统一走 `save_config` 检查与错误处理 | `dismiss_centre_hint_respects_read_only_config`、`dismiss_centre_hint_saves_through_config_path` |
+| 34 | `__font__` 仅在生效字体与草稿匹配时清除脏标记 | `font_dirty_clears_only_when_effective_font_matches` |
+| 35 | tray 启动失败与 drop 时释放总线连接，打破引用环 | `request_name_failure_releases_the_bus_connection`、`service_drop_releases_name_and_connection` |
+| 36 | tray setter 信号经单线程 FIFO 队列有序发送 | `setter_signals_are_emitted_in_call_order`、`setters_do_not_block_on_the_signal_worker` |
+| 37 | 机器信息与 backlight 解析跳过坏条目继续回退链 | `machine_info_skips_malformed_lines_until_valid_entry`、`sysfs_backlight_skips_unreadable_and_invalid_devices` |
+| 38 | 编辑器命令按引号规则拆分参数且不经过 shell | `edit_theme_copies_and_runs_editor_with_arguments`、`splits_editor_commands_without_a_shell`、`rejects_unterminated_quotes_and_trailing_backslash` |
+| 39 | accent 仅接受 `#rgb`（长度 4）或 `#rrggbb`（长度 7） | `accent_accepts_only_rgb_or_rrggbb_hex` |
 
 ## 验证记录
 
@@ -358,5 +405,10 @@
 | `cargo test --locked --workspace --no-fail-fast` | 27 个 `test result`，400 passed / 1 failed / 0 ignored | 101 |
 | `grep -c '^test result:' /tmp/notihub-test-nff.log` | `27` | 0 |
 | `git diff --stat` / `git diff --cached --stat` | 输出为空，已跟踪文件零改动 | 0 |
+| `cargo test --locked --workspace`（修复后） | 28 个 `test result`，466 passed / 0 failed / 0 ignored | 0 |
+| `cargo test --locked --workspace --no-fail-fast`（修复后） | 28 个 `test result`，466 passed / 0 failed / 0 ignored | 0 |
+| `git diff --check`（修复后） | 无输出 | 0 |
+| `packaging/build-deb.sh`；宿主 `dpkg -i dist/notihub_1.0.0_amd64.deb`；`systemctl --user restart notihub.service` | 构建、覆盖安装成功；服务 `active`（PID 1599661），二进制哈希与 release 构建一致；`notify-send` 通知被接收并写入历史 | 0 |
+| `git commit` / `git push -u origin feat/code-review-2027-01-01` | 提交 `a705e2c`（35 文件），远程分支 HEAD 与本地一致 | 0 |
 
-已跟踪文件零改动；仅新增本报告文件，未执行编译产物修改、格式化或提交。
+审查阶段已跟踪文件零改动；修复提交 `a705e2c` 包含 33 个源码/测试文件的修改、新增 `crates/notihub-daemon/tests/watchers.rs` 并新增本报告，已推送至 `origin/feat/code-review-2027-01-01`。本次报告更新另行提交并推送。
