@@ -1013,6 +1013,10 @@ pub fn run(backend: SharedBackend) -> iced_layershell::Result {
         ..Settings::default()
     })
     .subscription(subscription)
+    .style(|_, _theme| iced::theme::Style {
+        background_color: iced::Color::TRANSPARENT,
+        text_color: iced::Color::WHITE,
+    })
     .theme(|_: &AppState, _: iced::window::Id| Theme::Dark)
     .run()
 }
