@@ -20,7 +20,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     let more = state.popup_more_count(hidden);
     let more_text = state.popup_more_text(more);
     let t = &style.tokens;
-    let pad = t.spacing_padding.max(0) as f32;
+    let shadow_pad = t.shadow_pad.max(0) as f32;
     let gap = t.spacing_card_gap.max(0) as f32;
     let mut stack = column![].spacing(gap).width(Length::Fill);
     for card in cards {
@@ -37,7 +37,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     let root = container(stack)
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding(pad)
+        .padding(shadow_pad)
         .style(|_| container::Style::default());
     mouse_area(root)
         .on_enter(Message::PanelEnter)

@@ -22,3 +22,8 @@ panic = "unwind"
 # match misses the non_exhaustive NativeKeyCode::Unknown variant in winit
 # 0.31.0-beta.5. The patch adds the wildcard arm; see docs/notihub/rust-selection.md.
 iced_exdevtools = { path = "vendor/iced_exdevtools" }
+# iced's tiny-skia engine writes premultiplied BGRA pixels; softbuffer 0.4.8
+# hardcodes Wayland's opaque Xrgb8888 format, which drops the alpha byte and
+# turns transparent window shadows into black rectangles. The local patch
+# selects Argb8888, whose byte order matches the pixmap exactly.
+softbuffer = { path = "vendor/softbuffer" }

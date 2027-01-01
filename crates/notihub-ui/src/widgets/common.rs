@@ -486,9 +486,8 @@ pub fn truncate_lines(body: &str, max_lines: usize) -> String {
     out
 }
 
-/// Estimate the height of the popup window for the given cards. The popup
-/// surface is sized explicitly (layer shell does not auto-size), so this
-/// deterministic estimate keeps the window snug around the cards.
+/// Estimate the content height of the popup window for the given cards. The
+/// transparent shadow safe margin (`shadow.pad`) is added by [`popup_spec`].
 pub fn estimate_popup_height(style: &UiStyle, cards: &[PopupCard], more_hint: bool) -> u32 {
     if cards.is_empty() {
         return 1;
@@ -496,7 +495,7 @@ pub fn estimate_popup_height(style: &UiStyle, cards: &[PopupCard], more_hint: bo
     let t = &style.tokens;
     let pad = t.spacing_padding.max(0) as f32;
     let gap = t.spacing_card_gap.max(0) as f32;
-    let mut total = pad * 2.0;
+    let mut total = 0.0;
     for card in cards {
         let mut h = pad * 2.0 + 8.0;
         if style.header_visible() {
@@ -586,7 +585,12 @@ pub fn popup_spec(style: &UiStyle, height: u32, keyboard: KeyboardInteractivity,
     // the panel (e.g. 380x1) makes kwin stop releasing its wl_buffer, which
     // deadlocks softbuffer's blocking buffer_mut on the next frame.
     let size = if visible {
-        (style.notify_width.round().max(1.0) as u32, height.max(1))
+        let shadow_pad = style.tokens.shadow_pad.max(0) as u32;
+        let margin = shadow_pad.saturating_mul(2);
+        (
+            style.notify_width.round().max(1.0) as u32 + margin,
+            height.max(1) + margin,
+        )
     } else {
         (1, 1)
     };
@@ -786,10 +790,22 @@ mod tests {
         let hidden = popup_spec(&style, 1, KeyboardInteractivity::None, false);
         assert_eq!(hidden.size, (1, 1));
         let shown = popup_spec(&style, 220, KeyboardInteractivity::None, true);
-        assert_eq!(shown.size, (style.notify_width.round() as u32, 220));
+        let shadow = style.tokens.shadow_pad.max(0) as u32 * 2;
+        assert_eq!(shown.size, (style.notify_width.round() as u32 + shadow, 220 + shadow));
         assert_eq!(centre_spec(&style, false).size, (1, 1));
         assert_eq!(centre_spec(&style, true).size, (style.notify_width.round() as u32, 0));
         assert_eq!(osd_spec(&style, None).size, (1, 1));
+    }
+
+    #[test]
+    fn popup_surface_reserves_theme_shadow_pad() {
+        let mut style = UiStyle::default();
+        style.tokens.shadow_pad = 64;
+        let spec = popup_spec(&style, 200, KeyboardInteractivity::None, true);
+        assert_eq!(
+            spec.size,
+            (style.notify_width.round() as u32 + 128, 200 + 128)
+        );
     }
 
     #[test]
