@@ -9,6 +9,8 @@ use std::sync::Arc;
 /// One desktop entry discovered for the application-management view.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppEntryInfo {
+    /// `app` for desktop applications, `service` for system services.
+    pub kind: String,
     pub name: String,
     pub id: String,
     pub detail: String,
@@ -40,17 +42,32 @@ pub trait Backend: Send + Sync + 'static {
     fn apps(&self) -> Vec<AppEntryInfo> {
         let mut catalog = notihub_core::apps::AppCatalog::new();
         catalog.reload_desktop_standard();
-        catalog
-            .applications()
-            .iter()
-            .map(|entry| AppEntryInfo {
-                name: entry.name.clone(),
-                id: entry.id.clone(),
-                detail: entry.detail.clone(),
-                icon: entry.icon.clone(),
-                icon_source: entry.icon_source.clone().unwrap_or_default(),
-            })
-            .collect()
+        catalog.applications().iter().map(|entry| entry_info(entry, "app")).collect()
+    }
+    /// System services shown by the application-management config page.
+    fn services(&self) -> Vec<AppEntryInfo> {
+        let mut catalog = notihub_core::apps::AppCatalog::new();
+        catalog.reload_desktop_standard();
+        if let Ok(output) = std::process::Command::new("systemctl")
+            .args(["--user", "list-units", "--type=service", "--state=running", "--no-legend", "--plain"])
+            .output()
+        {
+            if output.status.success() {
+                catalog.set_systemd_output(&String::from_utf8_lossy(&output.stdout));
+            }
+        }
+        catalog.services().iter().map(|entry| entry_info(entry, "service")).collect()
+    }
+}
+
+fn entry_info(entry: &notihub_core::apps::AppEntry, kind: &str) -> AppEntryInfo {
+    AppEntryInfo {
+        kind: kind.to_string(),
+        name: entry.name.clone(),
+        id: entry.id.clone(),
+        detail: entry.detail.clone(),
+        icon: entry.icon.clone(),
+        icon_source: entry.icon_source.clone().unwrap_or_default(),
     }
 }
 

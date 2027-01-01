@@ -235,6 +235,63 @@ pub struct FontEnvironment {
     pub system_font: String,
 }
 
+/// Parse the output of `fc-list : family` into a sorted, de-duplicated list of
+/// installed family names. Fontconfig separates aliases/languages with commas
+/// and emits a new line per font file.
+pub fn parse_fc_list(output: &str) -> Vec<String> {
+    let mut families: Vec<String> = Vec::new();
+    for line in output.lines() {
+        for family in line.split(',') {
+            let family = family.trim();
+            if family.is_empty() || !clean_family(family) {
+                continue;
+            }
+            if !families.iter().any(|existing| existing == family) {
+                families.push(family.to_string());
+            }
+        }
+    }
+    families.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
+    families
+}
+
+/// Query fontconfig for installed families. Returns an empty list when
+/// `fc-list` is unavailable so the UI can still offer the system default.
+pub fn installed_font_families() -> Vec<String> {
+    let output = std::process::Command::new("fc-list")
+        .args([":", "family"])
+        .output();
+    match output {
+        Ok(output) if output.status.success() => {
+            parse_fc_list(&String::from_utf8_lossy(&output.stdout))
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The system UI font family, queried from fontconfig. Empty when fontconfig
+/// is unavailable (the renderer then falls back to its sans-serif default).
+pub fn system_font_family() -> String {
+    let output = std::process::Command::new("fc-match")
+        .args(["--format=%{family}"])
+        .output();
+    match output {
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .split(',')
+            .map(str::trim)
+            .find(|family| !family.is_empty() && clean_family(family))
+            .unwrap_or("")
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Snapshot the machine's font state for font resolution.
+pub fn font_environment() -> FontEnvironment {
+    let installed = installed_font_families();
+    FontEnvironment { installed, system_font: system_font_family() }
+}
+
 /// Whether `family` is non-empty and installed.
 pub fn family_available(family: &str, installed: &[String]) -> bool {
     !family.is_empty() && installed.iter().any(|f| f == family)
@@ -879,6 +936,23 @@ fn resolve_family_list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_fc_list_into_sorted_unique_families() {
+        let parsed = parse_fc_list("Noto Sans CJK SC,思源黑体\nDejaVu Sans\nNoto Sans CJK SC,Noto Sans SC\n\n");
+        assert_eq!(parsed, vec!["DejaVu Sans", "Noto Sans CJK SC", "Noto Sans SC", "思源黑体"]);
+        assert!(parse_fc_list("").is_empty());
+    }
+
+    #[test]
+    fn environment_reports_system_font_with_installed_list() {
+        let env = FontEnvironment {
+            installed: parse_fc_list("DejaVu Sans\n"),
+            system_font: "DejaVu Sans".to_string(),
+        };
+        assert!(family_available("DejaVu Sans", &env.installed));
+        assert_eq!(env.system_font, "DejaVu Sans");
+    }
 
     #[test]
     fn defaults_match_contract() {

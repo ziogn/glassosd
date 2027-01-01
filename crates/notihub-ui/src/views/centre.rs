@@ -11,7 +11,7 @@ use crate::icons;
 use crate::model::*;
 use crate::style;
 use crate::widgets::common;
-use iced::widget::{button, column, container, mouse_area, row, scrollable, text_input, toggler, Column, Row};
+use iced::widget::{button, column, container, mouse_area, row, scrollable, slider, text_input, toggler, Column, Row};
 use crate::widgets::common::Space;
 use iced::{Alignment, Element, Length};
 
@@ -79,7 +79,6 @@ fn title_widget(state: &AppState) -> Element<'_, Message> {
     let title_px = style.panel_title_px;
     let btn = t.size_icon.max(20) as f32;
     let mut bar = Row::new().spacing(4).align_y(Alignment::Center).width(Length::Fill);
-    bar = bar.push(common::icon_button(style, "settings", btn, Some(Message::ConfigOpen { app: None })));
     bar = bar.push(common::label(state.centre_title(), title_px, common::primary(style), style.panel_title_font.clone()));
     if state.snapshot.history.unread > 0 {
         bar = bar.push(unread_badge(state));
@@ -93,6 +92,12 @@ fn title_widget(state: &AppState) -> Element<'_, Message> {
             Some(Message::ShowAllHistory),
         ));
     }
+    bar = bar.push(common::text_button(
+        style,
+        state.i18n.pick("Configure", "配置"),
+        body_px,
+        Some(Message::ConfigOpen { app: None }),
+    ));
     let can_clear = state.snapshot.history.total > 0 || !state.snapshot.notifications.is_empty();
     bar = bar.push(common::text_button(
         style,
@@ -101,7 +106,12 @@ fn title_widget(state: &AppState) -> Element<'_, Message> {
         if can_clear { Some(Message::HistoryClear) } else { None },
     ));
     bar = bar.push(common::icon_button(style, "close", btn, Some(Message::CloseHistory)));
-    bar.into()
+    let eyebrow = common::t(
+        state.i18n.pick("NOTIFICATION CENTER", "通知中心"),
+        (body_px - 2.0).max(9.0),
+        common::muted(style),
+    );
+    Column::new().spacing(2).width(Length::Fill).push(eyebrow).push(bar).into()
 }
 
 fn unread_badge(state: &AppState) -> Element<'_, Message> {
@@ -261,7 +271,31 @@ fn level_widget<'a>(state: &'a AppState, kind: LevelKind, level: Option<&'a Leve
     col = col.push(top);
     let track = style::iced_alpha(t.control_fill, 0.6);
     let bar_color = if level.muted { common::muted(style) } else { common::accent(style) };
-    col = col.push(common::bar(value, 100, 6.0, bar_color, track));
+    let handle_bg = if level.muted { common::muted(style) } else { common::accent(style) };
+    let rail_fill = bar_color;
+    let rail_track = track;
+    let handle_color = handle_bg;
+    let value_f = value as f64;
+    let level_slider = slider(0.0..=100.0, value_f, move |v: f64| Message::Level { kind, value: v.round() as i32 })
+        .step(1.0)
+        .width(Length::Fill)
+        .style(move |_, _| slider::Style {
+            rail: slider::Rail {
+                backgrounds: (
+                    iced::Background::Color(rail_fill),
+                    iced::Background::Color(rail_track),
+                ),
+                width: 6.0,
+                border: iced::Border::default(),
+            },
+            handle: slider::Handle {
+                shape: slider::HandleShape::Circle { radius: 7.0 },
+                background: iced::Background::Color(handle_color),
+                border_width: 0.0,
+                border_color: iced::Color::TRANSPARENT,
+            },
+        });
+    col = col.push(level_slider);
     if can_mute {
         let inner = row![
             col,

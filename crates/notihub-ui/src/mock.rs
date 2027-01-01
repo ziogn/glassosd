@@ -7,7 +7,7 @@
 use crate::backend::{AppEntryInfo, Backend};
 use crate::model::*;
 use crate::style::{self, StyleOverrides};
-use notihub_core::font::FontRegionSettings;
+use notihub_core::font::{FontRegionSettings, FontRole};
 use notihub_core::notifyconfig::{self, Value as CfgValue};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -38,6 +38,7 @@ struct Inner {
     extras: ControlExtras,
     style_overrides: StyleOverrides,
     apps: Vec<AppEntryInfo>,
+    services: Vec<AppEntryInfo>,
     entries: Vec<Entry>,
     expanded: BTreeSet<String>,
     next_id: u32,
@@ -115,6 +116,9 @@ impl Backend for MockBackend {
     }
     fn apps(&self) -> Vec<AppEntryInfo> {
         self.inner.lock().map(|i| i.apps.clone()).unwrap_or_default()
+    }
+    fn services(&self) -> Vec<AppEntryInfo> {
+        self.inner.lock().map(|i| i.services.clone()).unwrap_or_default()
     }
 }
 
@@ -208,6 +212,7 @@ fn config_state(
 
 fn demo_apps() -> Vec<AppEntryInfo> {
     let mk = |name: &str, id: &str, detail: &str, icon: &str| AppEntryInfo {
+        kind: "app".into(),
         name: name.into(),
         id: id.into(),
         detail: detail.into(),
@@ -221,6 +226,22 @@ fn demo_apps() -> Vec<AppEntryInfo> {
         mk("Thunderbird", "thunderbird.desktop", "Mail and News", "thunderbird"),
         mk("Signal", "signal.desktop", "Private messenger", "signal"),
         mk("Spotify", "spotify.desktop", "Music player", "spotify"),
+    ]
+}
+
+fn demo_services() -> Vec<AppEntryInfo> {
+    let mk = |name: &str, id: &str, detail: &str, icon: &str| AppEntryInfo {
+        kind: "service".into(),
+        name: name.into(),
+        id: id.into(),
+        detail: detail.into(),
+        icon: icon.into(),
+        icon_source: String::new(),
+    };
+    vec![
+        mk("NetworkManager", "NetworkManager.service", "Network management", "network-wireless"),
+        mk("pipewire", "pipewire.service", "PipeWire multimedia service", "audio-x-generic"),
+        mk("xdg-desktop-portal", "xdg-desktop-portal.service", "Portal service", "preferences-desktop"),
     ]
 }
 
@@ -326,6 +347,7 @@ impl Inner {
             extras: ControlExtras::default(),
             style_overrides: StyleOverrides::default(),
             apps: demo_apps(),
+            services: demo_services(),
             entries: Vec::new(),
             expanded: BTreeSet::new(),
             next_id: 100,
@@ -449,6 +471,7 @@ impl Inner {
                     value: 62,
                     max: 100,
                     percent: Some(62),
+                    lock_on: None,
                 });
                 self.fill_history_short();
                 self.extras = demo_extras();
@@ -1081,6 +1104,107 @@ impl Inner {
                     Err(message) => self.extras.config_error = Some(message),
                 }
             }
+            Command::AddFontFallback { region, role, family } => {
+                let family = family.trim().to_string();
+                if family.is_empty() {
+                    self.extras.config_error = Some("A fallback font must not be empty".into());
+                    return;
+                }
+                let settings = font_region_mut(&mut self.style_overrides, &region);
+                let role = effective_font_role(settings, &role);
+                if settings.fallbacks(role).iter().any(|f| *f == family) {
+                    self.extras.config_error = Some(format!("{family} is already in the fallback font list"));
+                    return;
+                }
+                match role {
+                    FontRole::Title => settings.title_fallbacks.push(family),
+                    FontRole::Body => settings.body_fallbacks.push(family),
+                }
+                mirror_shared(settings);
+                self.extras.config_error = None;
+            }
+            Command::RemoveFontFallback { region, role, index } => {
+                let settings = font_region_mut(&mut self.style_overrides, &region);
+                let role = effective_font_role(settings, &role);
+                let list = match role {
+                    FontRole::Title => &mut settings.title_fallbacks,
+                    FontRole::Body => &mut settings.body_fallbacks,
+                };
+                if index < 0 || index as usize >= list.len() {
+                    self.extras.config_error = Some("Fallback font index is out of range".into());
+                    return;
+                }
+                list.remove(index as usize);
+                mirror_shared(settings);
+                self.extras.config_error = None;
+            }
+            Command::MoveFontFallback { region, role, from, to } => {
+                let settings = font_region_mut(&mut self.style_overrides, &region);
+                let role = effective_font_role(settings, &role);
+                let list = match role {
+                    FontRole::Title => &mut settings.title_fallbacks,
+                    FontRole::Body => &mut settings.body_fallbacks,
+                };
+                let len = list.len();
+                if from < 0 || to < 0 || from as usize >= len || to as usize >= len {
+                    self.extras.config_error = Some("Fallback font index is out of range".into());
+                    return;
+                }
+                let family = list.remove(from as usize);
+                list.insert(to as usize, family);
+                mirror_shared(settings);
+                self.extras.config_error = None;
+            }
+            Command::SetAppSetting { app, field, value } => {
+                if !self.snapshot.config.writable {
+                    self.extras.config_error = Some("Configuration is read-only; changes cannot be saved.".into());
+                    return;
+                }
+                let section = format!("Rule app-{app}");
+                match field.as_str() {
+                    "Enabled" => {
+                        self.snapshot.config.user_values.entry(section).or_default()
+                            .insert("skip_display".into(), if value == "true" { "false" } else { "true" }.into());
+                    }
+                    "Ignored" => {
+                        let map = self.snapshot.config.user_values.entry(section).or_default();
+                        map.insert("history_ignore".into(), value.clone());
+                        if value == "true" {
+                            map.insert("skip_display".into(), "true".into());
+                        }
+                    }
+                    "AlwaysCollapsed" => {
+                        self.snapshot.config.user_values.entry(section).or_default()
+                            .insert("always_collapsed".into(), value.clone());
+                    }
+                    "Timeout" => {
+                        self.snapshot.config.user_values.entry(section).or_default()
+                            .insert("timeout".into(), value.clone());
+                    }
+                    "TimeoutLow" => {
+                        let group = format!("Rule app-{app} low");
+                        self.snapshot.config.user_values.entry(group).or_default()
+                            .insert("timeout".into(), value.clone());
+                    }
+                    "TimeoutCritical" => {
+                        let group = format!("Rule app-{app} critical");
+                        self.snapshot.config.user_values.entry(group).or_default()
+                            .insert("timeout".into(), value.clone());
+                    }
+                    "SnoozeMinutes" => {
+                        self.snapshot.config.user_values.entry(section).or_default()
+                            .insert("snooze".into(), value.clone());
+                    }
+                    _ => {
+                        self.extras.config_error = Some(format!("Unknown per-app setting: {field}"));
+                        return;
+                    }
+                }
+                self.recompute_config();
+                self.snapshot.config.revision = self.snapshot.config.revision.wrapping_add(1);
+                self.extras.config_error = None;
+                self.rebuild_history();
+            }
         }
     }
 
@@ -1136,6 +1260,7 @@ impl Inner {
             value,
             max: 100,
             percent: Some(value),
+            lock_on: None,
         });
     }
 }
@@ -1161,13 +1286,17 @@ fn entry_row(e: Entry, index: usize) -> UiHistoryRow {
 
 fn apply_font_setting(settings: &mut FontRegionSettings, role: &str, field: &str, value: &str) {
     match field {
-        "shared" => settings.shared = style::parse_bool(value, true),
+        "shared" => {
+            settings.shared = style::parse_bool(value, true);
+            mirror_shared(settings);
+        }
         "main" => {
-            if role == "body" {
-                settings.body_main = value.to_string();
-            } else {
+            if role == "title" || settings.shared {
                 settings.title_main = value.to_string();
+            } else {
+                settings.body_main = value.to_string();
             }
+            mirror_shared(settings);
         }
         "size" => {
             if let Ok(v) = value.parse::<i32>() {
@@ -1197,6 +1326,26 @@ fn apply_font_setting(settings: &mut FontRegionSettings, role: &str, field: &str
             }
         }
         _ => {}
+    }
+}
+
+fn font_region_mut<'a>(overrides: &'a mut StyleOverrides, region: &str) -> &'a mut FontRegionSettings {
+    let slot = if region == "panel" {
+        &mut overrides.font_panel
+    } else {
+        &mut overrides.font_popup
+    };
+    slot.get_or_insert_with(FontRegionSettings::default)
+}
+
+fn effective_font_role(settings: &FontRegionSettings, role: &str) -> FontRole {
+    if settings.shared || role == "title" { FontRole::Title } else { FontRole::Body }
+}
+
+fn mirror_shared(settings: &mut FontRegionSettings) {
+    if settings.shared {
+        settings.body_main = settings.title_main.clone();
+        settings.body_fallbacks = settings.title_fallbacks.clone();
     }
 }
 

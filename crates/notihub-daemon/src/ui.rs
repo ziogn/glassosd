@@ -135,6 +135,9 @@ pub struct UiOsd {
     pub value: i32,
     pub max: i32,
     pub percent: Option<i32>,
+    /// Lock-key OSD state: `Some(true)` = On, `Some(false)` = Off.
+    #[serde(default)]
+    pub lock_on: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
