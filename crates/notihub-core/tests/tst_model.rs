@@ -821,10 +821,176 @@ fn unknown_ids_and_empty_model_are_no_ops() {
     assert!(!m.snooze(1, T0));
     m.send_reply(1, "text", T0);
     m.invoke_action(1, "key", T0);
+    m.activate(1, "default", Some("token"), T0);
     let events = m.take_events();
-    assert!(events.iter().any(|e| matches!(e, ModelEvent::Replied { id: 1, .. })));
-    assert!(events.iter().any(|e| matches!(e, ModelEvent::ActionInvoked { id: 1, .. })));
-    assert!(!events.iter().any(|e| matches!(e, ModelEvent::Closed { .. })));
+    assert!(events.is_empty(), "stale ids must not produce events: {events:?}");
     assert_eq!(m.displayed().len(), 0);
     assert_eq!(m.hidden_count(), 0);
+}
+
+#[test]
+fn closed_ids_do_not_emit_actions_replies_or_activation_tokens() {
+    let mut m = NotificationModel::new();
+    let id = m.insert(note("app", "one"), T0);
+    m.take_events();
+    m.close_id(id, CloseReason::Dismissed, T0 + 1);
+    m.take_events();
+    assert!(!m.is_live(id));
+    m.invoke_action(id, "default", T0 + 2);
+    m.send_reply(id, "hello", T0 + 3);
+    m.activate(id, "default", Some("token"), T0 + 4);
+    let events = m.take_events();
+    assert!(events.is_empty(), "closed ids must not produce events: {events:?}");
+    assert!(!m.is_live(id));
+}
+
+#[test]
+fn lock_screen_does_not_promote_queued_hide_notification() {
+    // exit_ms == 0: locking closes the displayed Hide card and drops the
+    // queued Hide card; the freed slot must not promote it.
+    let mut m = plain();
+    m.set_limit(1, T0);
+    m.set_indicate_hidden(false, T0);
+    let mut shown = note("app", "visible");
+    shown.lock_privacy = LockPrivacy::Hide;
+    let id_shown = m.insert(shown, T0);
+    let mut queued = note("app", "secret");
+    queued.lock_privacy = LockPrivacy::Hide;
+    let id_hide = m.insert(queued, T0 + 1);
+    assert_eq!(m.displayed().len(), 1);
+    assert_eq!(m.waiting().len(), 1);
+    m.take_events();
+    m.set_screen_locked(true, T0 + 2);
+    let events = m.take_events();
+    assert!(has_closed(&events, id_shown, CloseReason::Expired));
+    assert!(has_closed(&events, id_hide, CloseReason::Expired));
+    assert!(!m.is_live(id_hide));
+    assert!(m.displayed().is_empty());
+    assert!(m.waiting().is_empty());
+
+    // A displayed Show card stays visible; the queued Hide row is still
+    // dropped on lock and must not appear when the Show card closes later.
+    let mut m = plain();
+    m.set_limit(1, T0);
+    m.set_indicate_hidden(false, T0);
+    let id_show = m.insert(note("app", "visible"), T0);
+    let mut queued = note("app", "secret");
+    queued.lock_privacy = LockPrivacy::Hide;
+    let id_hide = m.insert(queued, T0 + 1);
+    m.take_events();
+    m.set_screen_locked(true, T0 + 2);
+    let events = m.take_events();
+    assert!(has_closed(&events, id_hide, CloseReason::Expired));
+    assert_eq!(m.waiting().len(), 0);
+    assert!(m.is_live(id_show));
+    m.close_id(id_show, CloseReason::Dismissed, T0 + 3);
+    assert!(m.displayed().is_empty());
+    assert!(!m.is_live(id_hide));
+
+    // exit_ms > 0: the Hide card fades out and the queued Hide row is dropped
+    // instead of being promoted when the slot frees up.
+    let mut m = plain();
+    m.set_exit_ms(300);
+    m.set_limit(1, T0);
+    m.set_indicate_hidden(false, T0);
+    let mut shown = note("app", "visible");
+    shown.lock_privacy = LockPrivacy::Hide;
+    let id_shown = m.insert(shown, T0);
+    let mut queued = note("app", "secret");
+    queued.lock_privacy = LockPrivacy::Hide;
+    let id_hide = m.insert(queued, T0 + 1);
+    m.take_events();
+    m.set_screen_locked(true, T0 + 2);
+    let events = m.take_events();
+    assert!(has_closed(&events, id_shown, CloseReason::Expired));
+    assert!(has_closed(&events, id_hide, CloseReason::Expired));
+    assert_eq!(m.waiting().len(), 0);
+    m.tick(T0 + 400);
+    assert!(m.displayed().is_empty());
+    assert!(!m.is_live(id_hide));
+}
+
+#[test]
+fn hot_reloading_lock_privacy_hides_unset_notifications_while_locked() {
+    // Default Show -> Hide while locked closes Unset rows in both queues.
+    let mut m = plain();
+    m.set_limit(1, T0);
+    m.set_indicate_hidden(false, T0);
+    m.set_lock_privacy_default(LockPrivacy::Show);
+    m.set_screen_locked(true, T0);
+    let id_shown = m.insert(note("app", "secret"), T0 + 1);
+    let id_queued = m.insert(note("app", "queued secret"), T0 + 2);
+    assert!(m.is_live(id_shown));
+    assert!(m.is_live(id_queued));
+    m.take_events();
+    m.set_lock_privacy_default(LockPrivacy::Hide);
+    let events = m.take_events();
+    assert!(has_closed(&events, id_shown, CloseReason::Expired));
+    assert!(has_closed(&events, id_queued, CloseReason::Expired));
+    assert!(!m.is_live(id_shown));
+    assert!(!m.is_live(id_queued));
+    assert!(m.waiting().is_empty());
+    assert!(m.timer_wanted());
+    m.tick(T0 + 10);
+    assert!(m.displayed().is_empty());
+
+    // Default Show -> HideContent while locked redacts existing Unset rows.
+    let mut m = plain();
+    m.set_lock_privacy_default(LockPrivacy::Show);
+    m.set_screen_locked(true, T0);
+    let id = m.insert(note("app", "private summary"), T0 + 1);
+    let shown = m.displayed()[0].clone();
+    assert_eq!(m.visible_summary(&shown), "private summary");
+    m.take_events();
+    m.set_lock_privacy_default(LockPrivacy::HideContent);
+    assert!(m.is_live(id));
+    let events = m.take_events();
+    assert!(events.iter().any(|e| matches!(e, ModelEvent::DataChanged { id: None })));
+    let shown = m.displayed()[0].clone();
+    assert_eq!(m.visible_summary(&shown), "Notification hidden");
+    assert_eq!(m.visible_body(&shown), "");
+}
+
+#[test]
+fn demoted_hovered_card_clears_hover_and_expires_after_repromotion() {
+    let mut m = NotificationModel::new();
+    m.set_coalesce(0, 0);
+    m.set_timeouts(500, 500, 0);
+    m.set_limit(2, T0);
+    let id_a = m.insert(note("app", "a"), T0);
+    let id_b = m.insert(note("app", "b"), T0 + 10);
+    assert_eq!(m.displayed().len(), 2);
+    m.set_hovered(id_b, true, T0 + 20);
+    let id_c = m.insert(note("app", "c"), T0 + 30);
+    assert_eq!(m.displayed().len(), 1);
+    assert_eq!(m.displayed()[0].id, id_a);
+    assert_eq!(m.waiting().len(), 2);
+    assert_eq!(m.waiting()[0].id, id_b);
+    assert_eq!(m.waiting()[1].id, id_c);
+    // Closing A frees the slots; the demoted B is promoted fresh and must
+    // expire normally instead of staying pinned by its stale hover state.
+    assert!(m.close_id(id_a, CloseReason::Dismissed, T0 + 40));
+    assert_eq!(m.displayed().len(), 2);
+    let b_row = m.displayed().iter().position(|n| n.id == id_b).unwrap();
+    assert_eq!(m.displayed()[b_row].displayed_at, Some(T0 + 40));
+    assert!(m.timer_wanted());
+    m.tick(T0 + 540);
+    assert!(!m.is_live(id_b));
+    assert!(m.displayed().is_empty());
+}
+
+#[test]
+fn timer_wanted_true_while_closing_row_waits_for_exit() {
+    let mut m = NotificationModel::new();
+    m.set_exit_ms(300);
+    m.set_timeouts(0, 0, 0);
+    let id = m.insert(note("app", "fade"), T0);
+    m.close_id(id, CloseReason::Dismissed, T0 + 10);
+    assert_eq!(m.live_count(), 0);
+    assert!(m.displayed()[0].closing);
+    assert!(m.timer_wanted());
+    assert_eq!(m.next_deadline_ms(), Some(T0 + 310));
+    m.tick(T0 + 310);
+    assert!(m.displayed().is_empty());
+    assert!(!m.timer_wanted());
 }

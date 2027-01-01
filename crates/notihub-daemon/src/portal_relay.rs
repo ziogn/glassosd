@@ -9,12 +9,11 @@
 //! to portal action responses and the application's own actions.
 
 use std::collections::{HashMap, HashSet};
-use std::os::fd::AsRawFd;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use notihub_core::markup::{escape_html, sanitize_markup};
+use notihub_core::markup::escape_html;
 use notihub_core::notification::{ImageData, Urgency};
 use zbus::zvariant::{OwnedValue, StructureBuilder, Value};
 use zbus::{MatchRule, MessageStream};
@@ -26,7 +25,6 @@ use crate::wire;
 const FDO_SERVICE: &str = "org.freedesktop.Notifications";
 const FDO_PATH: &str = "/org/freedesktop/Notifications";
 const FDO_IFACE: &str = "org.freedesktop.Notifications";
-const MAX_FD_BYTES: usize = 8 * 1024 * 1024;
 
 /// Separator neither app id nor portal id can contain (C++ keyFor).
 pub fn key_for(app_id: &str, portal_id: &str) -> String {
@@ -164,41 +162,8 @@ fn read_pair<'a>(v: &'a Value<'a>) -> Option<(String, &'a Value<'a>)> {
     }
 }
 
-fn read_fd(v: &Value<'_>) -> Vec<u8> {
-    let Value::Fd(fd) = wire::unwrap(v) else {
-        return Vec::new();
-    };
-    let raw = fd.as_raw_fd();
-    if unsafe { libc::lseek(raw, 0, libc::SEEK_SET) } < 0 {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let want = buf.len().min(MAX_FD_BYTES + 1 - out.len());
-        if want == 0 {
-            break;
-        }
-        let n = unsafe { libc::read(raw, buf.as_mut_ptr() as *mut libc::c_void, want) };
-        if n < 0 {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Vec::new();
-        }
-        if n == 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..n as usize]);
-        if out.len() > MAX_FD_BYTES {
-            return Vec::new();
-        }
-    }
-    out
-}
-
 fn decode_image(bytes: &[u8]) -> Option<ImageData> {
-    if bytes.is_empty() || bytes.len() > MAX_FD_BYTES {
+    if bytes.is_empty() || bytes.len() > wire::MAX_FD_BYTES {
         return None;
     }
     ImageData::from_encoded(bytes)
@@ -301,6 +266,14 @@ fn urgency_for(priority: &str) -> u8 {
 /// Translate portal notification properties to a freedesktop Notify call.
 /// Pure function, mirroring C++ PortalRelay::translate().
 pub fn translate(app_id: &str, props: &HashMap<String, OwnedValue>) -> RelayCall {
+    translate_with_icon_fd(app_id, props, None)
+}
+
+fn translate_with_icon_fd(
+    app_id: &str,
+    props: &HashMap<String, OwnedValue>,
+    icon_fd: Option<&[u8]>,
+) -> RelayCall {
     let mut hints: HashMap<String, OwnedValue> = HashMap::new();
     let mut actions: Vec<String> = Vec::new();
 
@@ -311,12 +284,12 @@ pub fn translate(app_id: &str, props: &HashMap<String, OwnedValue>) -> RelayCall
         );
     }
 
-    let summary = prop_string(props, "title");
+    let summary = wire::clean_summary(&prop_string(props, "title"));
     let markup = prop_string(props, "markup-body");
     let body = if !markup.is_empty() {
-        sanitize_markup(&markup)
+        wire::clean_body(&markup)
     } else {
-        escape_html(&prop_string(props, "body"))
+        wire::clean_body(&escape_html(&prop_string(props, "body")))
     };
 
     let mut app_icon = String::new();
@@ -331,8 +304,10 @@ pub fn translate(app_id: &str, props: &HashMap<String, OwnedValue>) -> RelayCall
             } else {
                 let bytes = if kind == "bytes" {
                     wire::as_byte_array(inner).unwrap_or_default()
+                } else if kind == "file-descriptor" {
+                    icon_fd.unwrap_or(&[]).to_vec()
                 } else {
-                    read_fd(inner)
+                    Vec::new()
                 };
                 if let Some(img) = decode_image(&bytes) {
                     if let Some(hint) = image_hint(&img) {
@@ -440,7 +415,18 @@ impl Shared {
         if portal_id.is_empty() {
             return;
         }
-        let call = translate(&app_id, &props);
+        // Read an icon file descriptor off the tokio worker and before any
+        // lock is taken (review #8).
+        let icon_fd = match rprop(&props, "icon") {
+            Some(icon) if wire::as_str(icon).is_none() => match read_pair(icon) {
+                Some((kind, inner)) if kind == "file-descriptor" => {
+                    Some(wire::read_fd_async(inner).await)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let call = translate_with_icon_fd(&app_id, &props, icon_fd.as_deref());
         let key = key_for(&app_id, &portal_id);
         let (replaces, seq) = {
             let mut r = self.relay.lock().unwrap();
@@ -587,9 +573,9 @@ pub(crate) fn spawn(shared: &Arc<Shared>) {
         };
         let rule = match MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            // Filter by interface/path rather than sender well-known name:
-            // the name may be (re)acquired by a different unique owner at any
-            // time, and only one process can own org.freedesktop.Notifications.
+            // The sender cannot be pinned in the match rule: the well-known
+            // name may be (re)acquired by another unique owner at any time, so
+            // each message is checked against GetNameOwner below (review #6).
             .interface(FDO_IFACE)
             .map(|b| b.build())
         {
@@ -612,6 +598,17 @@ pub(crate) fn spawn(shared: &Arc<Shared>) {
             }
             let Ok(msg) = msg else { continue };
             let header = msg.header();
+            let Some(sender) = header.sender().map(|s| s.to_string()) else {
+                continue;
+            };
+            // Only trust signals whose sender is the *current* owner of
+            // org.freedesktop.Notifications. Querying per signal (signals are
+            // rare) also catches an owner change before any signal from the
+            // new owner arrives, so a stale owner cannot forge one (#6).
+            match fdo_owner(&conn).await {
+                Some(current) if current == sender => {}
+                _ => continue,
+            }
             let member = header.member().map(|m| m.to_string()).unwrap_or_default();
             let path = header.path().map(|p| p.to_string()).unwrap_or_default();
             if path != FDO_PATH {
@@ -656,4 +653,24 @@ pub(crate) fn spawn(shared: &Arc<Shared>) {
             }
         }
     });
+}
+
+/// Current unique owner of org.freedesktop.Notifications, if any.
+async fn fdo_owner(conn: &zbus::Connection) -> Option<String> {
+    let reply = conn
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "GetNameOwner",
+            &(FDO_SERVICE,),
+        )
+        .await
+        .ok()?;
+    let owner: String = reply.body().deserialize().ok()?;
+    if owner.is_empty() {
+        None
+    } else {
+        Some(owner)
+    }
 }

@@ -5,11 +5,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use notihub_core::markup::{escape_html, sanitize_markup};
+use notihub_core::markup::escape_html;
 use notihub_core::notification::{CloseReason, ImageData, LockPrivacy, Notification, Urgency};
 use sha2::{Digest, Sha256};
 use zbus::message::Header;
@@ -23,7 +22,6 @@ pub const PORTAL_SERVICE: &str = "org.freedesktop.impl.portal.desktop.notihub";
 pub const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 pub const PORTAL_IFACE: &str = "org.freedesktop.impl.portal.Notification";
 pub const PORTAL_FRONTEND_SERVICE: &str = "org.freedesktop.portal.Desktop";
-const MAX_FD_BYTES: usize = 8 * 1024 * 1024;
 const REPLY_PURPOSE: &str = "im.reply-with-text";
 const MAX_CACHED_SOUNDS: usize = 64;
 
@@ -78,42 +76,41 @@ fn read_pair<'a>(v: &'a Value<'a>) -> Option<(String, &'a Value<'a>)> {
     }
 }
 
-fn read_fd(v: &Value<'_>) -> Vec<u8> {
-    let Value::Fd(fd) = wire::unwrap(v) else {
-        return Vec::new();
-    };
-    let raw = fd.as_raw_fd();
-    // Read from the start; a sender may hand over a descriptor sitting at EOF.
-    if unsafe { libc::lseek(raw, 0, libc::SEEK_SET) } < 0 {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let want = buf.len().min(MAX_FD_BYTES + 1 - out.len());
-        if want == 0 {
-            break;
-        }
-        let n = unsafe { libc::read(raw, buf.as_mut_ptr() as *mut libc::c_void, want) };
-        if n < 0 {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                continue;
+/// File-descriptor payloads pre-read off the state lock and off the tokio
+/// worker (review #8).
+#[derive(Default)]
+struct PortalFdBytes {
+    icon: Option<Vec<u8>>,
+    sound: Option<Vec<u8>>,
+}
+
+/// Read the icon/sound file descriptors of a portal notification on the
+/// blocking pool, before entering the global state lock.
+async fn read_portal_fds(props: &HashMap<String, OwnedValue>) -> PortalFdBytes {
+    let mut out = PortalFdBytes::default();
+    if let Some(icon) = prop(props, "icon") {
+        if wire::as_str(icon).is_none() {
+            if let Some((kind, inner)) = read_pair(icon) {
+                if kind == "file-descriptor" {
+                    out.icon = Some(wire::read_fd_async(inner).await);
+                }
             }
-            return Vec::new();
         }
-        if n == 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..n as usize]);
-        if out.len() > MAX_FD_BYTES {
-            return Vec::new();
+    }
+    if let Some(sound) = prop(props, "sound") {
+        if wire::as_str(sound).is_none() {
+            if let Some((kind, inner)) = read_pair(sound) {
+                if kind == "file-descriptor" {
+                    out.sound = Some(wire::read_fd_async(inner).await);
+                }
+            }
         }
     }
     out
 }
 
 fn decode_image(bytes: &[u8]) -> Option<ImageData> {
-    if bytes.is_empty() || bytes.len() > MAX_FD_BYTES {
+    if bytes.is_empty() || bytes.len() > wire::MAX_FD_BYTES {
         return None;
     }
     ImageData::from_encoded(bytes)
@@ -281,6 +278,7 @@ impl PortalNotificationsIface {
         app_id: String,
         portal_id: String,
         props: HashMap<String, OwnedValue>,
+        fd_bytes: PortalFdBytes,
     ) {
         if portal_id.is_empty() {
             return;
@@ -302,14 +300,16 @@ impl PortalNotificationsIface {
             let mut n = Notification {
                 id,
                 desktop_entry: app_id.clone(),
-                summary: sanitize_markup(&prop_string(&props, "title")),
+                summary: wire::clean_summary(&prop_string(&props, "title")),
                 ..Notification::default()
             };
             let markup = prop_string(&props, "markup-body");
             if !markup.is_empty() {
-                n.body = sanitize_markup(&markup);
+                n.body = wire::clean_body(&markup);
             } else {
-                n.body = escape_html(&prop_string(&props, "body")).replace('\n', "<br>");
+                n.body = wire::clean_body(
+                    &escape_html(&prop_string(&props, "body")).replace('\n', "<br>"),
+                );
             }
             n.urgency = urgency_for(&prop_string(&props, "priority"));
             n.category = prop_string(&props, "category");
@@ -341,8 +341,7 @@ impl PortalNotificationsIface {
                             }
                         }
                         "file-descriptor" => {
-                            let bytes = read_fd(inner);
-                            if let Some(img) = decode_image(&bytes) {
+                            if let Some(img) = fd_bytes.icon.as_deref().and_then(decode_image) {
                                 n.image = img;
                             }
                         }
@@ -359,8 +358,10 @@ impl PortalNotificationsIface {
                     }
                 } else if let Some((kind, inner)) = read_pair(sound) {
                     if kind == "file-descriptor" {
-                        let bytes = read_fd(inner);
-                        n.sound = cache_sound(&bytes);
+                        let _ = inner;
+                        if let Some(bytes) = fd_bytes.sound.as_deref() {
+                            n.sound = cache_sound(bytes);
+                        }
                     }
                 }
             }
@@ -473,7 +474,8 @@ impl PortalNotificationsIface {
                 .await;
             return Ok(());
         }
-        self.apply_notification(app_id, id, notification);
+        let fd_bytes = read_portal_fds(&notification).await;
+        self.apply_notification(app_id, id, notification, fd_bytes);
         Ok(())
     }
 

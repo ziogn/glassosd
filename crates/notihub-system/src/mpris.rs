@@ -22,6 +22,20 @@ pub struct MprisState {
     pub can_prev: bool,
 }
 
+/// Outcome of one MPRIS poll. It distinguishes "the session bus was
+/// reachable but no player exists" from "the bus could not be queried", so
+/// the monitor can clear stale metadata when players exit while keeping the
+/// last state across transient bus failures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MprisPoll {
+    /// A player answered; this is the best candidate for display/control.
+    Player(MprisState),
+    /// The session bus was reachable and no usable MPRIS player exists.
+    NoPlayers,
+    /// The session bus or the player listing could not be reached.
+    Unavailable,
+}
+
 const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 
@@ -132,22 +146,41 @@ fn read_player(conn: &Connection, dest: &str, all: &HashMap<String, OwnedValue>)
 /// Poll the best MPRIS player: prefer one that is playing, then paused, then
 /// any player that exposes metadata.
 pub fn poll() -> Option<MprisState> {
-    let conn = session()?;
-    poll_with(&conn)
+    match poll_observed() {
+        MprisPoll::Player(state) => Some(state),
+        MprisPoll::NoPlayers | MprisPoll::Unavailable => None,
+    }
+}
+
+/// Poll the best MPRIS player, reporting whether an empty result means "no
+/// player" or a bus failure.
+pub fn poll_observed() -> MprisPoll {
+    let Some(conn) = session() else {
+        return MprisPoll::Unavailable;
+    };
+    poll_observed_with(&conn)
 }
 
 fn best_player(conn: &Connection) -> Option<MprisState> {
-    poll_with(conn)
+    match poll_observed_with(conn) {
+        MprisPoll::Player(state) => Some(state),
+        MprisPoll::NoPlayers | MprisPoll::Unavailable => None,
+    }
 }
 
-fn poll_with(conn: &Connection) -> Option<MprisState> {
-    let names = list_players(conn)?;
+fn poll_observed_with(conn: &Connection) -> MprisPoll {
+    let Some(names) = list_players(conn) else {
+        return MprisPoll::Unavailable;
+    };
+    if names.is_empty() {
+        return MprisPoll::NoPlayers;
+    }
     let mut fallback: Option<MprisState> = None;
     for name in names {
         let Some(all) = values(conn, &name) else { continue };
         let state = read_player(conn, &name, &all);
         if state.playback == "playing" {
-            return Some(state);
+            return MprisPoll::Player(state);
         }
         if fallback.is_none() {
             fallback = Some(state);
@@ -155,7 +188,12 @@ fn poll_with(conn: &Connection) -> Option<MprisState> {
             fallback = Some(state);
         }
     }
-    fallback
+    match fallback {
+        Some(state) => MprisPoll::Player(state),
+        // Names were listed but every player vanished before replying: treat
+        // as no players so stale metadata does not linger.
+        None => MprisPoll::NoPlayers,
+    }
 }
 
 pub fn send(action: MediaAction) -> bool {

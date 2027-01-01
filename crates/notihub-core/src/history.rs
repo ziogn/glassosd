@@ -12,6 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -190,13 +191,18 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         }
     }
     let tmp = temp_path_for(path);
+    let existing_perms = fs::metadata(path).ok().map(|m| m.permissions());
     let write_result = (|| -> io::Result<()> {
         let mut f = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(0o600)
             .open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
+        if let Some(perms) = existing_perms {
+            fs::set_permissions(&tmp, perms)?;
+        }
         Ok(())
     })();
     if let Err(e) = write_result {
@@ -773,7 +779,7 @@ impl HistoryModel {
     /// the C++ model takes when there is no event loop to deliver a timer).
     pub fn set_search_immediate(&mut self, text: &str) {
         let trimmed = text.trim();
-        if self.search == trimmed {
+        if self.search == trimmed && self.search_timer_ms.is_none() {
             return;
         }
         self.search = trimmed.to_string();

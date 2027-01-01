@@ -336,7 +336,14 @@ fn read_int(config: &Config, group: &str, key: &str, default: i64) -> i64 {
 pub fn load_rule(config: &Config, group: &str) -> Rule {
     let name = group.strip_prefix("Rule ").unwrap_or(group).to_string();
     let literal_app = group.starts_with("Rule app-");
-    let app_name = read_nonempty(config, group, "appname").map(|v| {
+    let raw_app = read_nonempty(config, group, "appname").or_else(|| {
+        if literal_app {
+            group.strip_prefix("Rule app-").map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+        } else {
+            None
+        }
+    });
+    let app_name = raw_app.map(|v| {
         if literal_app {
             escape_glob_literal(&v)
         } else {

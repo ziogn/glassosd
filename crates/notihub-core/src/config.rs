@@ -6,9 +6,11 @@
 //! other group, key and comment and replaces the file atomically.
 
 use std::env;
+use std::ffi::CString;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -543,6 +545,84 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
+fn reload_doc(path: Option<&Path>, doc: &mut IniDoc, error: &mut Option<String>) {
+    match path {
+        None => {
+            *doc = IniDoc::default();
+            *error = None;
+        }
+        Some(path) => match IniDoc::load(path) {
+            Ok(loaded) => {
+                *doc = loaded;
+                *error = None;
+            }
+            Err(e) => {
+                // Keep the previously loaded document so a transient read error
+                // cannot make a later edit overwrite the file from empty state.
+                *error = Some(e.to_string());
+            }
+        },
+    }
+}
+
+fn access_allowed(path: &Path, mode: libc::c_int) -> bool {
+    let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: cpath is a valid NUL-terminated path string.
+    unsafe { libc::access(cpath.as_ptr(), mode) == 0 }
+}
+
+fn effective_dir(path: &Path) -> PathBuf {
+    if path.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn dir_writable(dir: &Path) -> bool {
+    let mut current = Some(effective_dir(dir));
+    while let Some(path) = current {
+        if let Ok(meta) = fs::metadata(&path) {
+            if !meta.is_dir() || meta.permissions().readonly() {
+                return false;
+            }
+            return access_allowed(&path, libc::W_OK | libc::X_OK);
+        }
+        if path.as_os_str() == "." {
+            current = None;
+        } else {
+            current = match path.parent() {
+                Some(p) if p.as_os_str().is_empty() => Some(PathBuf::from(".")),
+                Some(p) => Some(p.to_path_buf()),
+                None => None,
+            };
+        }
+    }
+    false
+}
+
+/// Check effective writability rather than only the mode's readonly bit.
+/// Atomic replacement needs write access to both an existing file and its
+/// parent directory (or to the nearest existing ancestor when it is missing).
+fn path_is_writable(path: &Path) -> bool {
+    if let Ok(meta) = fs::metadata(path) {
+        if meta.permissions().readonly() {
+            return false;
+        }
+        if !access_allowed(path, libc::W_OK) {
+            return false;
+        }
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    dir_writable(&parent)
+}
+
 /// Merged view of the user and system configuration files.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -550,6 +630,8 @@ pub struct Config {
     system_path: Option<PathBuf>,
     user: IniDoc,
     system: IniDoc,
+    user_load_error: Option<String>,
+    system_load_error: Option<String>,
 }
 
 impl Default for Config {
@@ -572,6 +654,8 @@ impl Config {
             system_path: Some(system.into()),
             user: IniDoc::default(),
             system: IniDoc::default(),
+            user_load_error: None,
+            system_load_error: None,
         };
         config.reload();
         config
@@ -584,6 +668,8 @@ impl Config {
             system_path: None,
             user: IniDoc::default(),
             system: IniDoc::default(),
+            user_load_error: None,
+            system_load_error: None,
         };
         config.reload();
         config
@@ -599,8 +685,19 @@ impl Config {
 
     /// Re-read both files from disk, discarding any cached content.
     pub fn reload(&mut self) {
-        self.user = self.user_path.as_deref().map(|p| IniDoc::load(p).unwrap_or_default()).unwrap_or_default();
-        self.system = self.system_path.as_deref().map(|p| IniDoc::load(p).unwrap_or_default()).unwrap_or_default();
+        reload_doc(self.user_path.as_deref(), &mut self.user, &mut self.user_load_error);
+        reload_doc(self.system_path.as_deref(), &mut self.system, &mut self.system_load_error);
+    }
+
+    /// Last error reading the user configuration file, if any. The previous
+    /// in-memory document is retained when a reload fails.
+    pub fn user_load_error(&self) -> Option<&str> {
+        self.user_load_error.as_deref()
+    }
+
+    /// Last error reading the system configuration file, if any.
+    pub fn system_load_error(&self) -> Option<&str> {
+        self.system_load_error.as_deref()
     }
 
     /// Value for `key` in `section`, user file first, then the system file.
@@ -672,21 +769,22 @@ impl Config {
         let Some(path) = &self.user_path else {
             return false;
         };
-        if let Ok(meta) = fs::metadata(path) {
-            return !meta.permissions().readonly();
-        }
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            if let Ok(meta) = fs::metadata(parent) {
-                return !meta.permissions().readonly();
-            }
-        }
-        true
+        path_is_writable(path)
     }
 
     /// Begin an atomic read-modify-write of the user file.
     pub fn edit(&mut self) -> Result<ConfigEditor<'_>, ConfigError> {
         self.reload();
         let path = self.user_path.clone().ok_or(ConfigError::NoUserPath)?;
+        if let Some(err) = &self.user_load_error {
+            return Err(ConfigError::Io {
+                path,
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("could not read user configuration: {err}"),
+                ),
+            });
+        }
         if !self.is_writable() {
             return Err(ConfigError::ReadOnly(path));
         }
@@ -761,6 +859,18 @@ impl<'a> ConfigEditor<'a> {
     pub fn commit(self) -> Result<(), ConfigError> {
         let config = self.config;
         let path = config.user_path.clone().ok_or(ConfigError::NoUserPath)?;
+        if let Some(err) = &config.user_load_error {
+            return Err(ConfigError::Io {
+                path,
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("could not read user configuration: {err}"),
+                ),
+            });
+        }
+        if !config.is_writable() {
+            return Err(ConfigError::ReadOnly(path));
+        }
         let content = config.user.render();
         write_atomic(&path, &content)?;
         config.reload();

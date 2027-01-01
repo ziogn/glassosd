@@ -687,6 +687,11 @@ impl Shared {
             }
         }
         if n.snooze_minutes > 0 {
+            // A snoozed notification replaces any live card with the same id:
+            // close the old one so model/UI/protocol stay consistent (#9).
+            if st.model.is_live(n.id) {
+                st.model.close_id(n.id, CloseReason::Closed, now);
+            }
             n.received = now;
             if !n.transient_hint {
                 st.history.record(history_entry_from_notification(n));
@@ -698,9 +703,13 @@ impl Shared {
             return n.id;
         }
         if n.summary.is_empty() && n.body.is_empty() {
+            let existed = st.model.notification(n.id).is_some();
+            if existed && st.model.is_live(n.id) {
+                st.model.close_id(n.id, CloseReason::Closed, now);
+            }
             if notihub_core::notification::is_portal_id(n.id) {
                 st.portal.forget(n.id);
-            } else {
+            } else if !existed {
                 out.push(OutSignal::NotificationClosed {
                     id: n.id,
                     reason: CloseReason::Expired.as_u32(),
@@ -1330,21 +1339,22 @@ impl DaemonHandle {
 
     /// Hover a live notification (pauses its timeout when HoverPause is on).
     pub fn set_hovered(&self, id: Option<u32>) {
-        {
-            let old = self.shared.state.lock().unwrap().hovered;
+        let now = now_ms();
+        self.shared.mutate(|_s, st, _o, _snd| {
+            let old = st.hovered;
             if old == id {
                 return;
             }
-        }
-        let old = self.shared.state.lock().unwrap().hovered;
-        self.shared.mutate(|_s, st, _o, _snd| {
             if let Some(old) = old {
-                st.model.set_hovered(old, false, now_ms());
+                st.model.set_hovered(old, false, now);
             }
-            if let Some(new) = id {
-                st.model.set_hovered(new, true, now_ms());
+            // Ignore ids that are no longer live (already closed/removed) so
+            // a concurrent close cannot leave a stale hover behind (#30).
+            let new = id.filter(|id| st.model.is_live(*id));
+            if let Some(new) = new {
+                st.model.set_hovered(new, true, now);
             }
-            st.hovered = id;
+            st.hovered = new;
         });
     }
 
@@ -1755,3 +1765,205 @@ fn find_desktop_file(entry: &str) -> Option<std::path::PathBuf> {
 const _: Option<LockPrivacy> = None;
 const _: Option<PortalEntry> = None;
 const _: fn() -> bool = account_from_signal;
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    use notihub_core::sound::PlayerCache;
+
+    use crate::portal_relay::RelayState;
+    use crate::settings::DaemonConfig;
+    use crate::state::PortalEntry;
+
+    /// Minimal in-process Shared for unit tests that need the model and
+    /// mutations without a session bus. The temp paths are unique per tag so
+    /// parallel tests never share state.
+    pub(crate) fn test_shared(tag: &str) -> Arc<Shared> {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "notihub-unit-{}-{}-{}",
+            std::process::id(),
+            seq,
+            tag
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let cfg = DaemonConfig {
+            migrate: false,
+            log_to_file: false,
+            log_path: Some(dir.join("notihub.log")),
+            bus_address: None,
+            user_config_path: Some(dir.join("notihubrc")),
+            system_config_path: Some(dir.join("system-notihubrc")),
+            history_path: Some(dir.join("history.json")),
+            snooze_path: Some(dir.join("snoozed.json")),
+            legacy_state_path: Some(dir.join("legacy-hints.json")),
+            legacy_notices: Some(Vec::new()),
+            enable_watchers: false,
+            enable_sound: false,
+            watch_config_file: false,
+        };
+        let state = State::load(&cfg);
+        let (revision_tx, _) = watch::channel(0u64);
+        let (events_tx, _) = broadcast::channel(256);
+        let (ready_tx, _) = watch::channel(false);
+        Arc::new(Shared {
+            state: Mutex::new(state),
+            revision_tx,
+            events_tx,
+            ready_tx,
+            rt: tokio::runtime::Handle::current(),
+            cfg,
+            conn: std::sync::OnceLock::new(),
+            players: Mutex::new(PlayerCache::new()),
+            portal_direct: true,
+            relay: Mutex::new(RelayState::default()),
+            relay_warned: AtomicBool::new(false),
+            ready_flag: AtomicBool::new(false),
+            started: Instant::now(),
+            shutdown_flag: AtomicBool::new(false),
+            loop_tasks: Mutex::new(Vec::new()),
+        })
+    }
+
+    // #9: replacing a live notification through the snooze or empty-text early
+    // returns must still close the previous card so model/UI stay consistent.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn replace_with_snooze_closes_previous_notification() {
+        let shared = test_shared("issue9-snooze");
+        let first = shared.deliver(Notification::new("org.example.App", "old card"));
+        assert!(shared.state.lock().unwrap().model.is_live(first));
+
+        let mut snoozed = Notification::new("org.example.App", "snoozed card");
+        snoozed.id = first;
+        snoozed.snooze_minutes = 5;
+        assert_eq!(shared.deliver(snoozed), first);
+
+        let st = shared.state.lock().unwrap();
+        assert!(
+            !st.model.is_live(first),
+            "snoozed replacement must close the old live notification"
+        );
+        assert!(
+            st.model.notification(first).is_none(),
+            "old card must not stay displayed after a snoozed replacement"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn replace_with_empty_text_closes_previous_and_forgets_portal() {
+        let shared = test_shared("issue9-empty");
+        let first = shared.deliver(Notification::new("org.example.App", "old card"));
+        assert!(shared.state.lock().unwrap().model.is_live(first));
+
+        let mut empty = Notification::new("org.example.App", "");
+        empty.id = first;
+        assert_eq!(shared.deliver(empty), first);
+        let st = shared.state.lock().unwrap();
+        assert!(!st.model.is_live(first));
+        assert!(st.model.notification(first).is_none());
+        drop(st);
+
+        // Portal replacement with empty title+body must also forget the
+        // portal entry and close the old card.
+        let (portal_id, replacing) = {
+            let mut st = shared.state.lock().unwrap();
+            let (id, replacing) = st.portal.mint("org.example.Portal", "p1");
+            st.portal.entries.insert(
+                id,
+                PortalEntry {
+                    app_id: "org.example.Portal".into(),
+                    portal_id: "p1".into(),
+                    ..PortalEntry::default()
+                },
+            );
+            (id, replacing)
+        };
+        assert!(!replacing);
+        let mut portal_card = Notification::new("org.example.Portal", "portal old");
+        portal_card.id = portal_id;
+        assert_eq!(shared.deliver(portal_card), portal_id);
+        assert!(shared
+            .state
+            .lock()
+            .unwrap()
+            .portal
+            .entries
+            .contains_key(&portal_id));
+
+        let mut portal_empty = Notification::new("org.example.Portal", "");
+        portal_empty.id = portal_id;
+        assert_eq!(shared.deliver(portal_empty), portal_id);
+        let st = shared.state.lock().unwrap();
+        assert!(!st.model.is_live(portal_id));
+        assert!(st.model.notification(portal_id).is_none());
+        assert!(
+            !st.portal.entries.contains_key(&portal_id),
+            "empty portal replacement must forget the portal entry"
+        );
+    }
+
+    // #30: hover updates must be one locked read-modify-write and only keep
+    // live ids; stale/non-live ids must not pause expiry or linger.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn set_hovered_pauses_live_card_and_drops_non_live_ids() {
+        let shared = test_shared("issue30");
+        let handle = DaemonHandle::new(shared.clone());
+        let mut n = Notification::new("org.example.App", "hover me");
+        n.timeout_ms = 500;
+        let id = shared.deliver(n);
+
+        handle.set_hovered(Some(id));
+        assert_eq!(shared.state.lock().unwrap().hovered, Some(id));
+        {
+            let mut st = shared.state.lock().unwrap();
+            st.model.tick(now_ms() + 60_000);
+            assert!(
+                st.model.is_live(id),
+                "hovered card must not expire while hovered"
+            );
+        }
+
+        // A non-live id clears the old hover and is not stored.
+        handle.set_hovered(Some(999_999));
+        {
+            let mut st = shared.state.lock().unwrap();
+            assert_eq!(st.hovered, None);
+            st.model.tick(now_ms() + 120_000);
+            assert!(
+                !st.model.is_live(id),
+                "old card must expire once hover moves away"
+            );
+        }
+
+        // Hovering a closed id is ignored and does not leave stale state.
+        let closed = shared.deliver(Notification::new("org.example.App", "gone"));
+        handle.dismiss(closed);
+        handle.set_hovered(Some(closed));
+        assert_eq!(shared.state.lock().unwrap().hovered, None);
+
+        // Switching between two live cards releases the first one.
+        let mut a = Notification::new("org.example.App", "a");
+        a.timeout_ms = 500;
+        let a = shared.deliver(a);
+        let mut b = Notification::new("org.example.App", "b");
+        b.timeout_ms = 500;
+        let b = shared.deliver(b);
+        handle.set_hovered(Some(a));
+        handle.set_hovered(Some(b));
+        {
+            let mut st = shared.state.lock().unwrap();
+            assert_eq!(st.hovered, Some(b));
+            st.model.tick(now_ms() + 120_000);
+            let live: Vec<u32> = st.model.displayed().iter().map(|n| n.id).collect();
+            assert!(!live.contains(&a), "previous hovered card must be released");
+            assert!(live.contains(&b), "current hovered card stays paused");
+        }
+        handle.set_hovered(None);
+        assert_eq!(shared.state.lock().unwrap().hovered, None);
+    }
+}

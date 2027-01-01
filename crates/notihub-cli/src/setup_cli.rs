@@ -158,6 +158,9 @@ mod tests {
             self.files.borrow_mut().insert(path.to_path_buf(), data.to_vec());
             Ok(())
         }
+        fn write_atomic(&self, path: &Path, data: &[u8]) -> std::io::Result<()> {
+            self.write(path, data)
+        }
         fn remove_file(&self, path: &Path) -> std::io::Result<()> {
             self.files.borrow_mut().remove(path);
             Ok(())

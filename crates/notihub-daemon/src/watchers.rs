@@ -78,7 +78,8 @@ fn spawn_lock(shared: &Arc<Shared>) {
     shared.rt.spawn(async move {
         let mut iv = tokio::time::interval(Duration::from_millis(POLL_MS));
         iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut warned = false;
+        let mut consecutive_failures: u32 = 0;
+        let mut last_warn: Option<Instant> = None;
         loop {
             iv.tick().await;
             if s.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
@@ -86,17 +87,27 @@ fn spawn_lock(shared: &Arc<Shared>) {
             }
             match query_lock(&conn).await {
                 Some(locked) => {
-                    warned = false;
+                    if consecutive_failures > 0 {
+                        log::info!(
+                            "screen-saver lock service recovered after {consecutive_failures} failed poll(s)"
+                        );
+                    }
+                    consecutive_failures = 0;
+                    last_warn = None;
                     s.set_screen_locked_observed(locked);
                 }
                 None => {
-                    if !warned {
-                        warned = true;
+                    consecutive_failures = consecutive_failures.saturating_add(1);
+                    let now = Instant::now();
+                    if last_warn.map_or(true, |t| now.duration_since(t) >= BUSY_WARN_GAP) {
+                        last_warn = Some(now);
                         log::info!(
-                            "no screen-saver lock service available; lock-screen privacy will not react"
+                            "no screen-saver lock service available ({} consecutive failed poll(s)); keeping last known lock state",
+                            consecutive_failures
                         );
                     }
-                    s.set_screen_locked_observed(false);
+                    // Fail-safe (#7): never report "unlocked" on a transient
+                    // query failure; keep the last confirmed observed state.
                 }
             }
         }
@@ -111,6 +122,7 @@ fn spawn_busy(shared: &Arc<Shared>) {
     shared.rt.spawn(async move {
         let mut iv = tokio::time::interval(Duration::from_millis(POLL_MS));
         iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut consecutive_failures: u32 = 0;
         let mut last_warn: Option<Instant> = None;
         loop {
             iv.tick().await;
@@ -119,17 +131,26 @@ fn spawn_busy(shared: &Arc<Shared>) {
             }
             match query_bool(&conn, BUSY_DEST, BUSY_PATH, BUSY_IFACE, "HasInhibit").await {
                 Ok(busy) => {
+                    if consecutive_failures > 0 {
+                        log::info!(
+                            "power-management inhibit service recovered after {consecutive_failures} failed poll(s)"
+                        );
+                    }
+                    consecutive_failures = 0;
+                    last_warn = None;
                     s.set_busy_observed(busy);
                 }
-                Err(_) => {
+                Err(err) => {
+                    consecutive_failures = consecutive_failures.saturating_add(1);
                     let now = Instant::now();
                     if last_warn.map_or(true, |t| now.duration_since(t) >= BUSY_WARN_GAP) {
                         last_warn = Some(now);
                         log::info!(
-                            "no power-management inhibit service; quiet-while-busy will do nothing"
+                            "power-management inhibit query failed ({} consecutive): {err}; keeping last known busy state",
+                            consecutive_failures
                         );
                     }
-                    s.set_busy_observed(false);
+                    // Fail-safe (#7): keep the last confirmed observed state.
                 }
             }
         }

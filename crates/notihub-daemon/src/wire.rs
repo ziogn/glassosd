@@ -4,7 +4,9 @@
 //! the portal backend: hint unwrapping, image conversion, markup and
 //! desktop-entry completion.
 
+use std::os::fd::{AsRawFd, RawFd};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use notihub_core::apps::{desktop_dirs, parse_desktop_entry};
 use notihub_core::markup::sanitize_markup;
@@ -14,6 +16,10 @@ use zbus::zvariant::{OwnedValue, Value};
 pub const MAX_SUMMARY: usize = 1024;
 pub const MAX_BODY: usize = 64 * 1024;
 pub const MAX_ACTIONS: usize = 8;
+/// Upper bound for reading a portal-supplied file descriptor into memory.
+pub const MAX_FD_BYTES: usize = 8 * 1024 * 1024;
+/// Wall-clock budget for reading one file descriptor.
+pub const FD_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Unwrap nested variants (QDBusVariant / `v` inside `v`).
 pub fn unwrap<'a, 'b>(mut v: &'b Value<'a>) -> &'b Value<'a> {
@@ -269,6 +275,132 @@ pub fn clean_body(input: &str) -> String {
     clip_chars(&sanitize_markup(&clip_chars(input, MAX_BODY)), MAX_BODY)
 }
 
+/// Read a file descriptor into memory without assuming it is seekable and
+/// without blocking forever.
+///
+/// The descriptor is rewound when possible (regular files usually are); a
+/// pipe or socket simply reads from its current position. Reading is bounded
+/// both in size (`max`; exceeding it yields an empty vector) and in time
+/// (`timeout`; a stream that stops producing data yields an empty vector).
+/// Must be called from a blocking thread, never while holding a lock.
+pub fn read_fd_blocking(raw: RawFd, max: usize, timeout: Duration) -> Vec<u8> {
+    // Best effort rewind: a sender may hand over a descriptor sitting at EOF,
+    // while non-seekable streams fail here and are read as they are.
+    unsafe {
+        libc::lseek(raw, 0, libc::SEEK_SET);
+    }
+    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+    let restore_flags = if flags >= 0 && flags & libc::O_NONBLOCK == 0 {
+        if unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } == 0 {
+            Some(flags)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let deadline = Instant::now() + timeout;
+    let mut out = Vec::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut complete = true;
+    loop {
+        if out.len() > max {
+            out.clear();
+            break;
+        }
+        let want = buf.len().min(max + 1 - out.len());
+        if want == 0 {
+            break;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            out.clear();
+            complete = false;
+            break;
+        }
+        let ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        let mut pfd = libc::pollfd {
+            fd: raw,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut pfd, 1, ms) };
+        if ready < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            out.clear();
+            complete = false;
+            break;
+        }
+        if ready == 0 {
+            out.clear();
+            complete = false;
+            break;
+        }
+        if pfd.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+            out.clear();
+            complete = false;
+            break;
+        }
+        if pfd.revents & libc::POLLIN == 0 {
+            // POLLHUP/POLLHUP-only: no more data is coming.
+            break;
+        }
+        let n = unsafe { libc::read(raw, buf.as_mut_ptr() as *mut libc::c_void, want) };
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted
+                || err.kind() == std::io::ErrorKind::WouldBlock
+            {
+                continue;
+            }
+            out.clear();
+            complete = false;
+            break;
+        }
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n as usize]);
+    }
+    if let Some(restore) = restore_flags {
+        unsafe {
+            libc::fcntl(raw, libc::F_SETFL, restore);
+        }
+    }
+    if !complete || out.len() > max {
+        return Vec::new();
+    }
+    out
+}
+
+/// Clone the descriptor carried by a D-Bus variant and read it on the
+/// blocking pool. A stuck sender is bounded by `FD_READ_TIMEOUT`.
+pub async fn read_fd_async(v: &Value<'_>) -> Vec<u8> {
+    let Value::Fd(fd) = unwrap(v) else {
+        return Vec::new();
+    };
+    let owned: std::os::fd::OwnedFd = match fd
+        .try_to_owned()
+        .ok()
+        .and_then(|owned| std::os::fd::OwnedFd::try_from(owned).ok())
+    {
+        Some(fd) => fd,
+        None => return Vec::new(),
+    };
+    let raw = owned.as_raw_fd();
+    let join = tokio::task::spawn_blocking(move || {
+        // Keep the duplicate alive until the blocking read returns.
+        let _guard = &owned;
+        read_fd_blocking(raw, MAX_FD_BYTES, FD_READ_TIMEOUT)
+    });
+    match tokio::time::timeout(FD_READ_TIMEOUT + Duration::from_millis(250), join).await {
+        Ok(Ok(bytes)) => bytes,
+        _ => Vec::new(),
+    }
+}
+
 pub fn desktop_exists(entry: &str) -> bool {
     let trimmed = entry.trim();
     if trimmed.is_empty() {
@@ -277,4 +409,75 @@ pub fn desktop_exists(entry: &str) -> bool {
     let id = trimmed.strip_suffix(".desktop").unwrap_or(trimmed);
     let name = format!("{id}.desktop");
     desktop_dirs().iter().any(|d| Path::new(d).join(&name).is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Seek, Write};
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    fn make_pipe() -> (OwnedFd, OwnedFd) {
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+    }
+
+    fn write_fd(fd: &OwnedFd, data: &[u8]) {
+        let n = unsafe {
+            libc::write(fd.as_raw_fd(), data.as_ptr() as *const libc::c_void, data.len())
+        };
+        assert_eq!(n as usize, data.len());
+    }
+
+    #[test]
+    fn read_fd_blocking_supports_non_seekable_pipe() {
+        let (r, w) = make_pipe();
+        write_fd(&w, b"pipe-payload");
+        drop(w);
+        let bytes = read_fd_blocking(r.as_raw_fd(), MAX_FD_BYTES, Duration::from_secs(1));
+        assert_eq!(bytes, b"pipe-payload");
+    }
+
+    #[test]
+    fn read_fd_blocking_rejects_oversized_payload() {
+        let (r, w) = make_pipe();
+        write_fd(&w, b"0123456789");
+        drop(w);
+        let bytes = read_fd_blocking(r.as_raw_fd(), 4, Duration::from_secs(1));
+        assert!(bytes.is_empty(), "oversized fd must be rejected, got {bytes:?}");
+    }
+
+    #[test]
+    fn read_fd_blocking_times_out_on_idle_stream() {
+        let (r, w) = make_pipe();
+        // Keep the write end alive: the stream stays open and produces no bytes.
+        let start = Instant::now();
+        let bytes = read_fd_blocking(r.as_raw_fd(), MAX_FD_BYTES, Duration::from_millis(100));
+        assert!(bytes.is_empty());
+        assert!(start.elapsed() < Duration::from_secs(1), "read must be bounded by the timeout");
+        drop(w);
+    }
+
+    #[test]
+    fn read_fd_blocking_rewinds_regular_file() {
+        let path = std::env::temp_dir().join(format!("notihub-wire-fd-{}.bin", std::process::id()));
+        let mut f = std::fs::File::create(&path).unwrap();
+        f.write_all(b"seekable-payload").unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+        reader.seek(std::io::SeekFrom::End(0)).unwrap();
+        let bytes = read_fd_blocking(reader.as_raw_fd(), MAX_FD_BYTES, Duration::from_secs(1));
+        assert_eq!(bytes, b"seekable-payload");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn read_fd_async_reads_variant_descriptor() {
+        let (r, w) = make_pipe();
+        write_fd(&w, b"async-payload");
+        drop(w);
+        let value = Value::Fd(zbus::zvariant::Fd::from(r));
+        let bytes = read_fd_async(&value).await;
+        assert_eq!(bytes, b"async-payload");
+    }
 }

@@ -201,6 +201,7 @@ fn temp_env(root: &Path) -> CtlEnv {
     };
     CtlEnv {
         paths,
+        system_config: root.join("etc/notihubrc"),
         home: root.join("home"),
         lang: Lang::En,
         self_dir: root.join("bin"),

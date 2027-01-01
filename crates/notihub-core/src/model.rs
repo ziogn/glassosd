@@ -281,7 +281,15 @@ impl NotificationModel {
             return;
         }
         self.settings.lock_privacy_default = privacy;
-        if self.screen_locked && !self.displayed.is_empty() {
+        if !self.screen_locked {
+            return;
+        }
+        // Re-evaluate both queues under the new default while locked: Hide rows
+        // close right away and HideContent rows are redacted by the data roles
+        // (the DataChanged below makes the UI pick that up).
+        self.purge_locked_hide(None);
+        self.sync_state_events();
+        if !self.displayed.is_empty() {
             self.events.push(ModelEvent::DataChanged { id: None });
         }
     }
@@ -292,19 +300,62 @@ impl NotificationModel {
         }
         self.screen_locked = locked;
         if locked {
-            let to_close: Vec<u32> = self
-                .displayed
-                .iter()
-                .filter(|n| !n.closing && self.effective_lock_privacy(n) == LockPrivacy::Hide)
-                .map(|n| n.id)
-                .collect();
-            for id in to_close {
-                self.close_id(id, CloseReason::Expired, now_ms);
-            }
+            self.purge_locked_hide(Some(now_ms));
         }
         if !self.displayed.is_empty() {
             self.events.push(ModelEvent::DataChanged { id: None });
         }
+        self.sync_state_events();
+    }
+
+    /// Close or drop every row whose effective lock privacy is Hide while the
+    /// screen is locked, in both the displayed and waiting queues. `now_ms` is
+    /// supplied when the caller has a clock (exit animations can start);
+    /// without one the rows are marked closing with no deadline so the next
+    /// tick removes them.
+    fn purge_locked_hide(&mut self, now_ms: Option<i64>) {
+        if !self.screen_locked {
+            return;
+        }
+        // Drop queued Hide notifications so they can never be promoted.
+        let mut i = 0;
+        while i < self.waiting.len() {
+            let hides = self.effective_lock_privacy(&self.waiting[i]) == LockPrivacy::Hide;
+            if hides {
+                if let Some(n) = self.waiting.remove(i) {
+                    self.events.push(ModelEvent::Closed { id: n.id, reason: CloseReason::Expired });
+                }
+            } else {
+                i += 1;
+            }
+        }
+        let to_close: Vec<u32> = self
+            .displayed
+            .iter()
+            .filter(|n| !n.closing && self.effective_lock_privacy(n) == LockPrivacy::Hide)
+            .map(|n| n.id)
+            .collect();
+        for id in to_close {
+            match now_ms {
+                Some(now) => {
+                    self.close_id(id, CloseReason::Expired, now);
+                }
+                None => self.close_hide_without_clock(id),
+            }
+        }
+    }
+
+    /// Close a displayed Hide row when no model clock is available: emit the
+    /// close immediately and let the next tick remove the fading row.
+    fn close_hide_without_clock(&mut self, id: u32) {
+        let Some(row) = self.row_of(id) else {
+            return;
+        };
+        self.hovered.remove(&id);
+        self.events.push(ModelEvent::Closed { id, reason: CloseReason::Expired });
+        self.displayed[row].closing = true;
+        self.closing_deadlines[row] = None;
+        self.events.push(ModelEvent::DataChanged { id: Some(id) });
     }
 
     pub fn set_inhibited(&mut self, on: bool, now_ms: i64) {
@@ -399,6 +450,11 @@ impl NotificationModel {
             if next.closing {
                 continue;
             }
+            // Never promote a Hide row while the screen is locked.
+            if self.screen_locked && self.effective_lock_privacy(&next) == LockPrivacy::Hide {
+                self.events.push(ModelEvent::Closed { id: next.id, reason: CloseReason::Expired });
+                continue;
+            }
             next.displayed_at = Some(now_ms);
             self.displayed.push(next);
             self.closing_deadlines.push(None);
@@ -413,6 +469,7 @@ impl NotificationModel {
             };
             let n = self.displayed.remove(row);
             self.closing_deadlines.remove(row);
+            self.hovered.remove(&n.id);
             self.waiting.push_front(n);
         }
         self.sync_state_events();
@@ -701,7 +758,7 @@ impl NotificationModel {
     }
 
     pub fn send_reply(&mut self, id: u32, text: &str, now_ms: i64) {
-        if text.is_empty() {
+        if text.is_empty() || !self.is_live(id) {
             return;
         }
         self.events.push(ModelEvent::Replied { id, text: text.to_string() });
@@ -709,6 +766,9 @@ impl NotificationModel {
     }
 
     pub fn invoke_action(&mut self, id: u32, key: &str, now_ms: i64) {
+        if !self.is_live(id) {
+            return;
+        }
         self.events.push(ModelEvent::ActionInvoked { id, key: key.to_string() });
         self.close_id(id, CloseReason::Dismissed, now_ms);
     }
@@ -718,6 +778,9 @@ impl NotificationModel {
     /// here and it is emitted before the action. With `token == None` this is
     /// the same as a plain body activation without window focus.
     pub fn activate(&mut self, id: u32, key: &str, token: Option<&str>, now_ms: i64) {
+        if !self.is_live(id) {
+            return;
+        }
         if let Some(token) = token {
             if !token.is_empty() {
                 self.events.push(ModelEvent::ActivationToken { id, token: token.to_string() });
@@ -796,6 +859,9 @@ impl NotificationModel {
     /// Whether the daemon needs to arm its expiry timer.
     pub fn timer_wanted(&self) -> bool {
         if !self.waiting.is_empty() {
+            return true;
+        }
+        if self.displayed.iter().any(|n| n.closing) {
             return true;
         }
         if self.user_idle {

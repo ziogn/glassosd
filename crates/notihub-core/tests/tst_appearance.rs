@@ -750,7 +750,8 @@ fn themeconfig_style_invalid_values_rejected() {
         assert_eq!(cfg.style_values().len(), 2);
     }
     assert_eq!(cfg.changes().style, 0);
-    assert!(!cfg.style_editable() || cfg.style_editable());
+    assert!(cfg.style_editable());
+    assert_eq!(cfg.style_message(), "");
 }
 
 #[test]
@@ -785,6 +786,72 @@ fn themeconfig_style_missing_and_readonly_theme_file() {
     assert_eq!(fs::read_to_string(&rose_path).unwrap(), original);
     assert_eq!(cfg.style_value("accent"), Some("#123456"));
     set_mode(&rose_path, 0o644);
+}
+
+#[test]
+fn themeconfig_style_rejects_file_in_non_writable_directory() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let d0 = root.join("themes");
+    fs::create_dir_all(&d0).unwrap();
+    let rose_path = d0.join("rose.json");
+    let original = r##"{"accent":"#123456"}"##;
+    write_file(&rose_path, original);
+    // 0644 passes the old readonly-bit check, but the containing directory is
+    // read-only, so the atomic save (temporary file in that directory) cannot
+    // succeed; the theme must be reported as read-only up front.
+    set_mode(&rose_path, 0o644);
+    set_mode(&d0, 0o555);
+    let rc = root.join("notihubrc");
+    write_file(&rc, "[Appearance]\nThemeFile=rose\n");
+    let paths = appearance_paths(root, &[&d0]);
+    let mut cfg = ThemeConfig::with_user_config(rc, paths);
+    assert!(!cfg.style_editable(), "message: {}", cfg.style_message());
+    assert!(cfg.style_message().contains("read-only"), "{}", cfg.style_message());
+    assert_eq!(cfg.style_value("accent"), Some("#123456"));
+    assert!(!cfg.set_style_value("accent", "#abcdef"));
+    assert!(cfg.error().contains("read-only"), "{}", cfg.error());
+    assert_eq!(fs::read_to_string(&rose_path).unwrap(), original);
+    set_mode(&d0, 0o755);
+}
+
+#[test]
+fn themeconfig_themefile_cannot_escape_theme_directories() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let d0 = root.join("themes");
+    write_file(&d0.join("rose.json"), r##"{"accent":"#123456"}"##);
+    let outside = root.join("outside").join("evil.json");
+    write_file(&outside, r##"{"accent":"#654321"}"##);
+    let rc = root.join("notihubrc");
+    for value in [
+        "../outside/evil".to_string(),
+        "../outside/evil.json".to_string(),
+        outside.to_string_lossy().to_string(),
+        "sub/evil".to_string(),
+    ] {
+        write_file(&rc, &format!("[Appearance]\nThemeFile={value}\n"));
+        let mut cfg = ThemeConfig::with_user_config(rc.clone(), appearance_paths(root, &[&d0]));
+        assert_eq!(cfg.current_theme(), value);
+        assert!(!cfg.style_editable(), "{value} must not be editable");
+        assert!(cfg.style_path().is_empty(), "{value}");
+        assert!(!cfg.set_style_value("accent", "#000000"), "{value}");
+        assert!(!cfg.error().is_empty(), "{value}");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), r##"{"accent":"#654321"}"##);
+    }
+
+    // A symlink inside the theme directory that resolves outside is rejected.
+    std::os::unix::fs::symlink(&outside, d0.join("link.json")).unwrap();
+    write_file(&rc, "[Appearance]\nThemeFile=link\n");
+    let cfg = ThemeConfig::with_user_config(rc.clone(), appearance_paths(root, &[&d0]));
+    assert!(!cfg.style_editable(), "symlink must not be editable");
+    assert!(cfg.style_path().is_empty());
+
+    // The absolute path of a real theme inside a search directory still works.
+    write_file(&rc, &format!("[Appearance]\nThemeFile={}\n", d0.join("rose.json").display()));
+    let cfg = ThemeConfig::with_user_config(rc, appearance_paths(root, &[&d0]));
+    assert!(cfg.style_editable(), "message: {}", cfg.style_message());
+    assert_eq!(PathBuf::from(cfg.style_path()), d0.join("rose.json"));
 }
 
 // ---------------------------------------------------------------------------
