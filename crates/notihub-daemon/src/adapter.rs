@@ -263,10 +263,12 @@ fn apply_osd(handle: &DaemonHandle, event: OsdEvent) {
         OsdEvent::Progress { icon, value, max, text, sound } => {
             handle.show_osd("progress", &icon, &text, value, max, sound.as_deref());
         }
-        // dim/accent are not part of the daemon OSD snapshot; the UI shows
-        // the same glyph in its normal colour.
-        OsdEvent::Text { icon, text, sound, .. } => {
-            handle.show_osd("text", &icon, &text, 0, 0, sound.as_deref());
+        OsdEvent::Text { icon, text, dim, accent, sound } => {
+            if icon.starts_with("lock-") {
+                handle.show_lock_osd(&icon, &icon, &text, accent && !dim, sound.as_deref());
+            } else {
+                handle.show_osd("text", &icon, &text, 0, 0, sound.as_deref());
+            }
         }
         OsdEvent::Hide => handle.clear_osd(),
     }
@@ -773,7 +775,42 @@ impl Worker {
                     self.set_error(Some(if msg.is_empty() { "Font update failed".into() } else { msg }));
                 }
             }
+            Command::SetAppSetting { app, field, value } => {
+                match self.handle.set_app_setting(&app, &field, &value) {
+                    Ok(()) => self.set_error(None),
+                    Err(err) => self.set_error(Some(err)),
+                }
+            }
+            Command::AddFontFallback { region, role, family } => {
+                let mut fonts = FontConfig::new(paths::user_fonts_file());
+                if fonts.add_fallback_font(&region, &role, &family) {
+                    self.set_error(None);
+                } else {
+                    self.font_error(&fonts);
+                }
+            }
+            Command::RemoveFontFallback { region, role, index } => {
+                let mut fonts = FontConfig::new(paths::user_fonts_file());
+                if fonts.remove_fallback_font(&region, &role, index) {
+                    self.set_error(None);
+                } else {
+                    self.font_error(&fonts);
+                }
+            }
+            Command::MoveFontFallback { region, role, from, to } => {
+                let mut fonts = FontConfig::new(paths::user_fonts_file());
+                if fonts.move_fallback_font(&region, &role, from, to) {
+                    self.set_error(None);
+                } else {
+                    self.font_error(&fonts);
+                }
+            }
         }
+    }
+
+    fn font_error(&mut self, fonts: &FontConfig) {
+        let msg = fonts.error_message().trim().to_string();
+        self.set_error(Some(if msg.is_empty() { "Font update failed".into() } else { msg }));
     }
 
     fn activate_button(&mut self, id: &str) {
@@ -960,4 +997,3 @@ pub fn run_notihub(ui_allowed: bool) -> i32 {
     daemon.shutdown();
     0
 }
-

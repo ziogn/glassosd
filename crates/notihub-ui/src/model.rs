@@ -141,6 +141,9 @@ pub struct UiOsd {
     pub value: i32,
     pub max: i32,
     pub percent: Option<i32>,
+    /// Lock-key OSD state: `Some(true)` = On, `Some(false)` = Off.
+    #[serde(default)]
+    pub lock_on: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -298,4 +301,12 @@ pub enum Command {
     /// `field` is one of `shared`, `main`, `size`, `weight`, `spacing`;
     /// `role` is `title` or `body` (ignored for `shared`).
     SetFont { region: String, role: String, field: String, value: String },
+    /// Append a fallback family to the region/role font list.
+    AddFontFallback { region: String, role: String, family: String },
+    /// Remove the fallback at `index` from the region/role font list.
+    RemoveFontFallback { region: String, role: String, index: i32 },
+    /// Move the fallback at `from` to `to` in the region/role font list.
+    MoveFontFallback { region: String, role: String, from: i32, to: i32 },
+    /// Edit one per-application setting through `notihub_core::apps::AppSettings`.
+    SetAppSetting { app: String, field: String, value: String },
 }

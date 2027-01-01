@@ -78,6 +78,9 @@ pub struct LocalState {
     pub config_category: usize,
     pub config_drafts: BTreeMap<(String, String), String>,
     pub config_dirty: BTreeSet<(String, String)>,
+    /// Per-field validation errors keyed by (section, key); "__font__" and
+    /// "__app__" carry font and per-app field errors.
+    pub config_inline_errors: BTreeMap<(String, String), String>,
     pub config_error: Option<String>,
     pub config_notice: Option<String>,
     pub pending_save: bool,
@@ -87,11 +90,28 @@ pub struct LocalState {
     pub reply_drafts: BTreeMap<u32, String>,
     pub focus_reply: bool,
     pub apps: Option<Vec<AppEntryInfo>>,
+    pub apps_refreshing: bool,
+    pub apps_status: Option<String>,
+    pub apps_refresh_seq: u64,
+    pub app_detail: Option<String>,
+    /// Font configuration page region tab: "panel" or "popup".
+    pub font_region: String,
+    pub font_picker: Option<FontPickerState>,
+    pub font_alert_dismissed: bool,
     pub osd_seq: Option<u64>,
     pub osd_started: Option<Instant>,
     pub osd_cleared: Option<u64>,
     pub tick: u64,
     pub card_hover: BTreeSet<u32>,
+}
+
+/// Open font-picker overlay state (`kind` = "main" or "fallback").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontPickerState {
+    pub region: String,
+    pub role: String,
+    pub kind: String,
+    pub search: String,
 }
 
 impl Default for LocalState {
@@ -105,6 +125,7 @@ impl Default for LocalState {
             config_category: 0,
             config_drafts: BTreeMap::new(),
             config_dirty: BTreeSet::new(),
+            config_inline_errors: BTreeMap::new(),
             config_error: None,
             config_notice: None,
             pending_save: false,
@@ -114,6 +135,13 @@ impl Default for LocalState {
             reply_drafts: BTreeMap::new(),
             focus_reply: false,
             apps: None,
+            apps_refreshing: false,
+            apps_status: None,
+            apps_refresh_seq: 0,
+            app_detail: None,
+            font_region: "panel".into(),
+            font_picker: None,
+            font_alert_dismissed: false,
             osd_seq: None,
             osd_started: None,
             osd_cleared: None,
@@ -177,6 +205,18 @@ pub enum Message {
     StyleSave { key: String, value: String },
     FontSave { region: String, role: String, field: String, value: String },
     AppEdit { app: String, field: String, value: String },
+    FontRegion(String),
+    FontPickerOpen { region: String, role: String, kind: String },
+    FontPickerClose,
+    FontPickerSearch(String),
+    FontPick(String),
+    FontFallbackRemove { region: String, role: String, index: i32 },
+    FontFallbackMove { region: String, role: String, from: i32, to: i32 },
+    FontAlertDismiss,
+    AppsRefresh,
+    AppsLoaded(u64, Vec<AppEntryInfo>),
+    AppDetail(Option<String>),
+    OpenCentre,
     Noop,
 }
 
@@ -227,9 +267,23 @@ impl AppState {
             if start == "config" || start.starts_with("config:") {
                 local.config_open = true;
                 if let Some(rest) = start.strip_prefix("config:") {
-                    local.config_category = rest.trim().parse::<usize>().unwrap_or(0).min(6);
+                    // The prototype has eight categories with the font page at
+                    // index 6 and the application page at index 7. Legacy
+                    // numeric starts 0..5 stay unchanged; legacy `config:6`
+                    // opened the application page, so it maps to 7.
+                    let raw = rest.trim();
+                    local.config_category = if raw.eq_ignore_ascii_case("font") || raw.eq_ignore_ascii_case("fonts") {
+                        6
+                    } else if raw.eq_ignore_ascii_case("apps") {
+                        7
+                    } else {
+                        match raw.parse::<usize>().unwrap_or(0).min(7) {
+                            6 => 7,
+                            n => n,
+                        }
+                    };
                 }
-                if local.config_category == 6 {
+                if local.config_category == 7 {
                     local.apps = Some(backend.apps());
                 }
             }
@@ -277,7 +331,152 @@ impl AppState {
 
     pub fn popup_more_text(&self, count: usize) -> Option<String> {
         if count == 0 { return None; }
-        Some(self.i18n.tf("N more", &[&count.to_string()]))
+        if let Some(v) = style::cfg(&self.snapshot, "Notifications", "IndicateHidden") {
+            if !style::parse_bool(v, true) { return None; }
+        }
+        Some(self.popup_more_action_text(count))
+    }
+
+    /// Prototype popup "more" affordance: "N more waiting · Clear all".
+    pub fn popup_more_action_text(&self, count: usize) -> String {
+        self.i18n.pick(
+            &format!("{count} more waiting · Clear all"),
+            &format!("还有 {count} 条等待 · 清除全部"),
+        )
+    }
+
+    /// Whether the font picker overlay is open for the given region/role/kind.
+    pub fn font_picker_open(&self, region: &str, role: &str, kind: &str) -> bool {
+        self.local.font_picker.as_ref().map(|p| p.region == region && p.role == role && p.kind == kind).unwrap_or(false)
+    }
+
+    /// Inline validation error for a configuration field.
+    pub fn config_inline_error(&self, section: &str, key: &str) -> Option<&str> {
+        self.local
+            .config_inline_errors
+            .get(&(section.to_string(), key.to_string()))
+            .map(String::as_str)
+    }
+
+    /// Inline validation error for a font field (key = region.role.field).
+    pub fn font_inline_error(&self, region: &str, role: &str, field: &str) -> Option<&str> {
+        let key = format!("{region}.{role}.{field}");
+        self.local
+            .config_inline_errors
+            .get(&("__font__".to_string(), key))
+            .map(String::as_str)
+    }
+
+    /// Inline validation error for an application detail field.
+    pub fn app_inline_error(&self, app: &str, field: &str) -> Option<&str> {
+        let key = format!("{app}.{field}");
+        self.local
+            .config_inline_errors
+            .get(&("__app__".to_string(), key))
+            .map(String::as_str)
+    }
+
+    fn set_inline_error(&mut self, section: &str, key: &str, message: Option<String>) {
+        if let Some(message) = message {
+            self.local.config_inline_errors.insert((section.to_string(), key.to_string()), message);
+        } else {
+            self.local.config_inline_errors.remove(&(section.to_string(), key.to_string()));
+        }
+    }
+
+    /// Dependent fields that the prototype disables: `AppProgress` requires
+    /// `JobProgress`.
+    pub fn config_field_disabled(&self, section: &str, key: &str) -> bool {
+        if key == "AppProgress" {
+            let job = style::parse_bool(&self.draft_or("Notifications", "JobProgress"), true);
+            if !job {
+                return true;
+            }
+        }
+        let _ = section;
+        false
+    }
+
+    /// Per-app setting value, mirroring `notihub_core::apps::AppSettings::value`.
+    pub fn app_setting_value(&self, app: &str, field: &str) -> String {
+        let group = format!("Rule app-{app}");
+        let bool_at = |section: &str, key: &str, default: bool| {
+            style::parse_bool(style::cfg(&self.snapshot, section, key).unwrap_or(""), default)
+        };
+        let int_at = |section: &str, key: &str, default: i64| -> i64 {
+            style::cfg(&self.snapshot, section, key)
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .unwrap_or(default)
+        };
+        let default_int = |key: &str, fallback: i64| -> i64 {
+            notihub_core::notifyconfig::default_value_for(key)
+                .and_then(|v| v.as_int())
+                .unwrap_or(fallback)
+        };
+        match field {
+            "Enabled" => (!bool_at(&group, "skip_display", false)).to_string(),
+            "Ignored" => bool_at(&group, "history_ignore", false).to_string(),
+            "AlwaysCollapsed" => bool_at(&group, "always_collapsed", false).to_string(),
+            "Timeout" => int_at(&group, "timeout", default_int("Timeout", 6000)).to_string(),
+            "TimeoutLow" | "TimeoutCritical" => {
+                let urgency_group = if field == "TimeoutLow" {
+                    format!("{group} low")
+                } else {
+                    format!("{group} critical")
+                };
+                if style::cfg(&self.snapshot, &urgency_group, "timeout").is_some() {
+                    int_at(&urgency_group, "timeout", 0).to_string()
+                } else if style::cfg(&self.snapshot, &group, "timeout").is_some() {
+                    int_at(&group, "timeout", 0).to_string()
+                } else {
+                    let fallback = if field == "TimeoutLow" { 4000 } else { 0 };
+                    default_int(field, fallback).to_string()
+                }
+            }
+            "SnoozeMinutes" => {
+                let default = default_int("SnoozeMinutes", 10);
+                let snooze = style::cfg(&self.snapshot, &group, "snooze")
+                    .and_then(|v| v.trim().parse::<i64>().ok())
+                    .unwrap_or(-1);
+                if snooze < 0 { default } else { snooze }.to_string()
+            }
+            _ => String::new(),
+        }
+    }
+
+    pub fn app_setting_bool(&self, app: &str, field: &str) -> bool {
+        self.app_setting_value(app, field) == "true"
+    }
+
+    /// Configured main family for a region/role, mirroring core's shared rule.
+    pub fn font_main(&self, region: &str, role: &str) -> String {
+        let settings = self.style.region_settings(region);
+        let is_title = role == "title";
+        let effective = if settings.shared || is_title { FontRole::Title } else { FontRole::Body };
+        settings.main(effective).to_string()
+    }
+
+    pub fn font_shared(&self, region: &str) -> bool {
+        self.style.region_settings(region).shared
+    }
+
+    /// Configured fallback families for a region/role, mirroring core's rule
+    /// (shared mode reads the title list).
+    pub fn font_fallbacks(&self, region: &str, role: &str) -> Vec<String> {
+        let settings = self.style.region_settings(region);
+        let effective = if settings.shared || role == "title" { FontRole::Title } else { FontRole::Body };
+        settings.fallbacks(effective).to_vec()
+    }
+
+    /// History record count shown on the application list row.
+    pub fn app_record_count(&self, app: &str) -> i32 {
+        self.snapshot
+            .history
+            .rows
+            .iter()
+            .filter(|row| !row.header && row.app_name == app)
+            .map(|row| row.count.max(1))
+            .sum()
     }
 
     // -- config value helpers ----------------------------------------------
@@ -412,6 +611,12 @@ impl AppState {
                 self.local.config_notice = None;
                 self.local.config_drafts.clear();
                 self.local.config_dirty.clear();
+                self.local.config_inline_errors.clear();
+                self.local.font_picker = None;
+                self.local.app_detail = None;
+                self.local.apps_refreshing = false;
+                self.local.apps_status = None;
+                self.local.font_alert_dismissed = false;
                 self.local.pending_save = false;
                 if self.local.centre_hover {
                     self.local.centre_hover = false;
@@ -480,8 +685,14 @@ impl AppState {
             }
         }
         // Application list is loaded lazily when the page is shown.
-        if self.local.config_open && self.local.config_category == 6 && self.local.apps.is_none() {
+        if self.local.config_open
+            && self.local.config_category == 7
+            && self.local.apps.is_none()
+            && !self.local.apps_refreshing
+        {
             self.local.apps = Some(self.backend.apps());
+            self.local.apps_refreshing = false;
+            self.local.apps_status = None;
         }
     }
 
@@ -615,6 +826,12 @@ impl AppState {
         self.local.config_notice = None;
         self.local.config_drafts.clear();
         self.local.config_dirty.clear();
+        self.local.config_inline_errors.clear();
+        self.local.font_picker = None;
+        self.local.app_detail = None;
+        self.local.apps_refreshing = false;
+        self.local.apps_status = None;
+        self.local.font_alert_dismissed = false;
         self.local.pending_save = false;
         Task::none()
     }
@@ -633,16 +850,155 @@ impl AppState {
             Ok(normalized) => {
                 self.local.config_error = None;
                 self.local.config_notice = None;
+                self.set_inline_error(section_name, key, None);
                 self.local.config_dirty.insert((section_name.to_string(), key.to_string()));
                 self.local.config_drafts.insert((section_name.to_string(), key.to_string()), normalized.clone());
                 self.local.pending_save = true;
                 self.backend.send(Command::EditConfig { section: section_name.to_string(), key: key.to_string(), value: normalized });
             }
             Err(message) => {
-                self.local.config_error = Some(self.i18n.maybe(&message));
+                let localized = self.i18n.maybe(&message);
+                self.set_inline_error(section_name, key, Some(localized));
+                self.local.config_error = None;
                 self.local.config_notice = None;
             }
         }
+    }
+
+    fn save_font_value(&mut self, region: String, role: String, field: String, value: &str) {
+        let key = format!("{region}.{role}.{field}");
+        match style::normalize_font_value(&field, value) {
+            Ok(normalized) => {
+                self.local.config_error = None;
+                self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
+                self.set_inline_error("__font__", &key, None);
+                self.local.config_dirty.insert(("__font__".into(), key.clone()));
+                self.local.config_drafts.insert(("__font__".into(), key.clone()), normalized.clone());
+                self.backend.send(Command::SetFont { region, role, field, value: normalized });
+            }
+            Err(message) => {
+                let localized = self.i18n.maybe(&message);
+                self.set_inline_error("__font__", &key, Some(localized));
+                self.local.config_error = None;
+                self.local.config_notice = None;
+            }
+        }
+    }
+
+    fn pick_font(&mut self, family: &str) {
+        let Some(picker) = self.local.font_picker.clone() else { return };
+        let family = family.trim().to_string();
+        let region = picker.region;
+        let role = if self.font_shared(&region) { "title".to_string() } else { picker.role.clone() };
+        if picker.kind == "main" {
+            // Empty family means "System default" and is always allowed.
+            if !family.is_empty() && !self.style.font_available(&family) {
+                return;
+            }
+            self.local.font_picker = None;
+            self.save_font_value(region.clone(), role.clone(), "main".into(), &family);
+            if !family.is_empty() {
+                let fallbacks = self.font_fallbacks(&region, &role);
+                if let Some(index) = fallbacks.iter().position(|f| f == &family) {
+                    self.backend.send(Command::RemoveFontFallback { region, role, index: index as i32 });
+                }
+            }
+        } else {
+            if family.is_empty() || !self.style.font_available(&family) {
+                return;
+            }
+            if family == self.font_main(&region, &role) {
+                return;
+            }
+            let fallbacks = self.font_fallbacks(&region, &role);
+            if fallbacks.iter().any(|f| f == &family) {
+                return;
+            }
+            self.local.font_picker = None;
+            self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
+            self.backend.send(Command::AddFontFallback { region, role, family });
+        }
+    }
+
+    fn save_app_setting(&mut self, app: &str, field: &str, value: &str) {
+        let app_key = format!("{app}.{field}");
+        if !self.snapshot.config.writable {
+            let message = self.i18n.pick(
+                "Configuration is read-only; changes cannot be saved.",
+                "配置为只读，无法保存更改。",
+            );
+            self.set_inline_error("__app__", &app_key, Some(message));
+            self.local.config_notice = None;
+            return;
+        }
+        let trimmed = value.trim();
+        let normalized = match field {
+            "Enabled" | "Ignored" | "AlwaysCollapsed" => match trimmed.to_ascii_lowercase().as_str() {
+                "true" | "1" | "on" | "yes" => Some("true".to_string()),
+                "false" | "0" | "off" | "no" => Some("false".to_string()),
+                _ => None,
+            },
+            "Timeout" | "TimeoutLow" | "TimeoutCritical" | "SnoozeMinutes" => {
+                if trimmed.is_empty() {
+                    let group = format!("Rule app-{app}");
+                    let (section, key) = match field {
+                        "TimeoutLow" => (format!("{group} low"), "timeout".to_string()),
+                        "TimeoutCritical" => (format!("{group} critical"), "timeout".to_string()),
+                        "SnoozeMinutes" => (group, "snooze".to_string()),
+                        _ => (group, "timeout".to_string()),
+                    };
+                    self.set_inline_error("__app__", &app_key, None);
+                    self.local.config_error = None;
+                    self.local.config_notice = None;
+                    self.local.pending_save = true;
+                    self.backend.send(Command::DeleteConfigKey { section, key });
+                    return;
+                }
+                let parsed = trimmed.parse::<i64>().ok();
+                let (low, high) = if field == "SnoozeMinutes" { (0, 1440) } else { (0, 600_000) };
+                match parsed {
+                    Some(n) if (low..=high).contains(&n) => Some(n.to_string()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some(normalized) = normalized else {
+            let message = match field {
+                "Enabled" | "Ignored" | "AlwaysCollapsed" => {
+                    self.i18n.pick("Value must be true or false.", "值必须为 true 或 false。")
+                }
+                "SnoozeMinutes" => self.i18n.pick(
+                    "Snooze minutes must be a whole number between 0 and 1440.",
+                    "稍后提醒间隔必须为 0–1440 的整数。",
+                ),
+                _ => self.i18n.pick(
+                    "Timeout must be a whole number between 0 and 600000 ms.",
+                    "超时时间必须为 0–600000 毫秒的整数。",
+                ),
+            };
+            self.set_inline_error("__app__", &app_key, Some(message));
+            self.local.config_notice = None;
+            return;
+        };
+        if field == "Enabled" && normalized == "true" && self.app_setting_bool(app, "Ignored") {
+            let message = self.i18n.pick(
+                "Held off while this app is ignored. Turn off Ignore before enabling popups.",
+                "已忽略此应用：请先关闭「忽略此应用」，再启用通知。",
+            );
+            self.set_inline_error("__app__", &app_key, Some(message));
+            self.local.config_notice = None;
+            return;
+        }
+        self.set_inline_error("__app__", &app_key, None);
+        self.local.config_error = None;
+        self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
+        self.local.pending_save = true;
+        self.backend.send(Command::SetAppSetting {
+            app: app.to_string(),
+            field: field.to_string(),
+            value: normalized,
+        });
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -790,23 +1146,31 @@ impl AppState {
             }
             Message::ConfigOpen { app } => {
                 let app_settings = app.is_some();
-                if let Some(app) = app {
-                    self.backend.send(Command::HistoryGroup(app));
+                self.local.config_inline_errors.clear();
+                self.local.font_picker = None;
+                self.local.font_alert_dismissed = false;
+                self.local.apps_refreshing = false;
+                self.local.apps_status = None;
+                if let Some(app_ref) = &app {
+                    self.backend.send(Command::HistoryGroup(app_ref.clone()));
                 }
                 self.backend.send(Command::OpenHistory);
                 self.local.config_open = true;
-                self.local.config_category = if app_settings { 6 } else { 0 };
+                self.local.config_category = if app_settings { 7 } else { 0 };
+                self.local.app_detail = if app_settings { app } else { None };
                 self.local.config_error = None;
                 self.local.config_notice = None;
-                if self.local.config_category == 6 {
+                if self.local.config_category == 7 {
                     self.local.apps = Some(self.backend.apps());
                 }
                 return Task::done(Message::Tick);
             }
             Message::ConfigClose => return self.on_config_close(),
             Message::ConfigCategory(index) => {
-                self.local.config_category = index.min(6);
-                if self.local.config_category == 6 {
+                self.local.config_category = index.min(7);
+                self.local.font_picker = None;
+                self.local.app_detail = None;
+                if self.local.config_category == 7 {
                     self.local.apps = Some(self.backend.apps());
                 }
             }
@@ -820,6 +1184,7 @@ impl AppState {
             Message::ConfigDelete { section, key } => {
                 self.local.config_error = None;
                 self.local.config_notice = None;
+                self.set_inline_error(&section, &key, None);
                 self.local.config_dirty.remove(&(section.clone(), key.clone()));
                 self.local.config_drafts.remove(&(section.clone(), key.clone()));
                 self.local.pending_save = true;
@@ -828,6 +1193,7 @@ impl AppState {
             Message::ConfigReload => {
                 self.local.config_error = None;
                 self.local.config_notice = None;
+                self.local.config_inline_errors.clear();
                 self.local.pending_save = false;
                 self.local.config_dirty.clear();
                 self.local.config_drafts.clear();
@@ -858,17 +1224,78 @@ impl AppState {
                     self.local.config_error = None;
                     self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
                     let key = format!("{region}.{role}.{field}");
+                    self.set_inline_error("__font__", &key, None);
                     self.local.config_dirty.insert(("__font__".into(), key.clone()));
                     self.local.config_drafts.insert(("__font__".into(), key.clone()), normalized.clone());
                     self.backend.send(Command::SetFont { region, role, field, value: normalized });
                 }
                 Err(message) => {
-                    self.local.config_error = Some(self.i18n.maybe(&message));
+                    let key = format!("{region}.{role}.{field}");
+                    let localized = self.i18n.maybe(&message);
+                    self.set_inline_error("__font__", &key, Some(localized));
+                    self.local.config_error = None;
                     self.local.config_notice = None;
                 }
             },
             Message::AppEdit { app, field, value } => {
-                self.save_config(&format!("Rule app-{app}"), &field, &value);
+                self.save_app_setting(&app, &field, &value);
+            }
+            Message::FontRegion(region) => {
+                self.local.font_region = if region == "popup" { "popup".into() } else { "panel".into() };
+                self.local.font_picker = None;
+            }
+            Message::FontPickerOpen { region, role, kind } => {
+                self.local.font_picker = Some(FontPickerState { region, role, kind, search: String::new() });
+            }
+            Message::FontPickerClose => {
+                self.local.font_picker = None;
+            }
+            Message::FontPickerSearch(search) => {
+                if let Some(picker) = self.local.font_picker.as_mut() {
+                    picker.search = search;
+                }
+            }
+            Message::FontPick(family) => self.pick_font(&family),
+            Message::FontFallbackRemove { region, role, index } => {
+                self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
+                self.backend.send(Command::RemoveFontFallback { region, role, index });
+            }
+            Message::FontFallbackMove { region, role, from, to } => {
+                self.backend.send(Command::MoveFontFallback { region, role, from, to });
+            }
+            Message::FontAlertDismiss => {
+                self.local.font_alert_dismissed = true;
+            }
+            Message::AppsRefresh => {
+                self.local.apps_refresh_seq = self.local.apps_refresh_seq.wrapping_add(1);
+                let seq = self.local.apps_refresh_seq;
+                self.local.apps_refreshing = true;
+                self.local.apps_status = Some(self.i18n.pick(
+                    "Refreshing application list… old results will not overwrite new ones.",
+                    "正在刷新应用列表…旧结果不会覆盖新结果。",
+                ));
+                let backend = self.backend.clone();
+                return Task::perform(
+                    async move {
+                        let mut entries = backend.apps();
+                        entries.extend(backend.services());
+                        (seq, entries)
+                    },
+                    |(seq, entries)| Message::AppsLoaded(seq, entries),
+                );
+            }
+            Message::AppsLoaded(seq, entries) => {
+                if seq == self.local.apps_refresh_seq {
+                    self.local.apps = Some(entries);
+                    self.local.apps_refreshing = false;
+                    self.local.apps_status = None;
+                }
+            }
+            Message::AppDetail(app) => {
+                self.local.app_detail = app;
+            }
+            Message::OpenCentre => {
+                self.backend.send(Command::OpenHistory);
             }
             Message::Noop => {}
             // Generated layer-shell / window messages that reach update are
@@ -1216,7 +1643,8 @@ mod tests {
         let _ = app.update(Message::ConfigOpen { app: Some("org.kde.foo".into()) });
 
         assert!(app.local.config_open);
-        assert_eq!(app.local.config_category, 6);
+        assert_eq!(app.local.config_category, 7);
+        assert_eq!(app.local.app_detail.as_deref(), Some("org.kde.foo"));
         assert_eq!(app.local.apps.as_ref().map(Vec::len), Some(0));
         assert_eq!(
             backend.commands(),
@@ -1339,5 +1767,181 @@ mod tests {
         assert!(!font_setting_matches(&style, "desktop.body.size", "15"));
         assert!(!font_setting_matches(&style, "popup.body", "15"));
         assert!(!font_setting_matches(&style, "popup.body.size.extra", "15"));
+    }
+
+    #[test]
+    fn apps_refresh_keeps_old_list_and_ignores_stale_results() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::ConfigOpen { app: None });
+        let _ = app.update(Message::ConfigCategory(7));
+        assert_eq!(app.local.apps.as_ref().map(Vec::len), Some(0));
+
+        let _ = app.update(Message::AppsRefresh);
+        assert!(app.local.apps_refreshing);
+        assert_eq!(app.local.apps_refresh_seq, 1);
+        assert!(app.local.apps.is_some());
+        assert!(app.local.apps_status.is_some());
+
+        let stale = AppEntryInfo {
+            kind: "app".into(),
+            name: "Stale".into(),
+            id: "stale.app".into(),
+            ..Default::default()
+        };
+        let _ = app.update(Message::AppsLoaded(0, vec![stale]));
+        assert!(app.local.apps_refreshing);
+        assert_eq!(app.local.apps.as_ref().map(Vec::len), Some(0));
+
+        let fresh = AppEntryInfo {
+            kind: "app".into(),
+            name: "Fresh".into(),
+            id: "fresh.app".into(),
+            ..Default::default()
+        };
+        let _ = app.update(Message::AppsLoaded(1, vec![fresh]));
+        assert!(!app.local.apps_refreshing);
+        assert_eq!(app.local.apps_status, None);
+        assert_eq!(
+            app.local.apps.as_ref().map(|a| a[0].id.as_str()),
+            Some("fresh.app")
+        );
+    }
+
+    #[test]
+    fn app_settings_validate_map_and_link_ignore_to_enabled() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let app_id = "org.kde.foo";
+
+        assert_eq!(app.app_setting_value(app_id, "Enabled"), "true");
+        assert_eq!(app.app_setting_value(app_id, "Ignored"), "false");
+        assert_eq!(app.app_setting_value(app_id, "Timeout"), "6000");
+        assert_eq!(app.app_setting_value(app_id, "TimeoutLow"), "4000");
+        assert_eq!(app.app_setting_value(app_id, "TimeoutCritical"), "0");
+        assert_eq!(app.app_setting_value(app_id, "SnoozeMinutes"), "10");
+
+        let _ = app.update(Message::AppEdit {
+            app: app_id.into(),
+            field: "TimeoutLow".into(),
+            value: " 2500 ".into(),
+        });
+        assert_eq!(
+            backend.commands().last(),
+            Some(&Command::SetAppSetting {
+                app: app_id.into(),
+                field: "TimeoutLow".into(),
+                value: "2500".into(),
+            })
+        );
+        assert!(app.app_inline_error(app_id, "TimeoutLow").is_none());
+
+        let _ = app.update(Message::AppEdit {
+            app: app_id.into(),
+            field: "TimeoutCritical".into(),
+            value: "".into(),
+        });
+        assert_eq!(
+            backend.commands().last(),
+            Some(&Command::DeleteConfigKey {
+                section: format!("Rule app-{app_id} critical"),
+                key: "timeout".into(),
+            })
+        );
+
+        let _ = app.update(Message::AppEdit {
+            app: app_id.into(),
+            field: "SnoozeMinutes".into(),
+            value: "1441".into(),
+        });
+        assert!(app.app_inline_error(app_id, "SnoozeMinutes").is_some());
+
+        backend.edit_snapshot(|snapshot| {
+            snapshot
+                .config
+                .values
+                .entry(format!("Rule app-{app_id}"))
+                .or_default()
+                .insert("history_ignore".into(), "true".into());
+        });
+        let _ = app.update(Message::Tick);
+        assert!(app.app_setting_bool(app_id, "Ignored"));
+        let before = backend.commands().len();
+        let _ = app.update(Message::AppEdit {
+            app: app_id.into(),
+            field: "Enabled".into(),
+            value: "true".into(),
+        });
+        assert_eq!(backend.commands().len(), before);
+        assert!(app
+            .app_inline_error(app_id, "Enabled")
+            .unwrap_or("")
+            .contains("ignored"));
+    }
+
+    #[test]
+    fn font_picker_adds_fallback_and_switches_main_font() {
+        let backend = TestBackend::new(base_snapshot(true));
+        backend.edit_overrides(|overrides| {
+            overrides.installed_fonts = Some(vec!["Main Installed".into(), "Fallback B".into()]);
+            overrides.system_font = Some("System Sans".into());
+            overrides.font_popup = Some(FontRegionSettings {
+                shared: false,
+                title_main: "Main Installed".into(),
+                title_fallbacks: Vec::new(),
+                body_main: "Main Installed".into(),
+                body_fallbacks: Vec::new(),
+                ..FontRegionSettings::default()
+            });
+        });
+        let mut app = app_for(&backend);
+
+        let _ = app.update(Message::FontPickerOpen {
+            region: "popup".into(),
+            role: "body".into(),
+            kind: "fallback".into(),
+        });
+        assert!(app.local.font_picker.is_some());
+        let _ = app.update(Message::FontPick("Fallback B".into()));
+        assert!(app.local.font_picker.is_none());
+        assert!(backend.commands().contains(&Command::AddFontFallback {
+            region: "popup".into(),
+            role: "body".into(),
+            family: "Fallback B".into(),
+        }));
+
+        let _ = app.update(Message::FontPickerOpen {
+            region: "popup".into(),
+            role: "body".into(),
+            kind: "main".into(),
+        });
+        let _ = app.update(Message::FontPick(String::new()));
+        assert!(backend.commands().contains(&Command::SetFont {
+            region: "popup".into(),
+            role: "body".into(),
+            field: "main".into(),
+            value: String::new(),
+        }));
+    }
+
+    #[test]
+    fn popup_more_text_respects_indicate_hidden() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        assert_eq!(app.popup_more_text(0), None);
+        assert_eq!(
+            app.popup_more_text(3).as_deref(),
+            Some("3 more waiting · Clear all")
+        );
+        backend.edit_snapshot(|snapshot| {
+            snapshot
+                .config
+                .values
+                .get_mut("Notifications")
+                .unwrap()
+                .insert("IndicateHidden".into(), "false".into());
+        });
+        let _ = app.update(Message::Tick);
+        assert_eq!(app.popup_more_text(3), None);
     }
 }

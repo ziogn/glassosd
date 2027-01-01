@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use notihub_core::history::{format_iso_datetime, HistoryEntry, HistoryImage};
+use notihub_core::apps::AppSettings;
 use notihub_core::i18n;
 use notihub_core::model::ModelEvent;
 use notihub_core::notifyconfig::{self, Kind as SettingKind, Value as SettingValue};
@@ -935,6 +936,7 @@ impl Shared {
             value,
             max,
             percent,
+            lock_on: None,
         });
         st.osd_deadline_ms = Some(now + OSD_DWELL_MS);
         self.send_event(UiEvent::OsdChanged);
@@ -1661,6 +1663,44 @@ impl DaemonHandle {
     /// Hide the OSD immediately.
     pub fn clear_osd(&self) {
         self.shared.mutate(|s, st, _o, _snd| s.hide_osd_locked(st));
+    }
+
+    /// Show a lock-key OSD with its On/Off state (`kind` = lock-caps/lock-num/lock-fn).
+    pub fn show_lock_osd(&self, kind: &str, icon: &str, text: &str, on: bool, sound: Option<&str>) -> u64 {
+        let mut seq = 0;
+        self.shared.mutate(|s, st, _o, sounds| {
+            seq = s.show_osd_locked(st, sounds, kind, icon, text, 0, 0, sound);
+            if let Some(osd) = st.osd.as_mut() {
+                osd.lock_on = Some(on);
+            }
+        });
+        seq
+    }
+
+    /// Write one per-application setting through the core app-settings API
+    /// (coupled skip_display/history_ignore rules, urgency groups, validation).
+    pub fn set_app_setting(&self, app: &str, field: &str, value: &str) -> Result<(), String> {
+        let parsed = parse_setting_value(field, value)?;
+        let mut failure: Option<String> = None;
+        self.shared.mutate(|s, st, _o, _snd| {
+            let mut settings = AppSettings::with_config(st.config.clone());
+            if settings.set_app_value(app, field, parsed) {
+                st.config = settings.config().clone();
+                st.apply_config(now_ms());
+                s.send_event(UiEvent::ConfigReloaded { revision: st.config_revision });
+            } else {
+                let message = settings.error();
+                failure = Some(if message.trim().is_empty() {
+                    format!("Could not save {field} for {app}")
+                } else {
+                    message.to_string()
+                });
+            }
+        });
+        match failure {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     pub fn hide_osd(&self) {

@@ -1528,6 +1528,11 @@ fn theme_title_from_file(path: &Path) -> Option<String> {
     None
 }
 
+/// Public wrapper around the theme directory scan, used by the UI's theme list.
+pub fn list_theme_entries(paths: &ThemePaths, current: &str) -> Vec<ThemeEntry> {
+    scan_theme_entries(paths, current)
+}
+
 fn scan_theme_entries(paths: &ThemePaths, current: &str) -> Vec<ThemeEntry> {
     let mut out = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();

@@ -397,6 +397,9 @@ pub fn vspace<'a, M: 'a>(h: f32) -> Element<'a, M> {
 #[derive(Debug, Clone)]
 pub struct PopupCard {
     pub primary: UiNotification,
+    /// Notifications merged into this card (newest first), used by the chat
+    /// stack layout to render individual messages.
+    pub items: Vec<UiNotification>,
     pub ids: Vec<u32>,
     pub count: u32,
     pub closing: bool,
@@ -426,6 +429,7 @@ pub fn popup_cards(notifications: &[UiNotification], limit: usize) -> (Vec<Popup
         };
         if let Some(card) = groups.iter_mut().find(|c| card_key(&c.primary) == key) {
             card.ids.push(n.id);
+            card.items.push(n.clone());
             card.count = card.count.max(n.group_count).max(card.ids.len() as u32);
             if newer(n, &card.primary) {
                 card.primary = n.clone();
@@ -434,6 +438,7 @@ pub fn popup_cards(notifications: &[UiNotification], limit: usize) -> (Vec<Popup
         } else {
             groups.push(PopupCard {
                 primary: n.clone(),
+                items: vec![n.clone()],
                 ids: vec![n.id],
                 count: n.group_count.max(1),
                 closing: n.closing,
