@@ -1,0 +1,24 @@
+[workspace]
+members = ["crates/notihub-core", "crates/notihub-daemon", "crates/notihub-cli", "crates/notihub-ui", "crates/notihub-system", "crates/notihub-extras"]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/ziogn/notiHub"
+homepage = "https://github.com/ziogn/notiHub"
+rust-version = "1.88"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+panic = "unwind"
+
+[patch.crates-io]
+# iced_layershell 0.19.1 depends on iced_exdevtools 0.19.1, whose keymap
+# match misses the non_exhaustive NativeKeyCode::Unknown variant in winit
+# 0.31.0-beta.5. The patch adds the wildcard arm; see docs/notihub/rust-selection.md.
+iced_exdevtools = { path = "vendor/iced_exdevtools" }

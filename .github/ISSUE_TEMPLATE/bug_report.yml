@@ -6,9 +6,9 @@ body:
     attributes:
       value: |
         Before filing: if notifications from **one particular app** never
-        arrive, check the [portal problem](https://github.com/ziogn/glassosd#sandboxed-apps)
+        arrive, check the [portal problem](https://github.com/ziogn/notiHub/blob/main/docs/portal-routing.md)
         first. It accounts for most "app X is ignored" reports and is not a
-        glassosd bug.
+        notiHub bug.
 
   - type: textarea
     id: what
@@ -22,7 +22,7 @@ body:
     attributes:
       label: How to reproduce
       placeholder: |
-        1. glassosdctl theme-file nord
+        1. notihubctl theme-file nord
         2. notify-send "test" "body"
         3. …
     validations: {required: true}
@@ -36,9 +36,9 @@ body:
         <details>
 
         ```
-        $ glassosdctl version
+        $ notihubctl version
 
-        $ glassosdctl status
+        $ notihubctl status
 
         $ echo "$XDG_CURRENT_DESKTOP / $XDG_SESSION_TYPE"
 
@@ -51,7 +51,7 @@ body:
     id: log
     attributes:
       label: Log
-      description: "`journalctl --user -u glassosd -n 100 --no-pager`"
+      description: "`journalctl --user -u notihub -n 100 --no-pager`"
       render: shell
 
   - type: textarea

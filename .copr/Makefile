@@ -1,15 +1,10 @@
-# SPDX-FileCopyrightText: 2026 glassosd contributors
+# SPDX-FileCopyrightText: 2026 notiHub contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# COPR looks for this file when a package is configured with the
-# "make srpm" build method. It builds the source tarball straight out of the
-# git checkout, so a push (or a tag) rebuilds without anyone having to upload
-# a tarball to GitHub releases first.
-#
-# Run it by hand the same way COPR does:
+# COPR builds an SRPM straight from the git checkout:
 #   make -f .copr/Makefile srpm outdir=/tmp/srpm
 
-NAME    := glassosd
+NAME    := notihub
 VERSION := $(shell sed -n 's/^Version:[[:space:]]*//p' packaging/$(NAME).spec)
 outdir  ?= $(CURDIR)/build-srpm
 

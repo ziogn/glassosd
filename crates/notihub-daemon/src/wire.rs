@@ -1,0 +1,280 @@
+// SPDX-FileCopyrightText: 2026 notiHub contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Wire-format helpers shared by the freedesktop notification service and
+//! the portal backend: hint unwrapping, image conversion, markup and
+//! desktop-entry completion.
+
+use std::path::Path;
+
+use notihub_core::apps::{desktop_dirs, parse_desktop_entry};
+use notihub_core::markup::sanitize_markup;
+use notihub_core::notification::ImageData;
+use zbus::zvariant::{OwnedValue, Value};
+
+pub const MAX_SUMMARY: usize = 1024;
+pub const MAX_BODY: usize = 64 * 1024;
+pub const MAX_ACTIONS: usize = 8;
+
+/// Unwrap nested variants (QDBusVariant / `v` inside `v`).
+pub fn unwrap<'a, 'b>(mut v: &'b Value<'a>) -> &'b Value<'a> {
+    while let Value::Value(inner) = v {
+        v = inner;
+    }
+    v
+}
+
+pub fn as_i64(v: &Value<'_>) -> Option<i64> {
+    match unwrap(v) {
+        Value::U8(x) => Some(i64::from(*x)),
+        Value::I16(x) => Some(i64::from(*x)),
+        Value::U16(x) => Some(i64::from(*x)),
+        Value::I32(x) => Some(i64::from(*x)),
+        Value::U32(x) => Some(i64::from(*x)),
+        Value::I64(x) => Some(*x),
+        Value::U64(x) => i64::try_from(*x).ok(),
+        _ => None,
+    }
+}
+
+pub fn as_f64(v: &Value<'_>) -> Option<f64> {
+    match unwrap(v) {
+        Value::F64(x) => Some(*x),
+        other => as_i64(other).map(|i| i as f64),
+    }
+}
+
+pub fn as_bool(v: &Value<'_>) -> Option<bool> {
+    match unwrap(v) {
+        Value::Bool(x) => Some(*x),
+        other => as_i64(other).map(|i| i != 0),
+    }
+}
+
+pub fn as_str<'a>(v: &'a Value<'_>) -> Option<&'a str> {
+    match unwrap(v) {
+        Value::Str(s) => Some(s.as_str()),
+        Value::ObjectPath(p) => Some(p.as_str()),
+        Value::Signature(_) => None,
+        _ => None,
+    }
+}
+
+pub fn as_byte_array(v: &Value<'_>) -> Option<Vec<u8>> {
+    match unwrap(v) {
+        Value::Array(arr) => {
+            let mut out = Vec::with_capacity(arr.inner().len());
+            for item in arr.inner() {
+                match item {
+                    Value::U8(b) => out.push(*b),
+                    _ => return None,
+                }
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+pub fn str_from_owned(v: &OwnedValue) -> Option<String> {
+    let value: &Value<'_> = v;
+    as_str(value).map(str::to_string)
+}
+
+pub fn i64_from_owned(v: &OwnedValue) -> Option<i64> {
+    let value: &Value<'_> = v;
+    as_i64(value)
+}
+
+pub fn bool_from_owned(v: &OwnedValue) -> Option<bool> {
+    let value: &Value<'_> = v;
+    as_bool(value)
+}
+
+/// Truncate to `max` Unicode scalar values (C++ `QString::left`).
+pub fn clip_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        s.chars().take(max).collect()
+    }
+}
+
+/// C++ `localIcon`: turn a `file:` URI into a plain path, keep everything else.
+pub fn local_icon(icon: &str) -> String {
+    if !icon.starts_with("file:") {
+        return icon.to_string();
+    }
+    let rest = if let Some(r) = icon.strip_prefix("file://") {
+        if let Some(local) = r.strip_prefix("localhost") {
+            local
+        } else if r.starts_with('/') {
+            r
+        } else {
+            return icon.to_string();
+        }
+    } else if let Some(r) = icon.strip_prefix("file:") {
+        r
+    } else {
+        return icon.to_string();
+    };
+    let decoded = percent_decode(rest);
+    if decoded.starts_with('/') {
+        decoded
+    } else {
+        icon.to_string()
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
+            if let Some(b) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Pair-wise cap of actions: keep every `default`/`inline-reply`, draw at
+/// most `MAX_ACTIONS` other buttons. Mirrors C++ `capActions`.
+pub fn cap_actions(actions: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut buttons = 0usize;
+    let mut i = 0;
+    while i + 1 < actions.len() {
+        let key = &actions[i];
+        let drawn = key != "default" && key != "inline-reply";
+        if drawn {
+            if buttons == MAX_ACTIONS {
+                i += 2;
+                continue;
+            }
+            buttons += 1;
+        }
+        out.push(key.clone());
+        out.push(actions[i + 1].clone());
+        i += 2;
+    }
+    out
+}
+
+/// Convert a wire `(iiibiiay)` image struct into a stored (<=512px RGBA)
+/// `ImageData`. Returns `None` when the payload is invalid or too large.
+pub fn wire_image(v: &Value<'_>) -> Option<ImageData> {
+    let Value::Structure(st) = unwrap(v) else {
+        return None;
+    };
+    let f = st.fields();
+    if f.len() < 7 {
+        return None;
+    }
+    let width = as_i64(&f[0])? as i32;
+    let height = as_i64(&f[1])? as i32;
+    let rowstride = as_i64(&f[2])? as i32;
+    let has_alpha = as_bool(&f[3])?;
+    let bits = as_i64(&f[4])? as i32;
+    let channels = as_i64(&f[5])? as i32;
+    let data = as_byte_array(&f[6])?;
+    let raw = ImageData {
+        width,
+        height,
+        rowstride,
+        has_alpha,
+        bits_per_sample: bits,
+        channels,
+        data,
+    };
+    raw.validate().ok()?;
+    let w = width as usize;
+    let h = height as usize;
+    let ch = channels as usize;
+    let stride = rowstride as usize;
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let row = &raw.data[y * stride..y * stride + w * ch];
+        for x in 0..w {
+            let p = &row[x * ch..x * ch + ch];
+            rgba.push(p[0]);
+            rgba.push(p[1]);
+            rgba.push(p[2]);
+            rgba.push(if ch == 4 && has_alpha { p[3] } else { 255 });
+        }
+    }
+    let img = ImageData::from_rgba(w as u32, h as u32, &rgba);
+    if img.is_valid() { Some(img) } else { None }
+}
+
+/// C++ `lookupDesktopEntry`: find `<entry>.desktop` in XDG application dirs
+/// (or a `*<entry>.desktop` suffix match), and return (Name, Icon).
+pub fn lookup_desktop_entry(entry: &str) -> Option<(String, String)> {
+    let trimmed = entry.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let id = trimmed.strip_suffix(".desktop").unwrap_or(trimmed);
+    let dirs = desktop_dirs();
+    let mut found: Option<std::path::PathBuf> = None;
+    let exact = format!("{id}.desktop");
+    for dir in &dirs {
+        let p = dir.join(&exact);
+        if p.is_file() {
+            found = Some(p);
+            break;
+        }
+    }
+    if found.is_none() {
+        let needle = format!("{id}.desktop");
+        'outer: for dir in &dirs {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for ent in rd.flatten() {
+                    let name = ent.file_name();
+                    let name = name.to_string_lossy();
+                    if name.ends_with(&needle) && ent.path().is_file() {
+                        found = Some(ent.path());
+                        break 'outer;
+                    }
+                }
+            }
+        }
+    }
+    let path = found?;
+    let content = std::fs::read_to_string(&path).ok()?;
+    let parsed = parse_desktop_entry(id, &content)?;
+    let name = parsed.entry.name;
+    let icon = parsed.entry.icon;
+    if name.is_empty() && icon.is_empty() {
+        None
+    } else {
+        Some((name, icon))
+    }
+}
+
+/// Sanitise and clip a summary the way the freedesktop Notify method does.
+pub fn clean_summary(input: &str) -> String {
+    // Clip before sanitising (C++ order) and clip the sanitised result as
+    // well: auto-closed tags can add a few characters past the wire limit.
+    clip_chars(&sanitize_markup(&clip_chars(input, MAX_SUMMARY)), MAX_SUMMARY)
+}
+
+pub fn clean_body(input: &str) -> String {
+    clip_chars(&sanitize_markup(&clip_chars(input, MAX_BODY)), MAX_BODY)
+}
+
+pub fn desktop_exists(entry: &str) -> bool {
+    let trimmed = entry.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let id = trimmed.strip_suffix(".desktop").unwrap_or(trimmed);
+    let name = format!("{id}.desktop");
+    desktop_dirs().iter().any(|d| Path::new(d).join(&name).is_file())
+}

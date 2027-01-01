@@ -1,8 +1,8 @@
 #!/bin/bash
-# SPDX-FileCopyrightText: 2026 glassosd contributors
+# SPDX-FileCopyrightText: 2026 notihub contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Walks through every notification behaviour glassosd implements.
-# Re-run any time:  ~/Documents/KDE\ Upgrades/glassosd/tools/demo-notifications.sh
+# Walks through the notification behaviours notiHub implements.
+# Run from the repository root:  tools/demo-notifications.sh
 say() { echo; echo "=== $1"; }
 
 say "1/6  Three ordinary notifications — they stack, newest at the top"
@@ -11,7 +11,7 @@ notify-send -a "Calendar" "Tomorrow 09:00" "Design review with the team." -t 600
 notify-send -a "Updates" "12 packages can be updated" "Security updates included." -t 6000
 sleep 5
 
-say "2/6  Rate limiting — 8 at once, only 3 show plus a '+N more' row"
+say "2/6  Rate limiting — 8 at once, the excess is held back behind a '+N more' row"
 for i in $(seq 1 8); do
   notify-send -a "Bulk$i" "Queued item $i" "Body for item number $i." -t 9000
   sleep 0.1
@@ -44,4 +44,4 @@ notify-send -a "Chat" -u low "Low urgency" "Disappears after ~4s." -t 4000
 sleep 0.4
 notify-send -a "System" -u critical "Critical urgency" "Stays put until you dismiss it." 
 echo
-echo "Done. Press Meta+N to see all of it in the history panel."
+echo "Done. Open the notification centre with: notihubctl history show"

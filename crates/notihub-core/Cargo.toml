@@ -1,0 +1,26 @@
+[package]
+name = "notihub-core"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/ziogn/notiHub"
+homepage = "https://github.com/ziogn/notiHub"
+rust-version = "1.88"
+description = "Pure logic for notiHub: configuration, rules, notification model, history and themes"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+glob = "0.3"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "7"
+shlex = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+thiserror = "2"
+log = "0.4"
+libc = "0.2"
+unicode-segmentation = "1"
+
+[dev-dependencies]
+tempfile = "3"

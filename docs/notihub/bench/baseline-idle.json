@@ -1,0 +1,45 @@
+{
+  "generated_at": "2027-01-01T02:38:49+0800",
+  "target": "/home/ziogn/vsprojects/glassosd/build-local/glassosd",
+  "host": {
+    "hostname": "ziogn",
+    "kernel": "6.12.122+deb13-amd64",
+    "machine": "x86_64",
+    "wayland_display": "wayland-0",
+    "xdg_current_desktop": "KDE",
+    "session_type": "wayland",
+    "page_cache_dropped": false,
+    "page_cache_note": "not dropped: no root (would need sync + /proc/sys/vm/drop_caches)"
+  },
+  "idle_rss": {
+    "target": "/home/ziogn/vsprojects/glassosd/build-local/glassosd",
+    "method": "/proc/<pid>/status VmRSS after 60s idle, empty history, default config",
+    "runs": [
+      {
+        "run": 1,
+        "rss_kb": 168852,
+        "rss_mib": 164.89
+      },
+      {
+        "run": 2,
+        "rss_kb": 168728,
+        "rss_mib": 164.77
+      },
+      {
+        "run": 3,
+        "rss_kb": 168608,
+        "rss_mib": 164.66
+      }
+    ],
+    "summary_kb": {
+      "n": 3,
+      "min_ms": 168608,
+      "median_ms": 168728,
+      "mean_ms": 168729.333,
+      "p95_ms": 168839.6,
+      "max_ms": 168852
+    },
+    "median_kb": 168728,
+    "median_mib": 164.77
+  }
+}

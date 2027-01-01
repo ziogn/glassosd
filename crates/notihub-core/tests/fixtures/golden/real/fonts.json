@@ -1,0 +1,37 @@
+{
+    "panel": {
+        "bodyFallbacks": [
+            "Ubuntu Mono derivative Powerline"
+        ],
+        "bodyMain": "等距更纱黑体 SC",
+        "bodySize": 16,
+        "bodySpacing": 1,
+        "bodyWeight": 400,
+        "shared": true,
+        "titleFallbacks": [
+            "Ubuntu Mono derivative Powerline"
+        ],
+        "titleMain": "等距更纱黑体 SC",
+        "titleSize": 20,
+        "titleSpacing": 1.4,
+        "titleWeight": 900
+    },
+    "popup": {
+        "bodyFallbacks": [
+            "Ubuntu Mono derivative Powerline"
+        ],
+        "bodyMain": "等距更纱黑体 SC",
+        "bodySize": 14,
+        "bodySpacing": 1,
+        "bodyWeight": 400,
+        "shared": true,
+        "titleFallbacks": [
+            "Ubuntu Mono derivative Powerline"
+        ],
+        "titleMain": "等距更纱黑体 SC",
+        "titleSize": 18,
+        "titleSpacing": 1,
+        "titleWeight": 700
+    },
+    "version": 1
+}

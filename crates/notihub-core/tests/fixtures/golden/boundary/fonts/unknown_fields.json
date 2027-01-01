@@ -1,0 +1,42 @@
+{
+    "version": 1,
+    "futureTopLevel": {
+        "nested": [
+            1,
+            2,
+            3
+        ]
+    },
+    "panel": {
+        "shared": false,
+        "titleMain": "等距更纱黑体 SC",
+        "titleFallbacks": [
+            "后备字体 A",
+            "后备字体 B"
+        ],
+        "titleSize": 22,
+        "titleWeight": 700,
+        "titleSpacing": 1.5,
+        "bodyMain": "正文字体",
+        "bodyFallbacks": [],
+        "bodySize": 14,
+        "bodyWeight": 400,
+        "bodySpacing": 1,
+        "futurePanelKey": "keep me 保留"
+    },
+    "popup": {
+        "shared": true,
+        "titleMain": "Popup 字体 ✨",
+        "titleFallbacks": [
+            "Fallback 一"
+        ],
+        "titleSize": 18,
+        "titleWeight": 500,
+        "titleSpacing": 1.2,
+        "bodyMain": "ignored in shared mode",
+        "bodyFallbacks": [],
+        "bodySize": 16,
+        "bodyWeight": 400,
+        "bodySpacing": 1
+    }
+}

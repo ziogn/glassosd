@@ -1,0 +1,43 @@
+[
+    {
+        "app": "合成应用 A",
+        "at": "2026-01-01T10:00:00Z",
+        "body": "重复正文",
+        "desktopEntry": "org.example.a",
+        "icon": "synthetic-a",
+        "id": 1,
+        "summary": "重复标题",
+        "urgency": 1
+    },
+    {
+        "app": "合成应用 A",
+        "at": "2026-01-01T10:01:00Z",
+        "body": "重复正文",
+        "desktopEntry": "org.example.a",
+        "icon": "synthetic-a",
+        "id": 2,
+        "summary": "重复标题",
+        "urgency": 1
+    },
+    {
+        "app": "合成应用 A",
+        "at": "2026-01-01T10:02:00Z",
+        "body": "不同正文",
+        "desktopEntry": "org.example.a",
+        "icon": "synthetic-a",
+        "id": 3,
+        "summary": "不同标题",
+        "urgency": 1
+    },
+    {
+        "app": "合成应用 B",
+        "at": "2026-01-01T10:03:00Z",
+        "body": "计数",
+        "desktopEntry": "",
+        "icon": "synthetic-b",
+        "id": 4,
+        "repeats": 6,
+        "summary": "合并标题",
+        "urgency": 2
+    }
+]

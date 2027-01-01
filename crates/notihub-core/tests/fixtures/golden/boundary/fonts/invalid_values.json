@@ -1,0 +1,20 @@
+{
+    "version": 1,
+    "panel": {
+        "shared": "yes",
+        "titleMain": "坏\n字体",
+        "titleFallbacks": [
+            "ok",
+            ""
+        ],
+        "titleSize": 100,
+        "titleWeight": 450,
+        "titleSpacing": 9,
+        "bodyMain": "正文字体",
+        "bodyFallbacks": "not-an-array",
+        "bodySize": 4,
+        "bodyWeight": 100,
+        "bodySpacing": -3
+    },
+    "popup": "not-an-object"
+}

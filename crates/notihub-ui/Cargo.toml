@@ -1,0 +1,20 @@
+[package]
+name = "notihub-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "notiHub Wayland layer-shell interface: popups, notification centre, config and OSD"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+notihub-core = { path = "../notihub-core" }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "thread-pool", "crisp", "advanced", "image", "tokio", "svg"] }
+iced_layershell = "0.19.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }

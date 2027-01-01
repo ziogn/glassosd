@@ -1,0 +1,932 @@
+// SPDX-FileCopyrightText: 2026 notiHub contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! File-operation progress: KJobViewer (KDE JobViewServerV2/JobViewV3) and
+//! Unity LauncherEntry progress observation, ported from C++
+//! JobViewMonitor/JobBridge. Observation uses a bus monitor connection; when
+//! BecomeMonitor is refused (or no bus is available) the monitor degrades to
+//! a no-op with a log line and everything else keeps working.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use futures_util::StreamExt;
+use notihub_core::i18n;
+use notihub_core::notification::Notification;
+use notihub_core::sound::PlayerCache;
+use zbus::zvariant::{OwnedValue, Value};
+
+use crate::handle::DaemonHandle;
+use crate::state::Shared;
+use crate::ui::UiEvent;
+use crate::ui::UiJob;
+
+const MAX_PENDING: usize = 64;
+const MAX_JOBS: usize = 64;
+const MAX_STRING: usize = 512;
+const SHOW_AFTER_MS: i64 = 700;
+const KILLED_JOB_ERROR: u32 = 1;
+
+const REQUEST_RULE: &str = "type='method_call',interface='org.kde.JobViewServerV2',member='requestView'";
+const JOB_RULE: &str = "type='method_call',interface='org.kde.JobViewV3'";
+const LAUNCHER_RULE: &str =
+    "type='signal',interface='com.canonical.Unity.LauncherEntry',member='Update'";
+const REPLY_RULE: &str = "type='method_return',sender='org.kde.JobViewServer'";
+const NAME_RULE: &str =
+    "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'";
+
+const WANTED_KEYS: &[&str] = &[
+    "title",
+    "percent",
+    "processedBytes",
+    "totalBytes",
+    "speed",
+    "descriptionValue1",
+    "descriptionValue2",
+    "descriptionLabel1",
+    "descriptionLabel2",
+    "destUrl",
+    "processedFiles",
+    "totalFiles",
+    "elapsedTime",
+    "suspended",
+    "infoMessage",
+];
+
+const LAUNCHER_KEYS: &[&str] = &["progress", "progress-visible", "proxied-for"];
+
+/// Reduced property value (strings, numbers, booleans).
+#[derive(Debug, Clone, PartialEq)]
+pub enum JobProp {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+}
+
+impl JobProp {
+    fn as_i64(&self) -> Option<i64> {
+        match self {
+            JobProp::Int(i) => Some(*i),
+            JobProp::Float(f) => Some(*f as i64),
+            JobProp::Bool(b) => Some(*b as i64),
+            JobProp::Str(s) => s.parse().ok(),
+        }
+    }
+    fn as_f64(&self) -> Option<f64> {
+        match self {
+            JobProp::Int(i) => Some(*i as f64),
+            JobProp::Float(f) => Some(*f),
+            JobProp::Bool(b) => Some(*b as i64 as f64),
+            JobProp::Str(s) => s.parse().ok(),
+        }
+    }
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            JobProp::Bool(b) => Some(*b),
+            JobProp::Int(i) => Some(*i != 0),
+            JobProp::Str(s) => match s.as_str() {
+                "true" | "1" => Some(true),
+                "false" | "0" => Some(false),
+                _ => None,
+            },
+            JobProp::Float(_) => None,
+        }
+    }
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            JobProp::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+}
+
+fn convert_value(v: &Value<'_>) -> Option<JobProp> {
+    match v {
+        Value::Bool(b) => Some(JobProp::Bool(*b)),
+        Value::U8(n) => Some(JobProp::Int(*n as i64)),
+        Value::I16(n) => Some(JobProp::Int(*n as i64)),
+        Value::U16(n) => Some(JobProp::Int(*n as i64)),
+        Value::I32(n) => Some(JobProp::Int(*n as i64)),
+        Value::U32(n) => Some(JobProp::Int(*n as i64)),
+        Value::I64(n) => Some(JobProp::Int(*n)),
+        Value::U64(n) => Some(JobProp::Int(*n as i64)),
+        Value::F64(f) => Some(JobProp::Float(*f)),
+        Value::Str(s) => Some(JobProp::Str(s.as_str().chars().take(MAX_STRING).collect())),
+        Value::ObjectPath(s) => Some(JobProp::Str(s.to_string())),
+        Value::Value(inner) => convert_value(inner),
+        _ => None,
+    }
+}
+
+fn read_props(map: &HashMap<String, OwnedValue>, wanted: &[&str]) -> BTreeMap<String, JobProp> {
+    let mut out = BTreeMap::new();
+    for (k, v) in map {
+        if wanted.iter().any(|w| *w == k) {
+            if let Some(p) = convert_value(v) {
+                out.insert(k.clone(), p);
+            }
+        }
+    }
+    out
+}
+
+/// Decoded monitor event, the same four messages C++ handles.
+#[derive(Debug, Clone, PartialEq)]
+pub enum JobEvent {
+    Started { path: String, app_id: String },
+    Updated { path: String, props: BTreeMap<String, JobProp> },
+    Ended { path: String, code: u32, message: String },
+}
+
+/// Testable job-view state tracker (no bus required).
+#[derive(Debug, Default)]
+pub struct JobTracker {
+    pending: HashMap<(String, u32), String>,
+    open: BTreeMap<String, JobView>,
+    launcher: HashMap<String, f64>,
+    owners: HashMap<String, String>,
+    app_progress: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct JobView {
+    pub app_id: String,
+    pub props: BTreeMap<String, JobProp>,
+}
+
+impl JobTracker {
+    pub fn new(app_progress: bool) -> Self {
+        Self {
+            app_progress,
+            ..Self::default()
+        }
+    }
+    pub fn set_app_progress(&mut self, on: bool) {
+        self.app_progress = on;
+    }
+    pub fn job(&self, path: &str) -> Option<&JobView> {
+        self.open.get(path)
+    }
+    pub fn open_count(&self) -> usize {
+        self.open.len()
+    }
+
+    pub fn on_request_view(&mut self, caller: &str, serial: u32, app_id: &str) {
+        if caller.is_empty() {
+            return;
+        }
+        if self.pending.len() >= MAX_PENDING {
+            self.pending.clear();
+        }
+        self.pending
+            .insert((caller.to_string(), serial), app_id.chars().take(MAX_STRING).collect());
+    }
+
+    pub fn on_request_reply(
+        &mut self,
+        caller: &str,
+        reply_serial: u32,
+        path: &str,
+    ) -> Option<JobEvent> {
+        let key = (caller.to_string(), reply_serial);
+        let app_id = self.pending.remove(&key)?;
+        if self.open.len() >= MAX_JOBS {
+            return None;
+        }
+        self.open.insert(
+            path.to_string(),
+            JobView {
+                app_id: app_id.clone(),
+                props: BTreeMap::new(),
+            },
+        );
+        self.owners.insert(path.to_string(), caller.to_string());
+        Some(JobEvent::Started {
+            path: path.to_string(),
+            app_id,
+        })
+    }
+
+    pub fn on_update(
+        &mut self,
+        path: &str,
+        raw: &HashMap<String, OwnedValue>,
+    ) -> Option<JobEvent> {
+        let job = self.open.get_mut(path)?;
+        let props = read_props(raw, WANTED_KEYS);
+        if props.is_empty() {
+            return None;
+        }
+        for (k, v) in props {
+            job.props.insert(k, v);
+        }
+        let snapshot = self.open.get(path)?.props.clone();
+        Some(JobEvent::Updated {
+            path: path.to_string(),
+            props: snapshot,
+        })
+    }
+
+    pub fn on_terminate(&mut self, path: &str, code: u32, message: &str) -> Option<JobEvent> {
+        self.open.remove(path)?;
+        self.owners.remove(path);
+        let code = if code == 0 { 0 } else { code };
+        Some(JobEvent::Ended {
+            path: path.to_string(),
+            code,
+            message: message.to_string(),
+        })
+    }
+
+    pub fn on_launcher_entry(
+        &mut self,
+        sender: &str,
+        app_uri: &str,
+        raw: &HashMap<String, OwnedValue>,
+    ) -> Vec<JobEvent> {
+        if !self.app_progress {
+            return Vec::new();
+        }
+        let props = read_props(raw, LAUNCHER_KEYS);
+        if props.contains_key("proxied-for") {
+            return Vec::new();
+        }
+        if !props.contains_key("progress") && !props.contains_key("progress-visible") {
+            return Vec::new();
+        }
+        let path = format!("launcher:{sender}:{app_uri}");
+        let visible = props
+            .get("progress-visible")
+            .and_then(|p| p.as_bool())
+            .unwrap_or_else(|| self.launcher.contains_key(&path));
+        let last = self.launcher.get(&path).copied().unwrap_or(0.0);
+        let fraction = props
+            .get("progress")
+            .and_then(|p| p.as_f64())
+            .unwrap_or(last)
+            .clamp(0.0, 1.0);
+        let mut out = Vec::new();
+        if !visible {
+            if let Some(prev) = self.launcher.remove(&path) {
+                let completed = prev >= 0.99;
+                self.owners.remove(&path);
+                if self.open.remove(&path).is_some() {
+                    out.push(JobEvent::Ended {
+                        path,
+                        code: if completed { 0 } else { 1 },
+                        message: String::new(),
+                    });
+                }
+            }
+            return out;
+        }
+        if !self.launcher.contains_key(&path) {
+            if self.open.len() >= MAX_JOBS {
+                return out;
+            }
+            let app_id = app_uri
+                .trim_start_matches("application://")
+                .trim_end_matches(".desktop")
+                .to_string();
+            self.open.insert(
+                path.clone(),
+                JobView {
+                    app_id: app_id.clone(),
+                    props: BTreeMap::new(),
+                },
+            );
+            self.owners.insert(path.clone(), sender.to_string());
+            out.push(JobEvent::Started {
+                path: path.clone(),
+                app_id,
+            });
+        }
+        self.launcher.insert(path.clone(), fraction);
+        let percent = (fraction * 100.0 + 0.5) as i64;
+        if let Some(job) = self.open.get_mut(&path) {
+            job.props.insert("percent".into(), JobProp::Int(percent));
+            out.push(JobEvent::Updated {
+                path: path.clone(),
+                props: job.props.clone(),
+            });
+        }
+        out
+    }
+
+    pub fn on_name_owner_changed(&mut self, name: &str, new_owner: &str) -> Vec<JobEvent> {
+        if name.is_empty() || !new_owner.is_empty() {
+            return Vec::new();
+        }
+        self.pending.retain(|(caller, _), _| caller != name);
+        let owned: Vec<String> = self
+            .owners
+            .iter()
+            .filter(|(_, owner)| owner.as_str() == name)
+            .map(|(p, _)| p.clone())
+            .collect();
+        let mut out = Vec::new();
+        for path in owned {
+            self.owners.remove(&path);
+            self.launcher.remove(&path);
+            self.open.remove(&path);
+            out.push(JobEvent::Ended {
+                path,
+                code: KILLED_JOB_ERROR,
+                message: String::new(),
+            });
+        }
+        out
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+struct BridgeJob {
+    app_id: String,
+    props: BTreeMap<String, JobProp>,
+    started_ms: i64,
+    notification_id: u32,
+    dismissed: bool,
+    dirty: bool,
+    smooth_speed: f64,
+}
+
+fn prop_str(props: &BTreeMap<String, JobProp>, key: &str) -> String {
+    props
+        .get(key)
+        .and_then(|p| p.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn prop_i64(props: &BTreeMap<String, JobProp>, key: &str) -> i64 {
+    props.get(key).and_then(|p| p.as_i64()).unwrap_or(0)
+}
+
+fn leaf_name(value: &str) -> String {
+    if value.starts_with('/') {
+        return value.rsplit('/').next().unwrap_or(value).to_string();
+    }
+    if let Some(pos) = value.find("://") {
+        let rest = &value[pos + 3..];
+        let name = rest.rsplit('/').next().unwrap_or("");
+        if !name.is_empty() {
+            return name.to_string();
+        }
+    }
+    value.to_string()
+}
+
+fn short_name(name: &str) -> String {
+    const KEEP: usize = 34;
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= KEEP {
+        return name.to_string();
+    }
+    let tail = KEEP / 3;
+    let head: String = chars[..KEEP - tail - 1].iter().collect();
+    let end: String = chars[chars.len() - tail..].iter().collect();
+    format!("{head}…{end}")
+}
+
+fn size_text(bytes: i64) -> String {
+    let b = bytes.max(0) as f64;
+    let units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = b;
+    let mut idx = 0;
+    while value >= 1024.0 && idx + 1 < units.len() {
+        value /= 1024.0;
+        idx += 1;
+    }
+    if idx == 0 {
+        format!("{} B", value as i64)
+    } else {
+        format!("{value:.1} {}", units[idx])
+    }
+}
+
+fn progress_text(done: i64, total: i64) -> String {
+    let a = size_text(done);
+    let b = size_text(total);
+    let unit_a = a.rsplit_once(' ').map(|(_, u)| u).unwrap_or("");
+    let unit_b = b.rsplit_once(' ').map(|(_, u)| u).unwrap_or("");
+    if !unit_a.is_empty() && unit_a == unit_b {
+        let num_a = a.rsplit_once(' ').map(|(n, _)| n).unwrap_or(&a);
+        format!("{num_a} of {b}")
+    } else {
+        format!("{a} of {b}")
+    }
+}
+
+fn duration_text(seconds: i64) -> String {
+    let s = seconds.max(1);
+    if s < 60 {
+        format!("{s} s")
+    } else if s < 600 {
+        format!("{} min {} s", s / 60, s % 60)
+    } else if s < 3600 {
+        format!("{} min", (s + 30) / 60)
+    } else {
+        format!("{} h {:02} min", s / 3600, (s % 3600) / 60)
+    }
+}
+
+fn past_tense(title: &str) -> Option<&'static str> {
+    let verb = title.split_whitespace().next().unwrap_or("");
+    Some(match verb {
+        "Copying" => "Copied",
+        "Moving" => "Moved",
+        "Deleting" => "Deleted",
+        "Extracting" => "Extracted",
+        "Compressing" => "Compressed",
+        "Trashing" => "Moved to trash",
+        "Restoring" => "Restored",
+        "Downloading" => "Downloaded",
+        "Uploading" => "Uploaded",
+        _ => return None,
+    })
+}
+
+fn dest_folder(props: &BTreeMap<String, JobProp>) -> String {
+    let dest = prop_str(props, "destUrl");
+    let path = dest.strip_prefix("file://").unwrap_or(&dest);
+    let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    short_name(name)
+}
+
+fn percent_of(job: &BridgeJob) -> i32 {
+    let mut percent = job
+        .props
+        .get("percent")
+        .and_then(|p| p.as_i64())
+        .unwrap_or(-1);
+    let total = prop_i64(&job.props, "totalBytes");
+    if percent < 0 && total > 0 {
+        percent = prop_i64(&job.props, "processedBytes") * 100 / total;
+    }
+    percent.clamp(0, 100) as i32
+}
+
+fn seconds_left(job: &BridgeJob) -> i64 {
+    let total = prop_i64(&job.props, "totalBytes");
+    let done = prop_i64(&job.props, "processedBytes");
+    let elapsed_ms = prop_i64(&job.props, "elapsedTime");
+    let percent = prop_i64(&job.props, "percent");
+    if elapsed_ms < 2000 || percent < 1 || percent >= 100 {
+        return -1;
+    }
+    if total > done && done > 0 && job.smooth_speed > 0.0 {
+        return ((total - done) as f64 / job.smooth_speed) as i64;
+    }
+    (elapsed_ms as f64 / 1000.0 * (100 - percent) as f64 / percent as f64) as i64
+}
+
+fn running_summary(job: &BridgeJob) -> String {
+    let title = prop_str(&job.props, "title");
+    let verb = if title.is_empty() {
+        "In progress".to_string()
+    } else {
+        title
+    };
+    let folder = dest_folder(&job.props);
+    if folder.is_empty() {
+        verb
+    } else {
+        format!("{verb} to {folder}")
+    }
+}
+
+fn running_body(job: &BridgeJob) -> String {
+    let mut lines = Vec::new();
+    let name = short_name(&leaf_name(&prop_str(&job.props, "descriptionValue1")));
+    if !name.is_empty() {
+        lines.push(notihub_core::markup::escape_html(&name));
+    }
+    let total = prop_i64(&job.props, "totalBytes");
+    let done = prop_i64(&job.props, "processedBytes");
+    let files = prop_i64(&job.props, "processedFiles");
+    let total_files = prop_i64(&job.props, "totalFiles");
+    let mut how = vec![format!("{}%", percent_of(job))];
+    if total > 0 {
+        how.push(progress_text(done, total));
+    } else if files > 0 && total_files > 0 {
+        how.push(format!("{files} of {total_files} files"));
+    } else if done > 0 {
+        how.push(size_text(done));
+    }
+    lines.push(how.join(" · "));
+    let mut pace = Vec::new();
+    if job.smooth_speed > 0.0 {
+        pace.push(format!("{}/s", size_text(job.smooth_speed as i64)));
+    }
+    let left = seconds_left(job);
+    if left >= 0 {
+        pace.push(format!("{} left", duration_text(left)));
+    }
+    if !pace.is_empty() {
+        lines.push(pace.join(" · "));
+    }
+    lines.join("<br>")
+}
+
+fn finished_summary(job: &BridgeJob) -> String {
+    let title = prop_str(&job.props, "title");
+    let folder = dest_folder(&job.props);
+    match past_tense(&title) {
+        Some(past) => {
+            if folder.is_empty() {
+                past.to_string()
+            } else {
+                format!("{past} to {folder}")
+            }
+        }
+        None => {
+            if title.is_empty() {
+                "Finished".to_string()
+            } else {
+                format!("Finished: {title}")
+            }
+        }
+    }
+}
+
+fn finished_body(job: &BridgeJob) -> String {
+    let files = if prop_i64(&job.props, "totalFiles") > 0 {
+        prop_i64(&job.props, "totalFiles")
+    } else {
+        prop_i64(&job.props, "processedFiles")
+    };
+    let mut bytes = prop_i64(&job.props, "totalBytes");
+    if bytes <= 0 {
+        bytes = prop_i64(&job.props, "processedBytes");
+    }
+    let elapsed_ms = prop_i64(&job.props, "elapsedTime");
+    let mut what = Vec::new();
+    if files > 0 {
+        what.push(if files == 1 {
+            "1 file".to_string()
+        } else {
+            format!("{files} files")
+        });
+    }
+    if bytes > 0 {
+        what.push(size_text(bytes));
+    }
+    let mut lines = Vec::new();
+    if !what.is_empty() {
+        lines.push(what.join(" · "));
+    }
+    if elapsed_ms >= 1000 {
+        lines.push(format!("took {}", duration_text((elapsed_ms + 500) / 1000)));
+    }
+    lines.join("<br>")
+}
+
+fn present(
+    shared: &Arc<Shared>,
+    handle: &DaemonHandle,
+    path: &str,
+    job: &mut BridgeJob,
+    final_: bool,
+    code: u32,
+    message: &str,
+) {
+    job.dirty = false;
+    let mut summary = running_summary(job);
+    let mut body = if final_ { String::new() } else { running_body(job) };
+    let mut percent = percent_of(job);
+    let mut category = "transfer".to_string();
+    let mut timeout_ms: i64 = 0;
+    if final_ {
+        if code == 0 {
+            percent = 100;
+            summary = finished_summary(job);
+            body = finished_body(job);
+            category = "transfer.complete".into();
+            timeout_ms = 4000;
+        } else {
+            let title = prop_str(&job.props, "title");
+            summary = if title.is_empty() {
+                i18n::tr(notihub_core::i18n::Language::System, "File operation failed")
+            } else {
+                format!("{title} failed")
+            };
+            body = if message.is_empty() {
+                "It did not finish.".to_string()
+            } else {
+                notihub_core::markup::escape_html(message)
+            };
+            category = "transfer.error".into();
+            timeout_ms = -1;
+        }
+    }
+    let mut n = Notification {
+        id: job.notification_id,
+        desktop_entry: job.app_id.clone(),
+        summary,
+        body,
+        category,
+        timeout_ms,
+        transient_hint: true,
+        ..Notification::default()
+    };
+    if !final_ || code == 0 {
+        n.progress_value = percent;
+    }
+    let id = shared.deliver(n);
+    let live = id != 0 && shared.state.lock().unwrap().model.is_live(id);
+    if live {
+        job.notification_id = id;
+    } else {
+        job.notification_id = 0;
+        job.dirty = true;
+    }
+    let ui = UiJob {
+        path: path.to_string(),
+        app_id: job.app_id.clone(),
+        summary: running_summary(job),
+        body: if final_ && code != 0 {
+            message.to_string()
+        } else {
+            String::new()
+        },
+        percent,
+    };
+    if final_ {
+        handle.remove_job(path);
+    } else {
+        handle.update_job(ui);
+    }
+}
+
+fn apply_event(
+    shared: &Arc<Shared>,
+    handle: &DaemonHandle,
+    jobs: &mut HashMap<String, BridgeJob>,
+    event: JobEvent,
+) {
+    match event {
+        JobEvent::Started { path, app_id } => {
+            jobs.insert(
+                path,
+                BridgeJob {
+                    app_id,
+                    props: BTreeMap::new(),
+                    started_ms: now_ms(),
+                    notification_id: 0,
+                    dismissed: false,
+                    dirty: false,
+                    smooth_speed: 0.0,
+                },
+            );
+        }
+        JobEvent::Updated { path, props } => {
+            if let Some(job) = jobs.get_mut(&path) {
+                let speed = props.get("speed").and_then(|p| p.as_f64()).unwrap_or(0.0);
+                for (k, v) in props {
+                    job.props.insert(k, v);
+                }
+                if speed > 0.0 {
+                    job.smooth_speed = if job.smooth_speed > 0.0 {
+                        job.smooth_speed * 0.8 + speed * 0.2
+                    } else {
+                        speed
+                    };
+                }
+                job.dirty = true;
+            }
+        }
+        JobEvent::Ended {
+            path,
+            code,
+            message,
+        } => {
+            let Some(mut job) = jobs.remove(&path) else {
+                return;
+            };
+            if job.dismissed {
+                return;
+            }
+            let shown = job.notification_id != 0;
+            if code == KILLED_JOB_ERROR {
+                if shown {
+                    shared.mutate(|_s, st, _o, _snd| {
+                        st.model.close_id(
+                            job.notification_id,
+                            notihub_core::notification::CloseReason::Closed,
+                            now_ms(),
+                        );
+                    });
+                }
+                handle.remove_job(&path);
+                return;
+            }
+            if !shown && code == 0 {
+                handle.remove_job(&path);
+                return;
+            }
+            present(shared, handle, &path, &mut job, true, code, &message);
+        }
+    }
+}
+
+fn flush(shared: &Arc<Shared>, handle: &DaemonHandle, jobs: &mut HashMap<String, BridgeJob>) {
+    let now = now_ms();
+    let paths: Vec<String> = jobs.keys().cloned().collect();
+    for path in paths {
+        let Some(job) = jobs.get_mut(&path) else {
+            continue;
+        };
+        if job.dismissed || !job.dirty || now - job.started_ms < SHOW_AFTER_MS {
+            continue;
+        }
+        present(shared, handle, &path, job, false, 0, "");
+    }
+}
+
+fn handle_owner_change(
+    shared: &Arc<Shared>,
+    handle: &DaemonHandle,
+    tracker: &mut JobTracker,
+    jobs: &mut HashMap<String, BridgeJob>,
+    name: &str,
+    new_owner: &str,
+) {
+    for ev in tracker.on_name_owner_changed(name, new_owner) {
+        apply_event(shared, handle, jobs, ev);
+    }
+}
+
+/// Spawn the job progress monitor. Uses a dedicated monitor connection; if
+/// BecomeMonitor is refused the task logs and exits without affecting the
+/// daemon.
+pub(crate) fn spawn(shared: &Arc<Shared>) {
+    let s = shared.clone();
+    shared.rt.spawn(async move {
+        run_monitor(s).await;
+    });
+}
+
+async fn run_monitor(shared: Arc<Shared>) {
+    let address = match &shared.cfg.bus_address {
+        Some(a) if !a.is_empty() => a.clone(),
+        _ => match std::env::var("DBUS_SESSION_BUS_ADDRESS") {
+            Ok(a) => a,
+            Err(_) => {
+                log::info!("job progress: no session bus address; job monitoring disabled");
+                return;
+            }
+        },
+    };
+    let conn = match zbus::connection::Builder::address(address.as_str()) {
+        Ok(b) => match b.build().await {
+            Ok(c) => c,
+            Err(e) => {
+                log::info!("job progress: cannot open session bus: {e}");
+                return;
+            }
+        },
+        Err(e) => {
+            log::info!("job progress: invalid bus address: {e}");
+            return;
+        },
+    };
+    let rules: Vec<&str> = vec![REQUEST_RULE, JOB_RULE, LAUNCHER_RULE, REPLY_RULE, NAME_RULE];
+    if let Err(e) = conn
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus.Monitoring"),
+            "BecomeMonitor",
+            &(rules, 0u32),
+        )
+        .await
+    {
+        log::info!("job progress: BecomeMonitor refused: {e}; job monitoring disabled");
+        return;
+    }
+    let mut stream = zbus::MessageStream::from(conn);
+    let handle = DaemonHandle::new(shared.clone());
+    let mut tracker = JobTracker::new(shared.state.lock().unwrap().settings.app_progress);
+    let mut jobs: HashMap<String, BridgeJob> = HashMap::new();
+    let mut flush_iv = tokio::time::interval(Duration::from_millis(250));
+    flush_iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut events = shared.events_tx.subscribe();
+    loop {
+        tokio::select! {
+            _ = flush_iv.tick() => {
+                if shared.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                tracker.set_app_progress(shared.state.lock().unwrap().settings.app_progress);
+                flush(&shared, &handle, &mut jobs);
+            }
+            ev = events.recv() => {
+                match ev {
+                    Ok(UiEvent::NotificationClosed { id, reason }) => {
+                        for job in jobs.values_mut() {
+                            if job.notification_id == id {
+                                if reason == notihub_core::notification::CloseReason::Dismissed.as_u32() {
+                                    job.dismissed = true;
+                                } else {
+                                    job.notification_id = 0;
+                                    job.dirty = true;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            msg = stream.next() => {
+                let Some(Ok(msg)) = msg else { break };
+                if shared.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let header = msg.header();
+                let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+                let iface = header.interface().map(|i| i.to_string()).unwrap_or_default();
+                let path = header.path().map(|p| p.to_string()).unwrap_or_default();
+                let sender = header.sender().map(|s| s.to_string()).unwrap_or_default();
+                let msg_type = header.message_type();
+                let body = msg.body();
+                match msg_type {
+                    zbus::message::Type::MethodCall => {
+                        if iface == "org.kde.JobViewServerV2" && member == "requestView" {
+                            if let Ok(app_id) = body.deserialize::<String>() {
+                                tracker.on_request_view(&sender, header.primary().serial_num().get(), &app_id);
+                            }
+                        } else if iface == "org.kde.JobViewV3" {
+                            if member == "update" {
+                                if let Ok(map) = body.deserialize::<HashMap<String, OwnedValue>>() {
+                                    if let Some(ev) = tracker.on_update(&path, &map) {
+                                        apply_event(&shared, &handle, &mut jobs, ev);
+                                    }
+                                }
+                            } else if member == "terminate" {
+                                if let Ok((code, message)) = body.deserialize::<(u32, String)>() {
+                                    if let Some(ev) = tracker.on_terminate(&path, code, &message) {
+                                        apply_event(&shared, &handle, &mut jobs, ev);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    zbus::message::Type::MethodReturn => {
+                        if let Some(reply_serial) = header.reply_serial() {
+                            let dest = header.destination().map(|d| d.to_string()).unwrap_or_default();
+                            if let Ok(obj_path) = body.deserialize::<zbus::zvariant::OwnedObjectPath>() {
+                                let path_str = obj_path.to_string();
+                                if let Some(ev) = tracker.on_request_reply(
+                                    &dest,
+                                    reply_serial.get(),
+                                    &path_str,
+                                ) {
+                                    apply_event(&shared, &handle, &mut jobs, ev);
+                                }
+                            }
+                        }
+                    }
+                    zbus::message::Type::Signal => {
+                        if iface == "org.freedesktop.DBus" && member == "NameOwnerChanged" {
+                            if let Ok((name, _old, new_owner)) =
+                                body.deserialize::<(String, String, String)>()
+                            {
+                                handle_owner_change(
+                                    &shared,
+                                    &handle,
+                                    &mut tracker,
+                                    &mut jobs,
+                                    &name,
+                                    &new_owner,
+                                );
+                            }
+                        } else if iface == "com.canonical.Unity.LauncherEntry" && member == "Update" {
+                            if let Ok((uri, map)) =
+                                body.deserialize::<(String, HashMap<String, OwnedValue>)>()
+                            {
+                                for ev in tracker.on_launcher_entry(&sender, &uri, &map) {
+                                    apply_event(&shared, &handle, &mut jobs, ev);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+// Keep PlayerCache import referenced (shared player cache is owned by Shared).
+#[allow(dead_code)]
+fn _unused(_p: PlayerCache) {}

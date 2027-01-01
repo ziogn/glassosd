@@ -1,0 +1,415 @@
+glassosd: icon theme 'breeze' (fallback 'Papirus'); audio-volume-high at 96px -> 96x96
+glassosd: modules — notifications=on centre=on osd=on lockkeys=on
+glassosd: lock keys: capslock known=yes locked=no | numlock known=yes locked=no
+glassosd: no org.freedesktop.ScreenSaver on the bus — lock screen privacy hints cannot be honoured in this session
+glassosd: serving org.freedesktop.Notifications
+glassosd: serving portal notifications (org.freedesktop.impl.portal.Notification version 2)
+kf.statusnotifieritem: KDE platform plugin is loaded but SNI unavailable
+glassosd: no fn_lock attribute found; Fn lock OSD disabled
+glassosd: no brightnessctl — the brightness widget will stay hidden
+glassosd: mask for 0x56456c1afa10 -> 35 rect(s), bounds 1,0 148x62 (window 234x146)
+glassosd: mask for 0x56456c1afa10 -> 35 rect(s), bounds -74,-31 148x62 (window 234x146)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x116 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x116 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,42 380x116 (window 984x200)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x116 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x116 (window 984x200)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 26 rect(s), bounds 562,42 380x158 (window 984x245)
+glassosd: mask for 0x56456c199700 -> 26 rect(s), bounds 562,42 380x161 (window 984x245)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 33 rect(s), bounds 562,42 380x182 (window 984x252)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x170 (window 984x254)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x170 (window 984x254)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,42 380x170 (window 984x254)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x157 (window 984x254)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x157 (window 984x254)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,42 380x157 (window 984x254)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x159 (window 984x243)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x159 (window 984x243)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,42 380x159 (window 984x243)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x132 (window 984x243)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x132 (window 984x243)
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,42 380x132 (window 984x243)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x116 (window 984x216)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 19 rect(s), bounds 562,56 380x116 (window 984x216)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 75 rect(s), bounds 562,56 380x400 (window 984x498)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 75 rect(s), bounds 562,56 380x400 (window 984x498)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 75 rect(s), bounds 562,56 380x400 (window 984x498)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 75 rect(s), bounds 562,56 380x400 (window 984x498)
+glassosd: mask for 0x56456c199700 -> 82 rect(s), bounds 562,42 380x414 (window 984x498)
+glassosd: mask for 0x56456c199700 -> 118 rect(s), bounds 562,42 380x662 (window 984x746)
+glassosd: mask for 0x56456c199700 -> 23 rect(s), bounds 696,662 111x42 (window 984x746)
+glassosd: mask for 0x56456c199700 -> 23 rect(s), bounds 696,662 111x42 (window 984x746)
+glassosd: mask for 0x56456c199700 -> 23 rect(s), bounds 696,662 111x42 (window 984x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/OsdSurface.qml:125: ReferenceError: glyphSlot is not defined
+glassosd: mask for 0x56456c1afa10 -> 35 rect(s), bounds -74,-31 148x62 (window 234x146)
+qrc:/qt/qml/org/glassosd/ui/qml/OsdSurface.qml:125: ReferenceError: glyphSlot is not defined
+qrc:/qt/qml/org/glassosd/ui/qml/OsdSurface.qml:125: ReferenceError: glyphSlot is not defined
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 23 rect(s), bounds 696,662 111x42 (window 984x746)
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 42 rect(s), bounds 562,42 380x662 (window 984x746)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 42 rect(s), bounds 562,42 380x662 (window 984x746)
+glassosd: mask for 0x56456c199700 -> 55 rect(s), bounds 562,42 380x662 (window 984x746)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 74 rect(s), bounds 562,42 380x662 (window 984x746)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 87 rect(s), bounds 562,42 380x662 (window 984x746)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 89 rect(s), bounds 562,42 380x662 (window 984x746)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 108 rect(s), bounds 562,42 380x500 (window 984x746)
+glassosd: mask for 0x56456c199700 -> 110 rect(s), bounds 562,42 380x500 (window 984x746)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 110 rect(s), bounds 562,42 380x500 (window 984x746)
+glassosd: mask for 0x56456c199700 -> 107 rect(s), bounds 562,42 380x595 (window 984x746)
+glassosd: mask for 0x56456c199700 -> 109 rect(s), bounds 562,42 380x623 (window 984x757)
+glassosd: mask for 0x56456c199700 -> 109 rect(s), bounds 562,42 380x632 (window 984x766)
+glassosd: mask for 0x56456c199700 -> 109 rect(s), bounds 562,42 380x644 (window 984x778)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/OsdSurface.qml:125: ReferenceError: glyphSlot is not defined
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object Inbox is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object Inbox is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object Inbox is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object Inbox is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object Inbox is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object Marcus is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object qqqq is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object qqqq is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qt.svg: <use> element image0 in wrong context!
+qrc:/qt/qml/org/glassosd/ui/qml/OsdSurface.qml:125: ReferenceError: glyphSlot is not defined
+glassosd: mask for 0x56456c1afa10 -> 35 rect(s), bounds 43,42 148x62 (window 234x146)
+glassosd: theme 'glass-light' loaded from /tmp/nh-ui-baseline-final2/data/glassosd/themes/glass-light.json (109 keys)
+glassosd: theme 'glass-light' loaded from /tmp/nh-ui-baseline-final2/data/glassosd/themes/glass-light.json (109 keys)
+qrc:/qt/qml/org/glassosd/ui/qml/OsdSurface.qml:125: ReferenceError: glyphSlot is not defined
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 996x790)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 996x790)
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 48 rect(s), bounds 568,48 380x494 (window 996x790)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 996x790)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 996x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/NotifyConfigView.qml:2422: ReferenceError: shown is not defined
+qrc:/qt/qml/org/glassosd/ui/qml/NotifyConfigView.qml:2424: ReferenceError: shown is not defined
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x200)
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 44 rect(s), bounds 562,56 380x486 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 44 rect(s), bounds 562,56 380x486 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 44 rect(s), bounds 562,42 380x500 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 44 rect(s), bounds 562,56 380x486 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 44 rect(s), bounds 562,56 380x486 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 44 rect(s), bounds 562,42 380x500 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/OsdSurface.qml:125: ReferenceError: glyphSlot is not defined
+glassosd: mask for 0x56456c1afa10 -> 35 rect(s), bounds 49,48 148x62 (window 234x146)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/OsdSurface.qml:125: ReferenceError: glyphSlot is not defined
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+qrc:/qt/qml/org/glassosd/ui/qml/OsdSurface.qml:125: ReferenceError: glyphSlot is not defined
+glassosd: mask for 0x56456c1afa10 -> 35 rect(s), bounds 43,42 148x62 (window 234x146)
+qt.svg: <use> element image0 in wrong context!
+glassosd: mask for 0x56456c1afa10 -> 45 rect(s), bounds 23,34 188x77 (window 272x161)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 1209x200)
+glassosd: mask for 0x56456c199700 -> 50 rect(s), bounds 698,56 469x486 (window 1209x214)
+glassosd: mask for 0x56456c199700 -> 50 rect(s), bounds 698,56 469x486 (window 1209x214)
+glassosd: mask for 0x56456c199700 -> 50 rect(s), bounds 698,42 469x500 (window 1209x214)
+qrc:/qt/qml/org/glassosd/ui/qml/OsdSurface.qml:125: ReferenceError: glyphSlot is not defined
+glassosd: mask for 0x56456c199700 -> 50 rect(s), bounds 698,43 544x499 (window 1209x214)
+qt.svg: <use> element image0 in wrong context!
+glassosd: mask for 0x56456c1afa10 -> 55 rect(s), bounds 24,34 223x94 (window 309x178)
+glassosd: mask for 0x56456c199700 -> 54 rect(s), bounds 698,43 694x499 (window 1434x227)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 1434x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 1434x227)
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 54 rect(s), bounds 698,42 694x500 (window 1434x227)
+qt.svg: <use> element image0 in wrong context!
+glassosd: mask for 0x56456c1afa10 -> 71 rect(s), bounds -13,19 298x124 (window 384x208)
+glassosd: mask for 0x56456c199700 -> 64 rect(s), bounds 698,43 1144x499 (window 1884x254)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 1884x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 1884x254)
+glassosd: mask for 0x56456c199700 -> 64 rect(s), bounds 698,42 1144x500 (window 1884x254)
+qt.svg: <use> element image0 in wrong context!
+glassosd: mask for 0x56456c1afa10 -> 23 rect(s), bounds 91,62 90x37 (window 174x121)
+glassosd: mask for 0x56456c199700 -> 38 rect(s), bounds 354,43 457x499 (window 624x254)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 624x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 624x178)
+glassosd: mask for 0x56456c199700 -> 38 rect(s), bounds 354,42 457x500 (window 624x178)
+glassosd: mask for 0x56456c1afa10 -> 35 rect(s), bounds 62,50 148x62 (window 234x146)
+glassosd: mask for 0x56456c199700 -> 44 rect(s), bounds 562,43 380x499 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x1)

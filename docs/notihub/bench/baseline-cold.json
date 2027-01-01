@@ -1,0 +1,129 @@
+{
+  "generated_at": "2027-01-01T02:42:44+0800",
+  "target": "/home/ziogn/vsprojects/glassosd/build-local/glassosd",
+  "host": {
+    "hostname": "ziogn",
+    "kernel": "6.12.122+deb13-amd64",
+    "machine": "x86_64",
+    "wayland_display": "wayland-0",
+    "xdg_current_desktop": "KDE",
+    "session_type": "wayland",
+    "page_cache_dropped": false,
+    "page_cache_note": "not dropped: no root (would need sync + /proc/sys/vm/drop_caches)"
+  },
+  "cold_start": {
+    "target": "/home/ziogn/vsprojects/glassosd/build-local/glassosd",
+    "method": "Popen -> GetServerInformation reply; fresh private bus and XDG tree per run; page cache not dropped (no root)",
+    "runs": [
+      {
+        "run": 1,
+        "cold_start_ms": 525.115,
+        "server_info": [
+          "glassosd",
+          "glassosd",
+          "0.1",
+          "1.2"
+        ]
+      },
+      {
+        "run": 2,
+        "cold_start_ms": 575.323,
+        "server_info": [
+          "glassosd",
+          "glassosd",
+          "0.1",
+          "1.2"
+        ]
+      },
+      {
+        "run": 3,
+        "cold_start_ms": 589.218,
+        "server_info": [
+          "glassosd",
+          "glassosd",
+          "0.1",
+          "1.2"
+        ]
+      },
+      {
+        "run": 4,
+        "cold_start_ms": 528.836,
+        "server_info": [
+          "glassosd",
+          "glassosd",
+          "0.1",
+          "1.2"
+        ]
+      },
+      {
+        "run": 5,
+        "cold_start_ms": 558.052,
+        "server_info": [
+          "glassosd",
+          "glassosd",
+          "0.1",
+          "1.2"
+        ]
+      },
+      {
+        "run": 6,
+        "cold_start_ms": 488.445,
+        "server_info": [
+          "glassosd",
+          "glassosd",
+          "0.1",
+          "1.2"
+        ]
+      },
+      {
+        "run": 7,
+        "cold_start_ms": 493.087,
+        "server_info": [
+          "glassosd",
+          "glassosd",
+          "0.1",
+          "1.2"
+        ]
+      },
+      {
+        "run": 8,
+        "cold_start_ms": 500.916,
+        "server_info": [
+          "glassosd",
+          "glassosd",
+          "0.1",
+          "1.2"
+        ]
+      },
+      {
+        "run": 9,
+        "cold_start_ms": 503.117,
+        "server_info": [
+          "glassosd",
+          "glassosd",
+          "0.1",
+          "1.2"
+        ]
+      },
+      {
+        "run": 10,
+        "cold_start_ms": 502.644,
+        "server_info": [
+          "glassosd",
+          "glassosd",
+          "0.1",
+          "1.2"
+        ]
+      }
+    ],
+    "summary": {
+      "n": 10,
+      "min_ms": 488.445,
+      "median_ms": 514.116,
+      "mean_ms": 526.475,
+      "p95_ms": 582.965,
+      "max_ms": 589.218
+    },
+    "median_ms": 514.116
+  }
+}

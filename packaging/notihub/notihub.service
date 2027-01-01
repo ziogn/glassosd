@@ -1,0 +1,17 @@
+[Unit]
+Description=notiHub — notification daemon, OSD and notification centre
+Documentation=https://github.com/ziogn/notiHub
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/notihub
+Restart=on-failure
+# Exit 0 when there is no display; never restart-loop into a teardown.
+RestartPreventExitStatus=0
+RestartSec=2
+Slice=background.slice
+
+[Install]
+WantedBy=graphical-session.target

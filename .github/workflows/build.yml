@@ -1,94 +1,131 @@
-# SPDX-FileCopyrightText: 2026 glassosd contributors
+# SPDX-FileCopyrightText: 2026 notiHub contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-name: build
+name: ci
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
-  # Catches the failure mode that matters most: someone adds a dependency and
-  # only discovers it is missing when a user tries to build.
-  compile:
+  debian:
+    name: deb (${{ matrix.key }})
     runs-on: ubuntu-latest
-    container: fedora:44
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:bookworm
+            key: debian-12
+          - image: ubuntu:24.04
+            key: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
-      - name: Install build dependencies
+      # The script installs the Rust toolchain, builds the .deb packages in the
+      # target's own base image, installs them, sends a first notification in a
+      # headless sway session and purges the packages again. Running it in
+      # Docker on the runner means every step executes inside the real target
+      # distribution, not on the GitHub runner's newer glibc.
+      - name: Build, install, smoke-test and uninstall
         run: |
-          dnf install -y --setopt=install_weak_deps=False \
-            cmake gcc-c++ ninja-build extra-cmake-modules dbus-devel \
-            qt6-qtbase-devel qt6-qtdeclarative-devel layer-shell-qt-devel \
-            kf6-kwindowsystem-devel kf6-kguiaddons-devel kf6-kconfig-devel \
-            kf6-ki18n-devel kf6-kglobalaccel-devel \
-            kf6-kstatusnotifieritem-devel kf6-kidletime-devel \
-            systemd-devel
-
-      - name: Configure
-        run: cmake -B build -GNinja -DCMAKE_BUILD_TYPE=Release
-
-      - name: Build
-        run: cmake --build build -j$(nproc)
-
-      # The part of glassosd that can be checked without a compositor: the
-      # queue, history, the rules engine and sound selection. Every one of
-      # these tests is a bug that reached a user first.
-      - name: Run the unit tests
-        run: ctest --test-dir build --output-on-failure
-
-      - name: Install into a staging root
-        run: DESTDIR=$PWD/stage cmake --install build
-
-      - name: Check the expected files landed
-        run: |
-          set -e
-          test -x stage/usr/local/bin/glassosd
-          test -x stage/usr/local/bin/glassosdctl
-          find stage -name 'glassosd.service' | grep -q .
-          # The unit must not point at a path CMake did not install to.
-          unit=$(find stage -name glassosd.service)
-          grep -q 'ExecStart=/usr/local/bin/glassosd' "$unit"
-          echo "install layout OK"
-
-  rpm:
-    runs-on: ubuntu-latest
-    container: fedora:44
-    steps:
-      # Before checkout, not after: without git in the container,
-      # actions/checkout silently downloads a tarball instead of cloning, and
-      # `git archive` in .copr/Makefile then has no repository to read.
-      - name: Install packaging tools
-        run: dnf install -y rpm-build rpmdevtools dnf5-plugins git make
-
-      - uses: actions/checkout@v7
-
-      - name: Trust the checkout
-        run: git config --global --add safe.directory "$PWD"
-
-      - name: Build the SRPM the same way COPR does
-        run: make -f .copr/Makefile srpm outdir=$PWD/srpm
-
-      - name: Install build dependencies from the spec
-        run: dnf builddep -y srpm/*.src.rpm
-
-      - name: Build the binary RPM
-        run: rpmbuild --rebuild srpm/*.src.rpm --define "_topdir $PWD/rpmbuild"
-
-      - name: Inspect the result
-        run: |
-          rpm -qlp rpmbuild/RPMS/*/*.rpm
-          rpm -qpR rpmbuild/RPMS/*/*.rpm
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            "${{ matrix.image }}" \
+            bash packaging/ci-deb.sh
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rpm
-          path: rpmbuild/RPMS/*/*.rpm
+          name: deb-${{ matrix.key }}
+          path: dist/*.deb
+          if-no-files-found: error
 
-  reuse:
+  rpm:
+    name: rpm (${{ matrix.key }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:42
+            key: fedora-42
+          - image: fedora:rawhide
+            key: fedora-rawhide
     steps:
-      - uses: actions/checkout@v7
-      - uses: fsfe/reuse-action@v6
+      - uses: actions/checkout@v4
+
+      - name: Build, install, smoke-test and uninstall
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            "${{ matrix.image }}" \
+            bash packaging/ci-rpm.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm-${{ matrix.key }}
+          path: |
+            dist/*.rpm
+            !dist/*.src.rpm
+          if-no-files-found: error
+
+  release:
+    name: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [debian, rpm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Publish the packages built on the oldest supported base (Debian 12 and
+      # Fedora 42) so one set of assets installs across every target release.
+      # The Ubuntu 24.04 and Rawhide matrix legs still build and smoke-test
+      # their own packages before this job is allowed to run.
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb-debian-12
+          path: artifacts/deb-debian-12
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rpm-fedora-42
+          path: artifacts/rpm-fedora-42
+
+      - name: Collect release packages and generate SHA-256 checksums
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp artifacts/deb-debian-12/*.deb dist/
+          cp artifacts/rpm-fedora-42/*.rpm dist/
+          cd dist
+          ls -l
+          sha256sum \
+            notihub_[0-9]*_amd64.deb \
+            notihub-notify-config_*.deb \
+            notihub-[0-9]*.x86_64.rpm \
+            notihub-notify-config-*.noarch.rpm > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            dist/*.deb dist/*.rpm dist/SHA256SUMS \
+            --title "notiHub ${GITHUB_REF_NAME#v}" \
+            --generate-notes

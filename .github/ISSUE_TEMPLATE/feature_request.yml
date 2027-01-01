@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest something glassosd should do
+description: Suggest something notiHub should do
 labels: [enhancement]
 body:
   - type: textarea

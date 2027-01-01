@@ -1,0 +1,23 @@
+[
+    {
+        "app": "合成应用 U",
+        "at": "2026-01-01T10:00:00Z",
+        "body": "未知键",
+        "desktopEntry": "",
+        "icon": "",
+        "id": 7,
+        "summary": "未知键标题",
+        "urgency": 1,
+        "image-data": {
+            "width": 1,
+            "height": 1
+        },
+        "futureField": true,
+        "category": "im.received",
+        "timeout": 5000
+    },
+    {
+        "app": "仅有两个字段",
+        "summary": "缺失字段"
+    }
+]

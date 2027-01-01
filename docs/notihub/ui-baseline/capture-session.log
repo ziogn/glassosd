@@ -1,0 +1,180 @@
+# ui-baseline capture 2027-01-01T03:23:50+08:00
+# root=/home/ziogn/vsprojects/glassosd work=/tmp/nh-ui-baseline-final2 out=docs/notihub/ui-baseline
+# bin=/home/ziogn/vsprojects/glassosd/build-local/glassosd sha256=478ad4d9a42fe4fbace4e659a635b50880fa46ccfcc036ec49e1cb279ffb6bf3
+# dbus address=unix:path=/tmp/nh-ui-baseline-final2/bus,guid=8b69204697a5dba08ed271a96b36abc6 pid=622639
+# build fakeinput exit=0
+# kwin pid=622667 socket=ui-baseline-622623 1200x1400 virtual
+# glassosd pid=622747 version=0.3.5
+== 1. popups ===============================
+# notify rc=0 app=Thunderbird summary=3 new messages
+# shot 01-popup-single cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/01-popup-single.png exit=0 size=1200x1400
+dismissed 1 notification(s)
+# ctl rc=0 :: glassosdctl dismiss
+== 2. coalesced burst ======================
+# notify rc=0 app=Thunderbird summary=Message 1
+# notify rc=0 app=Thunderbird summary=Message 2
+# notify rc=0 app=Thunderbird summary=Message 3
+# notify rc=0 app=Thunderbird summary=Message 4
+# notify rc=0 app=Thunderbird summary=Message 5
+# notify rc=0 app=Thunderbird summary=Message 6
+# notify rc=0 app=Thunderbird summary=Message 7
+# shot 02-popup-coalesced cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/02-popup-coalesced.png exit=0 size=1200x1400
+dismissed 1 notification(s)
+# ctl rc=0 :: glassosdctl dismiss
+== 3. critical + long text =================
+# notify rc=0 app=System summary=Storage almost full
+# shot 03-popup-critical-long cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/03-popup-critical-long.png exit=0 size=1200x1400
+dismissed 1 notification(s)
+# ctl rc=0 :: glassosdctl dismiss
+== 4. actions ==============================
+# notify rc=0 app=Calendar summary=Design review
+# shot 04-popup-actions cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/04-popup-actions.png exit=0 size=1200x1400
+dismissed 1 notification(s)
+# ctl rc=0 :: glassosdctl dismiss
+== 5. inline reply ========================
+# notify rc=0 app=Fractal summary=Marcus
+# shot 05-popup-inline-reply cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/05-popup-inline-reply.png exit=0 size=1200x1400
+dismissed 1 notification(s)
+# ctl rc=0 :: glassosdctl dismiss
+== 6. progress ============================
+# notify rc=0 app=Dolphin summary=Copying to Backup
+# shot 06-popup-progress cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/06-popup-progress.png exit=0 size=1200x1400
+dismissed 1 notification(s)
+# ctl rc=0 :: glassosdctl dismiss
+== 7. stack overflow ======================
+# notify rc=0 app=Mail summary=Weekly digest
+# notify rc=0 app=Chat summary=3 new messages
+# notify rc=0 app=Updates summary=Updates available
+# notify rc=0 app=Calendar summary=Standup in 5 minutes
+# notify rc=0 app=Music summary=Now playing
+# notify rc=0 app=System summary=Backup finished
+# shot 07-popup-stack-overflow cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/07-popup-stack-overflow.png exit=0 size=1200x1400
+dismissed 6 notification(s)
+# ctl rc=0 :: glassosdctl dismiss
+# locale LANG=zh_CN.UTF-8 LC_ALL=unset
+== 8. notification centre: existing history, clear, DND ==
+# shot 08-centre-existing-history cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/08-centre-existing-history.png exit=0 size=1200x1400
+# fakeinput click 1157 30 rc=0
+# shot 09-centre-empty cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/09-centre-empty.png exit=0 size=1200x1400
+# shot 10-centre-empty-dnd cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/10-centre-empty-dnd.png exit=0 size=1200x1400
+== 9. populated centre, grouping, search, drill-down ==
+# notify rc=0 app=Mail summary=Weekly digest
+# notify rc=0 app=Mail summary=Invoice 4021
+# notify rc=0 app=Mail summary=Team sync
+# notify rc=0 app=Mail summary=Security alert
+# notify rc=0 app=Chat summary=Design team
+# notify rc=0 app=Chat summary=Marcus
+# notify rc=0 app=Chat summary=Ada
+# notify rc=0 app=Chat summary=Ops
+# notify rc=0 app=Calendar summary=Design review
+# notify rc=0 app=Calendar summary=Standup in 5 minutes
+# notify rc=0 app=Updates summary=Updates available
+# shot 11-centre-populated cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/11-centre-populated.png exit=0 size=1200x1400
+# fakeinput click 1000 140 rc=0
+# fakeinput type Inbox rc=0
+# shot 12-centre-search-group-collapsed cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/12-centre-search-group-collapsed.png exit=0 size=1200x1400
+# fakeinput click 900 181 rc=0
+# shot 13-centre-group-expanded cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/13-centre-group-expanded.png exit=0 size=1200x1400
+# fakeinput click 1136 181 rc=0
+# shot 14-centre-app-settings cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/14-centre-app-settings.png exit=0 size=1200x1400
+== 10. search results, Escape clear, empty state ==
+# fakeinput click 1000 140 rc=0
+# fakeinput type Marcus rc=0
+# shot 15-centre-search-results cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/15-centre-search-results.png exit=0 size=1200x1400
+# fakeinput key 1 rc=0
+# shot 16-centre-search-escape-cleared cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/16-centre-search-escape-cleared.png exit=0 size=1200x1400
+# fakeinput click 1000 140 rc=0
+# fakeinput type qqqq rc=0
+# shot 17-centre-search-empty cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/17-centre-search-empty.png exit=0 size=1200x1400
+== 11. configure view: 8 categories, Back, Escape ==
+# fakeinput click 1086 30 rc=0
+# shot 18-config-basic cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/18-config-basic.png exit=0 size=1200x1400
+# fakeinput click 850 184 rc=0
+# shot 19-config-panel cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/19-config-panel.png exit=0 size=1200x1400
+# fakeinput click 850 238 rc=0
+# shot 20-config-popups cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/20-config-popups.png exit=0 size=1200x1400
+# fakeinput click 850 290 rc=0
+# shot 21-config-grouping cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/21-config-grouping.png exit=0 size=1200x1400
+# fakeinput click 850 342 rc=0
+# shot 22-config-privacy cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/22-config-privacy.png exit=0 size=1200x1400
+# fakeinput click 850 394 rc=0
+# shot 23-config-theme cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/23-config-theme.png exit=0 size=1200x1400
+# fakeinput click 850 446 rc=0
+# shot 24-config-font cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/24-config-font.png exit=0 size=1200x1400
+# fakeinput click 850 498 rc=0
+# shot 25-config-apps cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/25-config-apps.png exit=0 size=1200x1400
+# fakeinput click 1157 30 rc=0
+# shot 26-config-back-returns-list cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/26-config-back-returns-list.png exit=0 size=1200x1400
+# fakeinput click 1086 30 rc=0
+# fakeinput click 850 149 rc=0
+# fakeinput key 1 rc=0
+# shot 27-config-escape-returns-list cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/27-config-escape-returns-list.png exit=0 size=1200x1400
+== 12. OSD (NOT captured; known build-local defect) ==
+# OSD shots skipped (known defect; see docs/notihub/ui-baseline.md)
+== 13. light theme ==
+# notify rc=0 app=Thunderbird summary=3 new messages
+# shot 29-popup-light-theme cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/29-popup-light-theme.png exit=0 size=1200x1400
+# shot 30-centre-light-theme cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/30-centre-light-theme.png exit=0 size=1200x1400
+== 14. accent colour ==
+# notify rc=0 app=Thunderbird summary=Accent test
+# shot 31-popup-accent cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/31-popup-accent.png exit=0 size=1200x1400
+== 15. languages: zh_CN and system ==
+# notify rc=0 app=Thunderbird summary=3 new messages
+# shot 32-popup-zh-CN cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/32-popup-zh-CN.png exit=0 size=1200x1400
+# shot 33-centre-zh-CN cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/33-centre-zh-CN.png exit=0 size=1200x1400
+# shot 34-centre-system-zh-locale cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/34-centre-system-zh-locale.png exit=0 size=1200x1400
+== 16. history at capacity (200) via DND + 205 notifications ==
+# fakeinput click 1157 30 rc=0
+# bulk notify ok=205/205
+# shot 35-centre-full-200 cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/35-centre-full-200.png exit=0 size=1200x1400
+== 17. width 320 + scale variants ==
+# notify rc=0 app=Thunderbird summary=Narrow scale 125
+# shot 36-popup-narrow-scale125 cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/36-popup-narrow-scale125.png exit=0 size=1200x1400
+# notify rc=0 app=Thunderbird summary=Scale 150
+# shot 37-popup-scale150 cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/37-popup-scale150.png exit=0 size=1200x1400
+# notify rc=0 app=Thunderbird summary=Scale 200
+# shot 38-popup-scale200 cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/38-popup-scale200.png exit=0 size=1200x1400
+# notify rc=0 app=Thunderbird summary=Scale 060
+# shot 39-popup-scale060 cmd=spectacle -b -f -n -o /tmp/nh-ui-baseline-final2/full/39-popup-scale060.png exit=0 size=1200x1400
+== 18. reference screenshots (existing real-desktop captures) ==
+# ref ref-01-notification.png <- screenshots/01-notification.png size=1600x1000 sha256=87bde03a466cb13c59407b0a817bc15da7823b16d93a8ba253c4403796ae1677
+# ref ref-02-grouping.png <- screenshots/02-grouping.png size=620x775 sha256=419070a3b94618ad11759d50118f526f31c1fe3c0e0a839fc9de6785ad10520d
+# ref ref-03-actions.png <- screenshots/03-actions.png size=620x795 sha256=dd03c8aab3107e6be253526cab25341acacae77f7615addc8114df8282b0cc77
+# ref ref-04-osd.png <- screenshots/04-osd.png size=1600x279 sha256=55cb6294f03a1dca7744e9ce5bfc22452b9c4301b27bf40678db27c887b41aaa
+# ref ref-05-centre.png <- screenshots/05-centre.png size=620x1240 sha256=f5179f4d990a53e13c80523725d77488d7bfaaeed8dd58b80bb3d8952b45e34e
+# ref ref-06-busy.png <- screenshots/06-busy.png size=620x1054 sha256=c465ba9dece3b65f2567f042ec37814a8f03984250282c293153812196c2074a
+== logs ===================================
+--- osd.log (tail) ---
+glassosd: mask for 0x56456c199700 -> 54 rect(s), bounds 698,43 694x499 (window 1434x227)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 1434x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 1434x227)
+Connection failure: Connection refused
+pa_context_connect() failed: Connection refused
+glassosd: mask for 0x56456c199700 -> 54 rect(s), bounds 698,42 694x500 (window 1434x227)
+qt.svg: <use> element image0 in wrong context!
+glassosd: mask for 0x56456c1afa10 -> 71 rect(s), bounds -13,19 298x124 (window 384x208)
+glassosd: mask for 0x56456c199700 -> 64 rect(s), bounds 698,43 1144x499 (window 1884x254)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 1884x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 1884x254)
+glassosd: mask for 0x56456c199700 -> 64 rect(s), bounds 698,42 1144x500 (window 1884x254)
+qt.svg: <use> element image0 in wrong context!
+glassosd: mask for 0x56456c1afa10 -> 23 rect(s), bounds 91,62 90x37 (window 174x121)
+glassosd: mask for 0x56456c199700 -> 38 rect(s), bounds 354,43 457x499 (window 624x254)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 624x1)
+qrc:/qt/qml/org/glassosd/ui/qml/HistoryPanel.qml:731: TypeError: Property 'trimmed' of object  is not a function
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 624x178)
+glassosd: mask for 0x56456c199700 -> 38 rect(s), bounds 354,42 457x500 (window 624x178)
+glassosd: mask for 0x56456c1afa10 -> 35 rect(s), bounds 62,50 148x62 (window 234x146)
+glassosd: mask for 0x56456c199700 -> 44 rect(s), bounds 562,43 380x499 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x200)
+glassosd: mask for 0x56456c199700 -> 25 rect(s), bounds 698,501 113x41 (window 984x1)
+--- kwin.log (tail) ---
+Accepting client connections on sockets: QList("ui-baseline-622623")
+"applications.menu"  not found in  QList()
+amdgpu: amdgpu_cs_ctx_create2 failed. (-13)
+amdgpu: amdgpu_cs_ctx_create2 failed. (-13)
+kwin_screencast: Failed to connect PipeWire context
+== capture done; glassosd errors counted: 280 ==
+# captured shots: 38

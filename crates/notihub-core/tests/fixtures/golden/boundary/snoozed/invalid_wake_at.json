@@ -1,0 +1,21 @@
+[
+    {
+        "wakeAt": "not-a-date",
+        "app": "无效时间",
+        "summary": "跳过 1"
+    },
+    {
+        "app": "缺少 wakeAt",
+        "summary": "跳过 2"
+    },
+    {
+        "wakeAt": 12345,
+        "app": "非字符串 wakeAt",
+        "summary": "跳过 3"
+    },
+    {
+        "wakeAt": "2030-01-01T00:00:00Z",
+        "app": "有效条目",
+        "summary": "保留"
+    }
+]

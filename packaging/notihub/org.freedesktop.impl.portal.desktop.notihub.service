@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.notihub
+Exec=/usr/bin/notihub
+SystemdService=notihub.service
