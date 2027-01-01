@@ -5,7 +5,7 @@
 - 分支：`feat/code-review-2027-01-02`，审查基线 HEAD `b7ad910020cd9a842c139cbc2a00ff31a86b9afb`（`main`）
 - 范围：`crates/` 下 6 个 crate（core、daemon、ui、extras、system、cli）的 `src/` 与测试
 - 方式：只读；6 个只读子代理并行审查，主代理回读源码片段复核关键结论
-- 状态：本次只读审查，未修复问题；共记录 47 条问题，全部为「未修复」
+- 状态：47 条问题已在 `fix/code-review-2027-01-02` 提交 `0ef3658` 修复并补回归测试，详见「四、修复状态」
 
 ## 一、当前代码情况
 
@@ -409,14 +409,64 @@
 
 ## 四、修复状态
 
-本次为只读审查，未修改任何源码、测试、配置或 CI；上列 47 条问题全部为「未修复」。本报告为审查分支唯一新增文件。
+47 条问题已全部在 `fix/code-review-2027-01-02` 分支修复并补充回归测试，源码/测试提交为 `0ef3658`；下表所有「已修复」均指该提交。
+
+| 编号 | 状态 | 修复位置（文件:行） | 回归测试 |
+| --- | --- | --- | --- |
+| 1 | 已修复 | `crates/notihub-cli/src/ctl.rs:1846-1940`（备份失败直接中止） | `import_backup_failure_aborts_without_overwriting_existing_config` |
+| 2 | 已修复 | `crates/notihub-cli/src/ctl.rs:2062`（临时文件+rename，0600） | `import_overwrites_atomically_with_mode_0600` |
+| 3 | 已修复 | `crates/notihub-core/src/migration.rs:606-627`、`setup.rs:968-1090` | `legacy_portal_detection_reads_config_without_modifying_it`、`setup_recognizes_notihub_in_multi_backend_portal_config`、`setup_preserves_other_backends_when_adding_notihub` |
+| 4 | 已修复 | `crates/notihub-daemon/src/jobs.rs:594-767`（quiet/lock 保留 pending final） | `quiet_retains_final_job_until_dnd_clears` |
+| 5 | 已修复 | `crates/notihub-daemon/src/handle.rs:560-886`（锁外 IO、回锁校验 revision） | `stale_config_commit_is_rejected` |
+| 6 | 已修复 | `crates/notihub-core/src/model.rs:316-396`、`handle.rs:219`、`popup.rs:36-41` | `locked_closing_cards_follow_privacy_in_snapshot`、`locked_closing_hide_row_text_is_not_rendered` 等 4 条 |
+| 7 | 已修复 | `crates/notihub-core/src/font.rs:502-523、726-812` | `font_write_refuses_readonly_and_corrupt_files_without_overwriting`、`post_write_validation_rejects_non_object_json` |
+| 8 | 已修复 | `crates/notihub-core/src/font.rs:658-841`、`adapter.rs:674` | `font_write_refuses_readonly_and_corrupt_files_without_overwriting`、`corrupt_fonts_file_is_not_overwritten_and_error_is_kept` |
+| 9 | 已修复 | `crates/notihub-core/src/setup.rs:1051-1265`（含失败后重试状态） | `setup_reports_restart_failures_as_failed_steps`、`setup_retries_portal_restart_after_previous_failure` |
+| 10 | 已修复 | `crates/notihub-core/src/setup.rs:423-448、1690-1754`（比对 written） | `undo_refuses_to_overwrite_a_file_modified_after_setup` |
+| 11 | 已修复 | `crates/notihub-core/src/snooze.rs:281-309`、`handle.rs:734、1518`、`model.rs:833` | `try_snooze_reports_save_failure_and_rolls_back`、`snooze_failure_keeps_notification_open`、`snooze_requested_failure_restores_row_without_duplicates` |
+| 12 | 已修复 | `crates/notihub-daemon/src/jobs.rs:829-976`（退避重连、重连对账、纳入 loop_tasks） | `monitor_task_is_tracked_and_reconnects_until_shutdown`、`reconnect_reconcile_drops_jobs_ended_during_gap`、`monitor_backoff_escalates_on_flapping_and_resets_after_stable_session` |
+| 13 | 已修复 | `crates/notihub-daemon/src/watchers.rs:160-232`、`handle.rs:1043` | `watcher_backoff_doubles_and_caps`、`watcher_lost_clears_inhibitions` |
+| 14 | 已修复 | `crates/notihub-daemon/src/jobs.rs:849-861`、`handle.rs:861` | `reconcile_drops_closed_and_untracked_jobs` |
+| 15 | 已修复 | `crates/notihub-daemon/src/handle.rs:1060-1252` | `control_toggle_dnd_is_atomic_under_concurrency` |
+| 16 | 已修复 | `crates/notihub-daemon/src/portal_relay.rs:722`、`daemon.rs:375` | `portal_relay_ready_after_signal_subscription` |
+| 17 | 已修复 | `crates/notihub-daemon/src/state.rs:415`、`daemon.rs:105` | `shutdown_flushes_pending_history_save` |
+| 18 | 已修复 | `crates/notihub-daemon/src/portal_relay.rs:376-390`（复用 direct 解析） | `relay_translate_reuses_direct_sound_and_persistent_hints` |
+| 19 | 已修复 | `crates/notihub-ui/src/app.rs:925-937`、`adapter.rs:271` | `apps_category_loads_apps_and_services_and_keeps_refreshed_services`、`services_backend_injects_systemd_units` |
+| 20 | 已修复 | `crates/notihub-ui/src/app.rs:510、1040`、`views/config.rs` | `app_drafts_use_effective_values_and_clear_after_saves` |
+| 21 | 已修复 | `crates/notihub-ui/src/app.rs:911`（统一 ensure_writable） | `read_only_config_rejects_every_write_entry_without_saved_notice`、`config_success_notice_waits_for_daemon_confirmation`、`style_and_font_notice_waits_for_applied_style` |
+| 22 | 已修复 | `crates/notihub-cli/src/ctl.rs:2052-2167`（含祖先逐级校验） | `copy_tree_rejects_existing_target_symlinks_before_writing`、`rejects_symlinked_ancestor_directories_before_writing` |
+| 23 | 已修复 | `crates/notihub-cli/src/client.rs:21、112-178、294` | `zbus_client_times_out_and_reconnects_after_a_stalled_call` |
+| 24 | 已修复 | `crates/notihub-core/src/config.rs:290`、`crates/notihub-cli/src/parse.rs:116` | `rejects_unsafe_section_names`、`rule_and_focus_names_reject_invalid_characters`、`rule_and_focus_names_are_validated_by_cli` |
+| 25 | 已修复 | `crates/notihub-core/src/sound.rs:378`、`handle.rs:919-931`、`state.rs:263-265` | `sound_gate_volume_timer_rechecks_osd_enabled_and_sound`、`apply_loaded_config_clears_volume_sound_deadline` |
+| 26 | 已修复 | `crates/notihub-core/src/model.rs:617-670` | `replace_by_tag_skips_closing_rows` |
+| 27 | 已修复 | `crates/notihub-core/src/model.rs:584-670` | `replace_by_id_inherits_image_in_displayed_and_waiting`、`replace_by_tag_inherits_image_in_displayed_and_waiting` |
+| 28 | 已修复 | `crates/notihub-core/src/model.rs:783-800` | `dismiss_all_and_hide_for_centre_count_only_live_rows` |
+| 29 | 已修复 | `crates/notihub-core/src/sound.rs:378-401` | `sound_gate_volume_shares_osd_min_gap_and_last_osd` |
+| 30 | 已修复 | `crates/notihub-core/src/history.rs:711-837` | `history_save_failure_retries_after_bounded_delay`、`history_split_save_api_hands_off_and_finishes_off_lock` |
+| 31 | 已修复 | `crates/notihub-core/src/paths.rs:26-59` | `relative_xdg_override_falls_back_to_default`、`relative_runtime_and_data_dirs_are_ignored` |
+| 32 | 已修复 | `crates/notihub-core/src/setup.rs:124-190` | `setup_atomic_writes_preserve_existing_mode_and_create_new_files_0600` |
+| 33 | 已修复 | `crates/notihub-core/src/setup.rs:913-923、1172-1184` | `setup_cleans_up_backup_when_portal_or_autostart_write_fails` |
+| 34 | 已修复 | `crates/notihub-core/src/theme.rs:2001-2088` | `themeconfig_style_edit_rechecks_directory_boundary_before_write` |
+| 35 | 已修复 | `crates/notihub-core/src/notifyconfig.rs:510-552` | `restart_daemon_reports_process_exit_status` |
+| 36 | 已修复 | `crates/notihub-system/src/lib.rs:22-65`、`mpris.rs:44-219`、`adapter.rs:986` | `external_command_times_out_and_kills_child`、`external_command_bounds_reader_wait_when_grandchild_holds_stdout`、`mpris_method_calls_time_out_instead_of_blocking`、`hanging_system_call_returns_none_at_timeout` |
+| 37 | 已修复 | `crates/notihub-system/src/lib.rs:102-267`（单实例+Drop join） | `system_monitor_start_is_singleton_and_drop_joins_the_thread` |
+| 38 | 已修复 | `crates/notihub-cli/src/help.rs:6`（`env!("CARGO_PKG_VERSION")`） | `version_is_derived_from_package_version` |
+| 39 | 已修复 | `crates/notihub-ui/src/views/config.rs:348-354` | `language_alias_matches_canonical_choice` |
+| 40 | 已修复 | `crates/notihub-extras/src/lock.rs:177` | `fn_lock_skips_unreadable_candidate_and_uses_next_device` |
+| 41 | 已修复 | `crates/notihub-extras/src/shortcuts.rs:219、326-340` | `match_rule_filters_by_kglobalaccel_well_known_name`、`verified_signal_requires_current_owner_and_path`、伪造 sender 集成用例 |
+| 42 | 已修复 | `crates/notihub-daemon/src/portal_relay.rs:70-104、570` | `closed_before_reply_records_single_use_tombstone` |
+| 43 | 已修复 | `crates/notihub-daemon/src/dbus_notify.rs:59-81` | `urgency_uses_exact_u64_values_and_falls_back_to_normal` |
+| 44 | 已修复（限制见注） | `crates/notihub-daemon/src/dbus_control.rs:17-54、95-157` | `control_rejects_missing_or_empty_sender`、`control_clips_long_caller_strings_by_character`、`control_reload_is_rate_limited` |
+| 45 | 已修复 | `crates/notihub-daemon/src/log.rs:83-100`、`tests/migration.rs:17-157` | `startup_migrates_copies_once_and_does_not_log_private_content` |
+| 46 | 已修复 | `crates/notihub-core/src/font.rs:296-385`、`crates/notihub-ui/src/style.rs:424-431`、`app.rs:258-269、780-783、1551` | `font_environment_cache_reuses_result_until_directory_stamp_changes`、`deferred_font_overrides_avoid_environment_probe`、`startup_style_defers_font_probe_and_refreshes_when_warm` |
+| 47 | 已修复 | `crates/notihub-core/src/history.rs:958`、`crates/notihub-daemon/src/handle.rs:1677` | `history_mark_read_clears_unread_without_touching_view_or_saving`、`history_mark_read_keeps_panel_closed_and_rows` |
+
+注：第 44 条按建议做了 sender 非空校验、字符串长度上限与 Reload 500ms 限频，并在 `dbus_control.rs` 注释说明调用策略；未新增调用者白名单，`/Control` 仍位于用户 session bus，同一用户会话内进程可调用（与原有信任模型一致）。
 
 ## 验证记录
 
-- `git rev-parse --abbrev-ref HEAD` → EXIT 0；输出 `feat/code-review-2027-01-02`。
-- `git rev-parse HEAD` → EXIT 0；输出 `b7ad910020cd9a842c139cbc2a00ff31a86b9afb`。
-- `git status --porcelain` → EXIT 0；输出为空（工作区干净）。
-- `find crates -name '*.rs' | wc -l` → EXIT 0；输出 `84`。
-- `find crates -name '*.rs' -print0 | xargs -0 wc -l` → EXIT 0；总计 `50927` 行。
-- `cargo test --workspace` → EXIT 0；28 个 `test result`，483 passed / 0 failed / 0 ignored；日志 `/tmp/review/cargo-test.log`。
-- 失败用例：无。未执行 `cargo fmt`、`cargo clippy`、`cargo test --locked`；未启动 daemon/GUI，未做真实 D-Bus/portal 集成验证。
+- `git rev-parse --abbrev-ref HEAD` → EXIT 0；输出 `fix/code-review-2027-01-02`。
+- 源码/测试提交 `0ef3658`（`fix: address 47 code review findings with regression tests`）；报告更新单独提交。
+- `cargo test --workspace` → EXIT 0；28 个 `test result`，563 passed / 0 failed / 0 ignored（修复前基线 483 passed）；日志 `/tmp/fix-workspace-test2.log`。
+- `git diff --check` → EXIT 0；无空白错误。
+- 失败用例：无。未执行 `cargo fmt`、`cargo clippy`、`cargo test --locked`；未启动 daemon/GUI，未做真实 D-Bus/portal、systemd、锁屏、音频、MPRIS、kglobalaccel 集成验证，相关回归用例均基于 mock/临时目录。
