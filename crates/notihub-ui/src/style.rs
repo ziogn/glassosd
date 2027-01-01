@@ -419,6 +419,24 @@ pub struct StyleOverrides {
     pub theme_paths: Option<ThemePaths>,
 }
 
+/// True when building a UiStyle would have to probe the machine's font
+/// environment (fc-list / fc-match) unless overrides were supplied.
+pub fn needs_font_environment(overrides: &StyleOverrides) -> bool {
+    overrides.installed_fonts.is_none() && overrides.system_font.is_none()
+}
+
+/// Pin the font environment to empty placeholders so an initial style build
+/// can run on the UI thread while the real environment is warmed in the
+/// background. The caller refreshes the style once warming completes.
+pub fn deferred_font_overrides(overrides: &StyleOverrides) -> StyleOverrides {
+    let mut deferred = overrides.clone();
+    if needs_font_environment(&deferred) {
+        deferred.installed_fonts = Some(Vec::new());
+        deferred.system_font = Some(String::new());
+    }
+    deferred
+}
+
 #[derive(Debug, Clone)]
 pub struct UiStyle {
     pub tokens: ThemeTokens,
@@ -1068,6 +1086,18 @@ mod tests {
         assert!(validate_style_value("radius.card", "9999").is_err());
         assert!(validate_style_value("radius.card", "abc").is_err());
         assert!(validate_style_value("bogus", "1").is_err());
+    }
+
+    #[test]
+    fn deferred_font_overrides_avoid_environment_probe() {
+        let overrides = StyleOverrides::default();
+        assert!(needs_font_environment(&overrides));
+        let deferred = deferred_font_overrides(&overrides);
+        assert!(!needs_font_environment(&deferred));
+        let snap = UISnapshot::default();
+        let style = UiStyle::from_snapshot(&snap, &deferred);
+        assert!(style.installed_fonts.is_empty());
+        assert_eq!(style.system_font, "");
     }
 
     #[test]

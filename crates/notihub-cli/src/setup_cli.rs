@@ -272,7 +272,7 @@ mod tests {
         for lang in [Lang::En, Lang::ZhCn] {
             let (code, out, _) = run(&env, lang, &["--version"], "");
             assert_eq!(code, 0);
-            assert_eq!(out, "1.0.0\n");
+            assert_eq!(out, format!("{}\n", help::VERSION));
         }
         assert_eq!(*env.fs.writes.borrow(), 0);
         assert!(env.runner.calls.borrow().is_empty());

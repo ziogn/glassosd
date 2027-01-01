@@ -110,6 +110,11 @@ impl BurstGate {
         true
     }
 
+    /// Drop any owed volume sound (OSD disabled or silenced, #25).
+    pub fn cancel(&mut self) {
+        self.active = false;
+    }
+
     /// Milliseconds still to wait before the owed sound may fire.
     pub fn remaining_ms(&self, now_ms: i64) -> i64 {
         if !self.active {
@@ -371,11 +376,29 @@ impl SoundGate {
     /// Volume timers re-arm on every step; when the timer fires, either ask
     /// for a re-arm (fired early) or play the owed sound exactly once.
     pub fn volume_timer_fired(&mut self, now_ms: i64) -> VolumeOutcome {
+        // OSD settings may have changed after the burst was scheduled: re-check
+        // at firing time and drop the owed sound instead of playing it.
+        if !self.settings.osd_enabled || self.settings.osd_sound == "none" {
+            self.volume_gate.cancel();
+            return VolumeOutcome::NotDue;
+        }
+        if !self.volume_gate.is_active() {
+            return VolumeOutcome::NotDue;
+        }
         let left = self.volume_gate.remaining_ms(now_ms);
         if left > 0 {
             return VolumeOutcome::Wait { delay_ms: left };
         }
+        // Share the ordinary OSD throttle: a volume sound must also respect
+        // min_osd_gap since the last OSD sound played (#29).
+        let gap_wait = self
+            .last_osd_ms
+            .map_or(0, |last| self.settings.min_osd_gap_ms - (now_ms - last));
+        if gap_wait > 0 {
+            return VolumeOutcome::Wait { delay_ms: gap_wait };
+        }
         if self.volume_gate.finish(now_ms) {
+            self.last_osd_ms = Some(now_ms);
             VolumeOutcome::Play { name: self.volume_sound_name() }
         } else {
             VolumeOutcome::NotDue
@@ -813,5 +836,77 @@ mod tests {
         gate.set_quiet_ms(-50);
         assert_eq!(gate.settings().volume_quiet_ms, 0);
         assert_eq!(gate.volume_gate().quiet_ms(), 0);
+    }
+
+    #[test]
+    fn sound_gate_volume_timer_rechecks_osd_enabled_and_sound() {
+        let mut gate = SoundGate::default();
+        let mut settings = gate.settings().clone();
+        settings.osd_enabled = true;
+        gate.set_settings(settings);
+        assert_eq!(
+            gate.on_osd_event("audio-volume-change", 1000),
+            OsdAction::ScheduleVolume { delay_ms: 350 }
+        );
+        let mut settings = gate.settings().clone();
+        settings.osd_enabled = false;
+        gate.set_settings(settings);
+        assert_eq!(gate.volume_timer_fired(1350), VolumeOutcome::NotDue);
+        assert!(!gate.volume_gate().is_active());
+        // Re-enabling later must not revive the dropped burst.
+        let mut settings = gate.settings().clone();
+        settings.osd_enabled = true;
+        gate.set_settings(settings);
+        assert_eq!(gate.volume_timer_fired(1400), VolumeOutcome::NotDue);
+
+        let mut gate = SoundGate::default();
+        let mut settings = gate.settings().clone();
+        settings.osd_enabled = true;
+        gate.set_settings(settings);
+        assert_eq!(
+            gate.on_osd_event("audio-volume-change", 1000),
+            OsdAction::ScheduleVolume { delay_ms: 350 }
+        );
+        let mut settings = gate.settings().clone();
+        settings.osd_sound = "none".into();
+        gate.set_settings(settings);
+        assert_eq!(gate.volume_timer_fired(1350), VolumeOutcome::NotDue);
+        assert!(!gate.volume_gate().is_active());
+        let mut settings = gate.settings().clone();
+        settings.osd_sound.clear();
+        gate.set_settings(settings);
+        assert_eq!(gate.volume_timer_fired(1400), VolumeOutcome::NotDue);
+    }
+
+    #[test]
+    fn sound_gate_volume_shares_osd_min_gap_and_last_osd() {
+        let mut gate = SoundGate::default();
+        let mut settings = gate.settings().clone();
+        settings.osd_enabled = true;
+        settings.min_osd_gap_ms = 100;
+        gate.set_settings(settings);
+        assert_eq!(
+            gate.on_osd_event("audio-volume-change", 1000),
+            OsdAction::ScheduleVolume { delay_ms: 350 }
+        );
+        // An ordinary OSD sound plays inside the volume burst window.
+        assert_eq!(gate.on_osd_event("bell", 1320), OsdAction::Play { name: "bell".into() });
+        // The volume sound is due at 1350 but must wait for the shared gap.
+        assert_eq!(
+            gate.volume_timer_fired(1350),
+            VolumeOutcome::Wait { delay_ms: 70 }
+        );
+        assert_eq!(
+            gate.volume_timer_fired(1419),
+            VolumeOutcome::Wait { delay_ms: 1 }
+        );
+        assert_eq!(
+            gate.volume_timer_fired(1420),
+            VolumeOutcome::Play { name: "audio-volume-change".into() }
+        );
+        assert_eq!(gate.last_osd_ms, Some(1420));
+        // And the volume sound updates the shared throttle for ordinary OSD.
+        assert_eq!(gate.on_osd_event("bell", 1450), OsdAction::Ignore);
+        assert_eq!(gate.on_osd_event("bell", 1520), OsdAction::Play { name: "bell".into() });
     }
 }

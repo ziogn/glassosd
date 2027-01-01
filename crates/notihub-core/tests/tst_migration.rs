@@ -15,8 +15,8 @@ use notihub_core::migration::{
 use notihub_core::paths::XdgPaths;
 use notihub_core::setup::{
     portal_conf_contents, portal_conf_notification_backend, run, run_setup, run_undo, CmdOutput,
-    Message, SetupEnv, SetupFs, SetupOptions, SetupReport, SetupRunner, StepStatus, CONFLICTING_DAEMONS,
-    PORTAL_INTERFACE_KEY, SETUP_STATE_FILE,
+    Message, SetupEnv, SetupFs, SetupOptions, SetupReport, SetupRunner, StepStatus, SystemFs,
+    CONFLICTING_DAEMONS, PORTAL_INTERFACE_KEY, SETUP_STATE_FILE,
 };
 
 const BUSCTL_ARGS: [&str; 8] = [
@@ -37,6 +37,7 @@ struct MemFs {
     writes: RefCell<Vec<PathBuf>>,
     removals: RefCell<Vec<PathBuf>>,
     fail_atomic: RefCell<Option<PathBuf>>,
+    fail_write: RefCell<Option<PathBuf>>,
 }
 
 impl MemFs {
@@ -61,6 +62,9 @@ impl MemFs {
     fn fail_atomic(&self, path: &str) {
         *self.fail_atomic.borrow_mut() = Some(PathBuf::from(path));
     }
+    fn fail_write(&self, path: &str) {
+        *self.fail_write.borrow_mut() = Some(PathBuf::from(path));
+    }
 }
 
 impl SetupFs for MemFs {
@@ -69,6 +73,9 @@ impl SetupFs for MemFs {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not found"))
     }
     fn write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+        if self.fail_write.borrow().as_deref() == Some(path) {
+            return Err(io::Error::new(io::ErrorKind::Other, "injected write failure"));
+        }
         if let Some(parent) = path.parent() { self.add_dirs(parent); }
         self.files.borrow_mut().insert(path.to_path_buf(), data.to_vec());
         self.writes.borrow_mut().push(path.to_path_buf());
@@ -472,9 +479,12 @@ fn migration_handles_missing_and_unrecognized_theme_entries() {
 fn legacy_portal_detection_reads_config_without_modifying_it() {
     assert!(portals_conf_uses_legacy_backend("[preferred]\norg.freedesktop.impl.portal.Notification=glassosd\n"));
     assert!(portals_conf_uses_legacy_backend("org.freedesktop.impl.portal.Notification = gtk, glassosd # fallback"));
+    assert!(portals_conf_uses_legacy_backend("[preferred]\norg.freedesktop.impl.portal.Notification=gtk;glassosd\n"));
+    assert!(portals_conf_uses_legacy_backend("org.freedesktop.impl.portal.Notification=glassosd;gtk"));
     assert!(!portals_conf_uses_legacy_backend("# org.freedesktop.impl.portal.Notification=glassosd"));
     assert!(!portals_conf_uses_legacy_backend("; org.freedesktop.impl.portal.Notification=glassosd"));
     assert!(!portals_conf_uses_legacy_backend("org.freedesktop.impl.portal.Notification=notihub"));
+    assert!(!portals_conf_uses_legacy_backend("org.freedesktop.impl.portal.Notification=notihub;gtk"));
     assert!(!portals_conf_uses_legacy_backend("org.freedesktop.impl.portal.Notification=gtk # glassosd"));
     assert!(!portals_conf_uses_legacy_backend("org.freedesktop.impl.portal.FileChooser=glassosd"));
 
@@ -867,8 +877,195 @@ fn setup_options_messages_and_portal_helpers() {
     let sway = portal_conf_contents("sway");
     assert!(sway.contains("default=sway"));
     assert_eq!(portal_conf_notification_backend(&contents).as_deref(), Some("notihub"));
-    assert_eq!(portal_conf_notification_backend("[preferred]\norg.freedesktop.impl.portal.Notification = gtk, glassosd ; x\n").as_deref(), Some("gtk, glassosd"));
+    assert_eq!(portal_conf_notification_backend("[preferred]\norg.freedesktop.impl.portal.Notification = gtk, glassosd ; x\n").as_deref(), Some("gtk, glassosd ; x"));
+    assert_eq!(portal_conf_notification_backend("[preferred]\norg.freedesktop.impl.portal.Notification=notihub;glassosd # comment\n").as_deref(), Some("notihub;glassosd"));
     assert_eq!(portal_conf_notification_backend("# org.freedesktop.impl.portal.Notification=glassosd\n").as_deref(), None);
     assert_eq!(portal_conf_notification_backend("").as_deref(), None);
     assert_eq!(PORTAL_INTERFACE_KEY, "org.freedesktop.impl.portal.Notification");
+}
+
+#[test]
+fn setup_recognizes_notihub_in_multi_backend_portal_config() {
+    let mut env = full_env();
+    env.desktop = "Sway".to_string();
+    let fs = MemFs::new();
+    let multi = b"[preferred]\norg.freedesktop.impl.portal.Notification=notihub;glassosd\n".to_vec();
+    fs.put("/home/tester/.config/xdg-desktop-portal/portals.conf", &multi);
+    fs.put("/usr/share/xdg-desktop-portal/portals/notihub.portal", b"portal\n");
+    let runner = TestRunner::new();
+    runner.ok("systemctl", &["--user", "is-enabled", "notihub.service"], "enabled\n");
+
+    let report = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(report.is_success(), "steps: {:?}", report.steps);
+    assert!(step_status(&report, "portal").contains(&&StepStatus::AlreadyDone), "steps: {:?}", report.steps);
+    let written = String::from_utf8(fs.get("/home/tester/.config/xdg-desktop-portal/portals.conf").unwrap()).unwrap();
+    assert_eq!(written.as_bytes(), multi.as_slice(), "multi-backend config must be left intact");
+    assert!(!runner.ran("restart xdg-desktop-portal.service"));
+}
+
+#[test]
+fn setup_preserves_other_backends_when_adding_notihub() {
+    let mut env = full_env();
+    env.desktop = "Sway".to_string();
+    let fs = MemFs::new();
+    let original = b"[preferred]\norg.freedesktop.impl.portal.Notification=gtk;glassosd\n".to_vec();
+    fs.put("/home/tester/.config/xdg-desktop-portal/portals.conf", &original);
+    fs.put("/usr/share/xdg-desktop-portal/portals/notihub.portal", b"portal\n");
+    let runner = TestRunner::new();
+    runner.ok("systemctl", &["--user", "is-enabled", "notihub.service"], "enabled\n");
+
+    let report = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(report.is_success(), "steps: {:?}", report.steps);
+    assert!(step_status(&report, "portal").contains(&&StepStatus::Changed));
+    let written = String::from_utf8(fs.get("/home/tester/.config/xdg-desktop-portal/portals.conf").unwrap()).unwrap();
+    assert!(written.contains("Notification=notihub;gtk;glassosd\n"), "{written}");
+    let sway = String::from_utf8(fs.get("/home/tester/.config/xdg-desktop-portal/sway-portals.conf").unwrap()).unwrap();
+    assert!(sway.contains("Notification=notihub;gtk;glassosd\n"), "{sway}");
+}
+
+#[test]
+fn setup_retries_portal_restart_after_previous_failure() {
+    let env = full_env();
+    let fs = full_fs();
+    let runner = full_runner();
+    let portal = "/home/tester/.config/xdg-desktop-portal/portals.conf";
+    runner.fail(
+        "systemctl",
+        &["--user", "restart", "xdg-desktop-portal.service"],
+        "",
+        "restart failed",
+    );
+    let first = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(!first.is_success(), "first run must fail");
+    assert!(step_status(&first, "portal").iter().any(|status| matches!(status, StepStatus::Failed(_))), "steps: {:?}", first.steps);
+    let written = fs.get(portal).expect("portal config written before restart");
+    assert!(String::from_utf8(written.clone()).unwrap().contains("Notification=notihub"));
+    let state = String::from_utf8(fs.get(STATE_FILE).expect("state file")).unwrap();
+    assert!(state.contains("portal_restart_pending"), "state must remember the unfinished restart: {state}");
+
+    runner.ok("systemctl", &["--user", "restart", "xdg-desktop-portal.service"], "");
+    fs.clear_logs();
+    runner.clear_logs();
+    let second = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(second.is_success(), "retry must succeed, steps: {:?}, aborted: {:?}", second.steps, second.aborted);
+    assert!(step_status(&second, "portal").contains(&&StepStatus::Changed), "steps: {:?}", second.steps);
+    assert!(runner.ran("systemctl --user restart notihub.service"));
+    assert!(runner.ran("sleep 1"));
+    assert!(runner.ran("systemctl --user restart xdg-desktop-portal.service"));
+    assert_eq!(fs.get(portal), Some(written), "retry must not rewrite the already written portal config");
+    assert!(!fs.writes.borrow().iter().any(|path| path == Path::new(portal)), "portal config was rewritten");
+
+    fs.clear_logs();
+    runner.clear_logs();
+    let third = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(third.is_success(), "steps: {:?}", third.steps);
+    assert!(step_status(&third, "portal").contains(&&StepStatus::AlreadyDone), "steps: {:?}", third.steps);
+    assert!(!runner.ran("restart xdg-desktop-portal.service"));
+    assert!(!runner.ran("sleep 1"));
+}
+
+#[test]
+fn setup_reports_restart_failures_as_failed_steps() {
+    for (program, args) in [
+        ("systemctl", vec!["--user", "restart", "notihub.service"]),
+        ("systemctl", vec!["--user", "restart", "xdg-desktop-portal.service"]),
+        ("sleep", vec!["1"]),
+    ] {
+        let env = full_env();
+        let fs = full_fs();
+        let runner = full_runner();
+        runner.fail(program, &args, "", "restart failed");
+        let report = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+        assert!(!report.is_success(), "restart failure must fail setup");
+        assert!(step_status(&report, "portal").iter().any(|status| matches!(status, StepStatus::Failed(_))), "steps: {:?}", report.steps);
+        assert!(!step_status(&report, "portal").contains(&&StepStatus::Changed));
+        let failed = report.steps.iter().find(|step| step.id == "portal" && matches!(step.status, StepStatus::Failed(_))).unwrap();
+        assert!(failed.message.render(Lang::En).contains("restart failed"), "{}", failed.message.render(Lang::En));
+        assert!(failed.message.render(Lang::En).contains("notihub-setup"), "{}", failed.message.render(Lang::En));
+    }
+}
+
+#[test]
+fn setup_cleans_up_backup_when_portal_or_autostart_write_fails() {
+    // Portal write failure after the backup was created.
+    let env = full_env();
+    let fs = full_fs();
+    let runner = full_runner();
+    let portal = "/home/tester/.config/xdg-desktop-portal/portals.conf";
+    fs.fail_write(portal);
+    let report = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(!report.is_success());
+    assert!(step_status(&report, "portal").iter().any(|status| matches!(status, StepStatus::Failed(_))));
+    assert_eq!(fs.get(portal), Some(OLD_PORTAL.to_vec()));
+    assert!(fs.files.borrow().keys().all(|path| !(path.starts_with(CONFIG_DIR)
+        && path.to_string_lossy().contains("notihub-setup/backup")
+        && path.to_string_lossy().ends_with("portals.conf"))));
+    let state = String::from_utf8(fs.get(STATE_FILE).unwrap_or_default()).unwrap_or_default();
+    assert!(!state.contains("portal_file"), "state must not record failed portal write: {state}");
+
+    // Autostart write failure after the backup was created.
+    let mut env = full_env();
+    env.desktop = "Sway".to_string();
+    let fs = MemFs::new();
+    let autostart = "/home/tester/.config/autostart/dunst.desktop";
+    let original = b"[Desktop Entry]\nType=Application\nName=dunst\nExec=dunst\n";
+    fs.put(autostart, original);
+    fs.put("/usr/share/xdg-desktop-portal/portals/notihub.portal", b"portal\n");
+    fs.put(
+        "/home/tester/.config/xdg-desktop-portal/portals.conf",
+        b"[preferred]\norg.freedesktop.impl.portal.Notification=notihub\n",
+    );
+    fs.fail_write(autostart);
+    let runner = TestRunner::new();
+    runner.ok("systemctl", &["--user", "is-enabled", "notihub.service"], "enabled\n");
+    let report = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(!report.is_success());
+    assert!(step_status(&report, "autostart").iter().any(|status| matches!(status, StepStatus::Failed(_))));
+    assert_eq!(fs.get(autostart), Some(original.to_vec()));
+    assert!(fs.files.borrow().keys().all(|path| !(path.starts_with(CONFIG_DIR)
+        && path.to_string_lossy().contains("notihub-setup/backup")
+        && path.to_string_lossy().ends_with("dunst.desktop"))));
+    let state = String::from_utf8(fs.get(STATE_FILE).unwrap_or_default()).unwrap_or_default();
+    assert!(!state.contains("autostart"), "state must not record failed autostart write: {state}");
+}
+
+#[test]
+fn setup_atomic_writes_preserve_existing_mode_and_create_new_files_0600() {
+    let tmp = tempfile::tempdir().unwrap();
+    let existing = tmp.path().join("existing.conf");
+    fs::write(&existing, b"old").unwrap();
+    fs::set_permissions(&existing, fs::Permissions::from_mode(0o640)).unwrap();
+    SystemFs.write_atomic(&existing, b"new").unwrap();
+    assert_eq!(fs::read(&existing).unwrap(), b"new");
+    assert_eq!(fs::metadata(&existing).unwrap().permissions().mode() & 0o777, 0o640);
+
+    let fresh = tmp.path().join("fresh.state");
+    SystemFs.write_atomic(&fresh, b"state").unwrap();
+    assert_eq!(fs::metadata(&fresh).unwrap().permissions().mode() & 0o777, 0o600);
+
+    let backup = tmp.path().join("backup.bin");
+    SystemFs.write(&backup, b"secret").unwrap();
+    assert_eq!(fs::metadata(&backup).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn undo_refuses_to_overwrite_a_file_modified_after_setup() {
+    let env = full_env();
+    let fs = full_fs();
+    let runner = full_runner();
+    let setup = run_setup(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(setup.is_success(), "steps: {:?}", setup.steps);
+
+    let portal = "/home/tester/.config/xdg-desktop-portal/portals.conf";
+    let user_edit = b"[preferred]\norg.freedesktop.impl.portal.Notification=gtk\n# user edit\n".to_vec();
+    fs.put(portal, &user_edit);
+    fs.clear_logs();
+    runner.clear_logs();
+    let report = run_undo(&env, &fs, &runner, true, &mut |_: &Message| panic!("assume_yes prompted"));
+    assert!(!report.is_success());
+    assert!(step_status(&report, "undo-portal").iter().any(|status| matches!(status, StepStatus::Failed(_))), "steps: {:?}", report.steps);
+    assert_eq!(fs.get(portal), Some(user_edit), "conflicting file must not be overwritten");
+    assert!(fs.exists(Path::new(STATE_FILE)), "failed entry must remain for retry");
+    let state = String::from_utf8(fs.get(STATE_FILE).unwrap()).unwrap();
+    assert!(state.contains("portal_file"), "portal entry must remain in state: {state}");
 }

@@ -18,6 +18,8 @@ use iced_layershell::to_layer_message;
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use notihub_core::font::{FontRegionSettings, FontRole};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const POPUP_NAMESPACE: &str = "notihub-popup";
@@ -84,6 +86,8 @@ pub struct LocalState {
     pub config_error: Option<String>,
     pub config_notice: Option<String>,
     pub pending_save: bool,
+    /// A style/font/fallback write was sent and its confirmation is pending.
+    pub pending_style_save: bool,
     pub last_revision: u64,
     pub last_values: BTreeMap<String, BTreeMap<String, String>>,
     pub reply_active: Option<u32>,
@@ -129,6 +133,7 @@ impl Default for LocalState {
             config_error: None,
             config_notice: None,
             pending_save: false,
+            pending_style_save: false,
             last_revision: u64::MAX,
             last_values: BTreeMap::new(),
             reply_active: None,
@@ -233,6 +238,10 @@ pub struct AppState {
     style_values: BTreeMap<String, BTreeMap<String, String>>,
     style_file_stamp: Vec<(String, Option<(u64, u128)>)>,
     style_overrides: StyleOverrides,
+    /// True until the background font-environment warm-up has completed and
+    /// its result has been folded into style.
+    font_env_pending: bool,
+    font_env_ready: Arc<AtomicBool>,
     initial_spec: SurfaceSpec,
     /// True until the daemon-provided start window id has been discovered.
     initial_pending: bool,
@@ -243,7 +252,21 @@ impl AppState {
         let snapshot = backend.snapshot();
         let extras = backend.extras();
         let overrides = backend.style_overrides();
-        let style = UiStyle::from_snapshot(&snapshot, &overrides);
+        // Never run fc-list/fc-match on the UI thread for the first style. The
+        // environment is warmed on a background thread and poll refreshes
+        // the style as soon as it is ready.
+        let font_env_pending = style::needs_font_environment(&overrides);
+        let font_env_ready = if font_env_pending {
+            font_environment_warmer()
+        } else {
+            Arc::new(AtomicBool::new(true))
+        };
+        let startup_overrides = if font_env_pending {
+            style::deferred_font_overrides(&overrides)
+        } else {
+            overrides.clone()
+        };
+        let style = UiStyle::from_snapshot(&snapshot, &startup_overrides);
         let i18n = I18n::from_snapshot(&snapshot);
         let style_values = snapshot.config.values.clone();
         let file_stamp = style_file_stamp(&style);
@@ -284,14 +307,17 @@ impl AppState {
                     };
                 }
                 if local.config_category == 7 {
-                    local.apps = Some(backend.apps());
+                    let mut entries = backend.apps();
+                    entries.extend(backend.services());
+                    local.apps = Some(entries);
                 }
             }
         }
         Self {
             backend, snapshot, extras, style, i18n, local, windows: Windows::default(),
             applied: HashMap::new(), style_values, style_file_stamp: file_stamp,
-            style_overrides: overrides, initial_spec, initial_pending: true,
+            style_overrides: overrides, font_env_pending, font_env_ready,
+            initial_spec, initial_pending: true,
         }
     }
 
@@ -483,6 +509,12 @@ impl AppState {
 
     pub fn effective_value(&self, section_name: &str, key: &str) -> String {
         let section_clean = section_name.trim().trim_start_matches('[').trim_end_matches(']');
+        if section_clean == "__app__" {
+            return match key.rsplit_once('.') {
+                Some((app, field)) => self.app_setting_value(app, field),
+                None => String::new(),
+            };
+        }
         if let Some(v) = style::cfg(&self.snapshot, section_clean, key) {
             return v.to_string();
         }
@@ -571,8 +603,19 @@ impl AppState {
     // -- polling ------------------------------------------------------------
 
     fn refresh_style(&mut self) {
+        let old_stamp = self.style_file_stamp.clone();
         self.style_overrides = self.backend.style_overrides();
-        self.style = UiStyle::from_snapshot(&self.snapshot, &self.style_overrides);
+        // While the background warm-up owns the first probe, rebuild with
+        // placeholder fonts so other style changes cannot reintroduce a
+        // synchronous fontconfig call on the UI thread.
+        let deferred;
+        let overrides = if self.font_env_pending {
+            deferred = style::deferred_font_overrides(&self.style_overrides);
+            &deferred
+        } else {
+            &self.style_overrides
+        };
+        self.style = UiStyle::from_snapshot(&self.snapshot, overrides);
         self.i18n = I18n::from_snapshot(&self.snapshot);
         self.style_file_stamp = style_file_stamp(&self.style);
         self.style_values = self.snapshot.config.values.clone();
@@ -584,14 +627,34 @@ impl AppState {
             .filter(|(s, _)| s == "__style__" || s == "__font__")
             .cloned()
             .collect();
+        let had_style_drafts = !style_keys.is_empty();
+        let mut cleared_style_draft = false;
         for (s, k) in style_keys {
             let current = self.draft_or(&s, &k);
             if s == "__style__" {
                 if self.style.component_style(&k).map(|v| v.eq_ignore_ascii_case(current.trim())).unwrap_or(false) {
                     self.local.config_dirty.remove(&(s, k));
+                    cleared_style_draft = true;
                 }
             } else if font_setting_matches(&self.style, &k, &current) {
                 self.local.config_dirty.remove(&(s, k));
+                cleared_style_draft = true;
+            }
+        }
+        if self.local.pending_style_save {
+            let remaining = self
+                .local
+                .config_dirty
+                .iter()
+                .any(|(s, _)| s == "__style__" || s == "__font__");
+            let confirmed = if had_style_drafts {
+                cleared_style_draft && !remaining
+            } else {
+                self.style_file_stamp != old_stamp
+            };
+            if confirmed {
+                self.local.pending_style_save = false;
+                self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
             }
         }
     }
@@ -618,6 +681,7 @@ impl AppState {
                 self.local.apps_status = None;
                 self.local.font_alert_dismissed = false;
                 self.local.pending_save = false;
+                self.local.pending_style_save = false;
                 if self.local.centre_hover {
                     self.local.centre_hover = false;
                     self.backend.send(Command::SetPanelHovered(false));
@@ -668,6 +732,7 @@ impl AppState {
                     self.local.config_error = Some(err);
                     self.local.config_notice = None;
                     self.local.pending_save = false;
+                    self.local.pending_style_save = false;
                 }
             }
         }
@@ -690,7 +755,9 @@ impl AppState {
             && self.local.apps.is_none()
             && !self.local.apps_refreshing
         {
-            self.local.apps = Some(self.backend.apps());
+            let mut entries = self.backend.apps();
+            entries.extend(self.backend.services());
+            self.local.apps = Some(entries);
             self.local.apps_refreshing = false;
             self.local.apps_status = None;
         }
@@ -709,6 +776,10 @@ impl AppState {
             if stamp != self.style_file_stamp {
                 style_due = true;
             }
+        }
+        if self.font_env_pending && self.font_env_ready.load(Ordering::Acquire) {
+            self.font_env_pending = false;
+            style_due = true;
         }
         if style_due {
             self.refresh_style();
@@ -833,17 +904,54 @@ impl AppState {
         self.local.apps_status = None;
         self.local.font_alert_dismissed = false;
         self.local.pending_save = false;
+        self.local.pending_style_save = false;
         Task::none()
     }
 
+    fn ensure_writable(&mut self) -> bool {
+        if self.snapshot.config.writable {
+            return true;
+        }
+        self.local.config_error = Some(self.i18n.pick(
+            "Configuration is read-only; changes cannot be saved.",
+            "配置为只读，无法保存更改。",
+        ));
+        self.local.config_notice = None;
+        self.local.pending_save = false;
+        self.local.pending_style_save = false;
+        false
+    }
+
+    fn load_apps_task(&self, seq: u64) -> Task<Message> {
+        let backend = self.backend.clone();
+        Task::perform(
+            async move {
+                let mut entries = backend.apps();
+                entries.extend(backend.services());
+                (seq, entries)
+            },
+            |(seq, entries)| Message::AppsLoaded(seq, entries),
+        )
+    }
+
+    fn begin_apps_load(&mut self, seq: u64, announce: bool) -> Task<Message> {
+        if self.local.apps_refreshing {
+            return Task::none();
+        }
+        self.local.apps_refreshing = true;
+        self.local.apps_status = if announce {
+            Some(self.i18n.pick(
+                "Refreshing application list… old results will not overwrite new ones.",
+                "正在刷新应用列表…旧结果不会覆盖新结果。",
+            ))
+        } else {
+            None
+        };
+        self.load_apps_task(seq)
+    }
+
     fn save_config(&mut self, section_name: &str, key: &str, value: &str) {
-        if !self.snapshot.config.writable {
-            self.local.config_error = Some(self.i18n.pick(
-                "Configuration is read-only; changes cannot be saved.",
-                "配置为只读，无法保存更改。",
-            ));
-            self.local.config_notice = None;
-            self.local.pending_save = false;
+        if !self.ensure_writable() {
             return;
         }
         match style::validate_config_value(section_name, key, value.trim()) {
@@ -866,11 +974,15 @@ impl AppState {
     }
 
     fn save_font_value(&mut self, region: String, role: String, field: String, value: &str) {
+        if !self.ensure_writable() {
+            return;
+        }
         let key = format!("{region}.{role}.{field}");
         match style::normalize_font_value(&field, value) {
             Ok(normalized) => {
                 self.local.config_error = None;
-                self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
+                self.local.config_notice = None;
+                self.local.pending_style_save = true;
                 self.set_inline_error("__font__", &key, None);
                 self.local.config_dirty.insert(("__font__".into(), key.clone()));
                 self.local.config_drafts.insert(("__font__".into(), key.clone()), normalized.clone());
@@ -881,11 +993,15 @@ impl AppState {
                 self.set_inline_error("__font__", &key, Some(localized));
                 self.local.config_error = None;
                 self.local.config_notice = None;
+                self.local.pending_style_save = false;
             }
         }
     }
 
     fn pick_font(&mut self, family: &str) {
+        if !self.ensure_writable() {
+            return;
+        }
         let Some(picker) = self.local.font_picker.clone() else { return };
         let family = family.trim().to_string();
         let region = picker.region;
@@ -915,20 +1031,22 @@ impl AppState {
                 return;
             }
             self.local.font_picker = None;
-            self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
+            self.local.config_notice = None;
+            self.local.pending_style_save = true;
             self.backend.send(Command::AddFontFallback { region, role, family });
         }
     }
 
     fn save_app_setting(&mut self, app: &str, field: &str, value: &str) {
         let app_key = format!("{app}.{field}");
-        if !self.snapshot.config.writable {
+        self.local.config_dirty.remove(&("__app__".to_string(), app_key.clone()));
+        self.local.config_drafts.remove(&("__app__".to_string(), app_key.clone()));
+        if !self.ensure_writable() {
             let message = self.i18n.pick(
                 "Configuration is read-only; changes cannot be saved.",
                 "配置为只读，无法保存更改。",
             );
             self.set_inline_error("__app__", &app_key, Some(message));
-            self.local.config_notice = None;
             return;
         }
         let trimmed = value.trim();
@@ -992,7 +1110,7 @@ impl AppState {
         }
         self.set_inline_error("__app__", &app_key, None);
         self.local.config_error = None;
-        self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
+        self.local.config_notice = None;
         self.local.pending_save = true;
         self.backend.send(Command::SetAppSetting {
             app: app.to_string(),
@@ -1151,6 +1269,7 @@ impl AppState {
                 self.local.font_alert_dismissed = false;
                 self.local.apps_refreshing = false;
                 self.local.apps_status = None;
+                self.local.pending_style_save = false;
                 if let Some(app_ref) = &app {
                     self.backend.send(Command::HistoryGroup(app_ref.clone()));
                 }
@@ -1160,10 +1279,17 @@ impl AppState {
                 self.local.app_detail = if app_settings { app } else { None };
                 self.local.config_error = None;
                 self.local.config_notice = None;
+                let mut tasks = vec![Task::done(Message::Tick)];
                 if self.local.config_category == 7 {
-                    self.local.apps = Some(self.backend.apps());
+                    if self.local.apps.is_none() {
+                        let mut entries = self.backend.apps();
+                        entries.extend(self.backend.services());
+                        self.local.apps = Some(entries);
+                    }
+                    let seq = self.local.apps_refresh_seq;
+                    tasks.push(self.begin_apps_load(seq, false));
                 }
-                return Task::done(Message::Tick);
+                return Task::batch(tasks);
             }
             Message::ConfigClose => return self.on_config_close(),
             Message::ConfigCategory(index) => {
@@ -1171,7 +1297,13 @@ impl AppState {
                 self.local.font_picker = None;
                 self.local.app_detail = None;
                 if self.local.config_category == 7 {
-                    self.local.apps = Some(self.backend.apps());
+                    if self.local.apps.is_none() {
+                        let mut entries = self.backend.apps();
+                        entries.extend(self.backend.services());
+                        self.local.apps = Some(entries);
+                    }
+                    let seq = self.local.apps_refresh_seq;
+                    return self.begin_apps_load(seq, false);
                 }
             }
             Message::ConfigDraft { section, key, value } => {
@@ -1182,6 +1314,9 @@ impl AppState {
                 self.save_config(&section, &key, &value);
             }
             Message::ConfigDelete { section, key } => {
+                if !self.ensure_writable() {
+                    return Task::none();
+                }
                 self.local.config_error = None;
                 self.local.config_notice = None;
                 self.set_inline_error(&section, &key, None);
@@ -1195,6 +1330,7 @@ impl AppState {
                 self.local.config_notice = None;
                 self.local.config_inline_errors.clear();
                 self.local.pending_save = false;
+                self.local.pending_style_save = false;
                 self.local.config_dirty.clear();
                 self.local.config_drafts.clear();
                 self.backend.send(Command::ReloadConfig);
@@ -1206,37 +1342,51 @@ impl AppState {
                 self.backend.send(Command::RestartDaemon);
                 self.local.config_notice = Some(self.i18n.pick("Restart requested", "已请求重启"));
             }
-            Message::StyleSave { key, value } => match style::validate_style_value(&key, &value) {
-                Ok(normalized) => {
-                    self.local.config_error = None;
-                    self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
-                    self.local.config_dirty.insert(("__style__".into(), key.clone()));
-                    self.local.config_drafts.insert(("__style__".into(), key.clone()), normalized.clone());
-                    self.backend.send(Command::SetThemeStyle { key, value: normalized });
+            Message::StyleSave { key, value } => {
+                if !self.ensure_writable() {
+                    return Task::none();
                 }
-                Err(message) => {
-                    self.local.config_error = Some(self.i18n.maybe(&message));
-                    self.local.config_notice = None;
+                match style::validate_style_value(&key, &value) {
+                    Ok(normalized) => {
+                        self.local.config_error = None;
+                        self.local.config_notice = None;
+                        self.local.pending_style_save = true;
+                        self.local.config_dirty.insert(("__style__".into(), key.clone()));
+                        self.local.config_drafts.insert(("__style__".into(), key.clone()), normalized.clone());
+                        self.backend.send(Command::SetThemeStyle { key, value: normalized });
+                    }
+                    Err(message) => {
+                        self.local.config_error = Some(self.i18n.maybe(&message));
+                        self.local.config_notice = None;
+                        self.local.pending_style_save = false;
+                    }
                 }
-            },
-            Message::FontSave { region, role, field, value } => match style::normalize_font_value(&field, &value) {
-                Ok(normalized) => {
-                    self.local.config_error = None;
-                    self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
-                    let key = format!("{region}.{role}.{field}");
-                    self.set_inline_error("__font__", &key, None);
-                    self.local.config_dirty.insert(("__font__".into(), key.clone()));
-                    self.local.config_drafts.insert(("__font__".into(), key.clone()), normalized.clone());
-                    self.backend.send(Command::SetFont { region, role, field, value: normalized });
+            }
+            Message::FontSave { region, role, field, value } => {
+                if !self.ensure_writable() {
+                    return Task::none();
                 }
-                Err(message) => {
-                    let key = format!("{region}.{role}.{field}");
-                    let localized = self.i18n.maybe(&message);
-                    self.set_inline_error("__font__", &key, Some(localized));
-                    self.local.config_error = None;
-                    self.local.config_notice = None;
+                match style::normalize_font_value(&field, &value) {
+                    Ok(normalized) => {
+                        self.local.config_error = None;
+                        self.local.config_notice = None;
+                        self.local.pending_style_save = true;
+                        let key = format!("{region}.{role}.{field}");
+                        self.set_inline_error("__font__", &key, None);
+                        self.local.config_dirty.insert(("__font__".into(), key.clone()));
+                        self.local.config_drafts.insert(("__font__".into(), key.clone()), normalized.clone());
+                        self.backend.send(Command::SetFont { region, role, field, value: normalized });
+                    }
+                    Err(message) => {
+                        let key = format!("{region}.{role}.{field}");
+                        let localized = self.i18n.maybe(&message);
+                        self.set_inline_error("__font__", &key, Some(localized));
+                        self.local.config_error = None;
+                        self.local.config_notice = None;
+                        self.local.pending_style_save = false;
+                    }
                 }
-            },
+            }
             Message::AppEdit { app, field, value } => {
                 self.save_app_setting(&app, &field, &value);
             }
@@ -1257,10 +1407,19 @@ impl AppState {
             }
             Message::FontPick(family) => self.pick_font(&family),
             Message::FontFallbackRemove { region, role, index } => {
-                self.local.config_notice = Some(self.i18n.pick("Settings saved", "设置已保存"));
+                if !self.ensure_writable() {
+                    return Task::none();
+                }
+                self.local.config_notice = None;
+                self.local.pending_style_save = true;
                 self.backend.send(Command::RemoveFontFallback { region, role, index });
             }
             Message::FontFallbackMove { region, role, from, to } => {
+                if !self.ensure_writable() {
+                    return Task::none();
+                }
+                self.local.config_notice = None;
+                self.local.pending_style_save = true;
                 self.backend.send(Command::MoveFontFallback { region, role, from, to });
             }
             Message::FontAlertDismiss => {
@@ -1269,20 +1428,8 @@ impl AppState {
             Message::AppsRefresh => {
                 self.local.apps_refresh_seq = self.local.apps_refresh_seq.wrapping_add(1);
                 let seq = self.local.apps_refresh_seq;
-                self.local.apps_refreshing = true;
-                self.local.apps_status = Some(self.i18n.pick(
-                    "Refreshing application list… old results will not overwrite new ones.",
-                    "正在刷新应用列表…旧结果不会覆盖新结果。",
-                ));
-                let backend = self.backend.clone();
-                return Task::perform(
-                    async move {
-                        let mut entries = backend.apps();
-                        entries.extend(backend.services());
-                        (seq, entries)
-                    },
-                    |(seq, entries)| Message::AppsLoaded(seq, entries),
-                );
+                self.local.apps_refreshing = false;
+                return self.begin_apps_load(seq, true);
             }
             Message::AppsLoaded(seq, entries) => {
                 if seq == self.local.apps_refresh_seq {
@@ -1398,6 +1545,29 @@ fn subscription(_state: &AppState) -> Subscription<Message> {
     ])
 }
 
+/// Start (at most once per process) a background thread that fills the core
+/// font-environment cache. The returned flag is set after the cache is ready,
+/// so the UI can refresh its style without ever blocking on fontconfig.
+fn font_environment_warmer() -> Arc<AtomicBool> {
+    static READY: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+    READY
+        .get_or_init(|| {
+            let ready = Arc::new(AtomicBool::new(false));
+            let flag = ready.clone();
+            let spawned = std::thread::Builder::new()
+                .name("notihub-font-env-ui".to_string())
+                .spawn(move || {
+                    let _ = notihub_core::font::font_environment();
+                    flag.store(true, Ordering::Release);
+                });
+            if spawned.is_err() {
+                ready.store(true, Ordering::Release);
+            }
+            ready
+        })
+        .clone()
+}
+
 fn update(state: &mut AppState, message: Message) -> Task<Message> {
     state.update(message)
 }
@@ -1460,6 +1630,7 @@ mod tests {
         overrides: StyleOverrides,
         commands: Vec<Command>,
         apps: Vec<AppEntryInfo>,
+        services: Vec<AppEntryInfo>,
     }
 
     #[derive(Clone)]
@@ -1479,6 +1650,7 @@ mod tests {
                     overrides,
                     commands: Vec::new(),
                     apps: Vec::new(),
+                    services: Vec::new(),
                 })),
             }
         }
@@ -1495,6 +1667,11 @@ mod tests {
 
         fn commands(&self) -> Vec<Command> {
             self.inner.lock().unwrap().commands.clone()
+        }
+
+        fn edit_services<R>(&self, f: impl FnOnce(&mut Vec<AppEntryInfo>) -> R) -> R {
+            let mut inner = self.inner.lock().unwrap();
+            f(&mut inner.services)
         }
     }
 
@@ -1517,6 +1694,10 @@ mod tests {
 
         fn apps(&self) -> Vec<AppEntryInfo> {
             self.inner.lock().unwrap().apps.clone()
+        }
+
+        fn services(&self) -> Vec<AppEntryInfo> {
+            self.inner.lock().unwrap().services.clone()
         }
     }
 
@@ -1943,5 +2124,306 @@ mod tests {
         });
         let _ = app.update(Message::Tick);
         assert_eq!(app.popup_more_text(3), None);
+    }
+    fn entry(kind: &str, id: &str, name: &str) -> AppEntryInfo {
+        AppEntryInfo {
+            kind: kind.into(),
+            id: id.into(),
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn apps_category_loads_apps_and_services_and_keeps_refreshed_services() {
+        let backend = TestBackend::new(base_snapshot(true));
+        backend.inner.lock().unwrap().apps = vec![entry("app", "org.kde.foo", "Foo")];
+        backend.edit_services(|services| services.push(entry("service", "svc.network", "Network")));
+        let mut app = app_for(&backend);
+
+        let _ = app.update(Message::ConfigOpen { app: Some("svc.network".into()) });
+        assert_eq!(app.local.config_category, 7);
+        assert_eq!(app.local.app_detail.as_deref(), Some("svc.network"));
+        assert!(app.local.apps_refreshing);
+        let ids: Vec<String> = app.local.apps.as_ref().unwrap().iter().map(|e| e.id.clone()).collect();
+        assert_eq!(ids, vec!["org.kde.foo".to_string(), "svc.network".to_string()]);
+
+        let refreshed = app.local.apps.clone().unwrap();
+        let _ = app.update(Message::AppsLoaded(app.local.apps_refresh_seq, refreshed));
+        assert!(!app.local.apps_refreshing);
+        assert_eq!(app.local.app_detail.as_deref(), Some("svc.network"));
+
+        let _ = app.update(Message::ConfigCategory(0));
+        assert_eq!(app.local.app_detail, None);
+        let _ = app.update(Message::ConfigCategory(7));
+        assert!(app.local.apps_refreshing);
+        assert!(app
+            .local
+            .apps
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == "svc.network"));
+        let _ = app.update(Message::AppsLoaded(99, vec![entry("app", "stale.app", "Stale")]));
+        assert!(app
+            .local
+            .apps
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == "svc.network"));
+    }
+
+    #[test]
+    fn app_drafts_use_effective_values_and_clear_after_saves() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::ConfigOpen { app: None });
+        let app_id = "org.kde.foo";
+
+        assert_eq!(app.effective_value("__app__", "org.kde.foo.Timeout"), "6000");
+        let _ = app.update(Message::ConfigDraft {
+            section: "__app__".into(),
+            key: "org.kde.foo.Timeout".into(),
+            value: "9000".into(),
+        });
+        assert!(app.is_dirty("__app__", "org.kde.foo.Timeout"));
+        assert_eq!(app.draft_or("__app__", "org.kde.foo.Timeout"), "9000");
+        assert_eq!(app.effective_value("__app__", "org.kde.foo.Timeout"), "6000");
+
+        let _ = app.update(Message::AppEdit {
+            app: app_id.into(),
+            field: "Timeout".into(),
+            value: "9000".into(),
+        });
+        assert!(backend.commands().contains(&Command::SetAppSetting {
+            app: app_id.into(),
+            field: "Timeout".into(),
+            value: "9000".into(),
+        }));
+        assert!(!app.is_dirty("__app__", "org.kde.foo.Timeout"));
+        assert_eq!(app.draft_or("__app__", "org.kde.foo.Timeout"), "6000");
+        assert!(app.local.pending_save);
+        assert_eq!(app.local.config_notice, None);
+
+        backend.edit_snapshot(|snapshot| {
+            snapshot.config.revision = 2;
+            snapshot
+                .config
+                .values
+                .entry("Rule app-org.kde.foo".into())
+                .or_default()
+                .insert("timeout".into(), "7000".into());
+        });
+        let _ = app.update(Message::Tick);
+        assert_eq!(app.draft_or("__app__", "org.kde.foo.Timeout"), "7000");
+        assert_eq!(app.local.config_notice.as_deref(), Some("Settings saved"));
+
+        let _ = app.update(Message::ConfigDraft {
+            section: "__app__".into(),
+            key: "org.kde.foo.SnoozeMinutes".into(),
+            value: "9999".into(),
+        });
+        let before = backend.commands().len();
+        let _ = app.update(Message::AppEdit {
+            app: app_id.into(),
+            field: "SnoozeMinutes".into(),
+            value: "9999".into(),
+        });
+        assert_eq!(backend.commands().len(), before);
+        assert!(app.app_inline_error(app_id, "SnoozeMinutes").is_some());
+        assert!(!app.is_dirty("__app__", "org.kde.foo.SnoozeMinutes"));
+        assert_eq!(app.draft_or("__app__", "org.kde.foo.SnoozeMinutes"), "10");
+    }
+
+    #[test]
+    fn read_only_config_rejects_every_write_entry_without_saved_notice() {
+        let backend = TestBackend::new(base_snapshot(false));
+        backend.edit_overrides(|overrides| {
+            overrides.installed_fonts = Some(vec!["Main Installed".into(), "Fallback B".into()]);
+            overrides.system_font = Some("System Sans".into());
+            overrides.font_popup = Some(FontRegionSettings {
+                shared: false,
+                title_main: "Main Installed".into(),
+                title_fallbacks: Vec::new(),
+                body_main: "Main Installed".into(),
+                body_fallbacks: Vec::new(),
+                ..FontRegionSettings::default()
+            });
+        });
+        let mut app = app_for(&backend);
+        let reject = |app: &mut AppState, message: Message| {
+            let before = backend.commands().len();
+            let _ = app.update(message);
+            assert_eq!(backend.commands().len(), before);
+            assert_eq!(app.local.config_notice, None);
+            assert!(!app.local.pending_save);
+            assert!(!app.local.pending_style_save);
+            assert_eq!(
+                app.local.config_error.as_deref(),
+                Some("Configuration is read-only; changes cannot be saved.")
+            );
+        };
+
+        reject(&mut app, Message::ConfigSave {
+            section: "Notifications".into(),
+            key: "Timeout".into(),
+            value: "9000".into(),
+        });
+        reject(&mut app, Message::ConfigDelete {
+            section: "Notifications".into(),
+            key: "Timeout".into(),
+        });
+        reject(&mut app, Message::StyleSave {
+            key: "card.background".into(),
+            value: "#112233".into(),
+        });
+        reject(&mut app, Message::FontSave {
+            region: "popup".into(),
+            role: "body".into(),
+            field: "size".into(),
+            value: "18".into(),
+        });
+        let _ = app.update(Message::ConfigDraft {
+            section: "__app__".into(),
+            key: "org.kde.foo.Timeout".into(),
+            value: "9000".into(),
+        });
+        reject(&mut app, Message::AppEdit {
+            app: "org.kde.foo".into(),
+            field: "Timeout".into(),
+            value: "9000".into(),
+        });
+        assert!(!app.is_dirty("__app__", "org.kde.foo.Timeout"));
+        assert!(app.app_inline_error("org.kde.foo", "Timeout").is_some());
+        reject(&mut app, Message::FontFallbackRemove {
+            region: "popup".into(),
+            role: "body".into(),
+            index: 0,
+        });
+        reject(&mut app, Message::FontFallbackMove {
+            region: "popup".into(),
+            role: "body".into(),
+            from: 0,
+            to: 1,
+        });
+        reject(&mut app, Message::DismissCentreHint);
+        let _ = app.update(Message::FontPickerOpen {
+            region: "popup".into(),
+            role: "body".into(),
+            kind: "fallback".into(),
+        });
+        reject(&mut app, Message::FontPick("Fallback B".into()));
+        assert!(backend.commands().is_empty());
+        assert!(!app.is_dirty("Notifications", "Timeout"));
+        assert!(!app.is_dirty("__style__", "card.background"));
+        assert!(!app.is_dirty("__font__", "popup.body.size"));
+    }
+
+    #[test]
+    fn config_success_notice_waits_for_daemon_confirmation() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::ConfigOpen { app: None });
+        let _ = app.update(Message::ConfigSave {
+            section: "Notifications".into(),
+            key: "Timeout".into(),
+            value: "9000".into(),
+        });
+        assert!(backend.commands().contains(&Command::EditConfig {
+            section: "Notifications".into(),
+            key: "Timeout".into(),
+            value: "9000".into(),
+        }));
+        assert!(app.local.pending_save);
+        assert_eq!(app.local.config_notice, None);
+        let _ = app.update(Message::Tick);
+        assert_eq!(app.local.config_notice, None);
+
+        backend.edit_snapshot(|snapshot| {
+            snapshot.config.revision = 2;
+            snapshot
+                .config
+                .values
+                .get_mut("Notifications")
+                .unwrap()
+                .insert("Timeout".into(), "9000".into());
+        });
+        let _ = app.update(Message::Tick);
+        assert!(!app.local.pending_save);
+        assert_eq!(app.local.config_notice.as_deref(), Some("Settings saved"));
+
+        let _ = app.update(Message::ConfigDelete {
+            section: "Notifications".into(),
+            key: "Timeout".into(),
+        });
+        assert!(app.local.pending_save);
+        assert_eq!(app.local.config_notice, None);
+        backend.edit_snapshot(|snapshot| snapshot.config.revision = 3);
+        let _ = app.update(Message::Tick);
+        assert_eq!(app.local.config_notice.as_deref(), Some("Settings saved"));
+    }
+
+    #[test]
+    fn style_and_font_notice_waits_for_applied_style() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::StyleSave {
+            key: "card.background".into(),
+            value: "#112233".into(),
+        });
+        assert!(app.local.pending_style_save);
+        assert_eq!(app.local.config_notice, None);
+        app.refresh_style();
+        assert!(app.local.pending_style_save);
+        assert_eq!(app.local.config_notice, None);
+
+        let mut app = app_for(&backend);
+        let _ = app.update(Message::FontSave {
+            region: "popup".into(),
+            role: "body".into(),
+            field: "size".into(),
+            value: "18".into(),
+        });
+        assert!(app.local.pending_style_save);
+        assert_eq!(app.local.config_notice, None);
+        app.refresh_style();
+        assert!(app.local.pending_style_save);
+        assert_eq!(app.local.config_notice, None);
+        backend.edit_overrides(|overrides| {
+            overrides.font_popup.as_mut().unwrap().body_size = 18;
+        });
+        app.refresh_style();
+        assert!(!app.local.pending_style_save);
+        assert_eq!(app.local.config_notice.as_deref(), Some("Settings saved"));
+    }
+
+    #[test]
+    fn startup_style_defers_font_probe_and_refreshes_when_warm() {
+        let backend = TestBackend::new(base_snapshot(true));
+        let mut app = app_for(&backend);
+        // The first style build must not wait for fontconfig: it uses the
+        // placeholder environment while the background thread warms the cache.
+        assert!(app.font_env_pending);
+        assert!(app.style.installed_fonts.is_empty());
+        assert_eq!(app.style.system_font, "");
+        // Other style rebuilds while warming must keep using placeholders too.
+        app.refresh_style();
+        assert!(app.font_env_pending);
+        assert!(app.style.installed_fonts.is_empty());
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.font_env_ready.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            app.font_env_ready.load(Ordering::Acquire),
+            "background font environment warm-up did not finish"
+        );
+        let expected = notihub_core::font::font_environment();
+        let _ = app.update(Message::Tick);
+        assert!(!app.font_env_pending);
+        assert_eq!(app.style.installed_fonts, expected.installed);
+        assert_eq!(app.style.system_font, expected.system_font);
     }
 }

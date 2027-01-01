@@ -330,7 +330,10 @@ fn category_bar(state: &AppState, current: usize) -> Element<'_, Message> {
 
 fn choice_label(state: &AppState, section: &str, key: &str, value: &str) -> String {
     match key {
-        "Language" => format!("{value} · {}", crate::i18n::language_label(value)),
+        "Language" => {
+            let canonical = canonical_language_value(value);
+            format!("{canonical} · {}", crate::i18n::language_label(&canonical))
+        }
         "Theme" => {
             let label = match value {
                 "light" => state.i18n.pick("Light", "浅色"),
@@ -339,6 +342,23 @@ fn choice_label(state: &AppState, section: &str, key: &str, value: &str) -> Stri
             format!("{value} · {label}")
         }
         _ => crate::i18n::enum_label(&state.i18n, section, key, value),
+    }
+}
+
+fn canonical_language_value(value: &str) -> String {
+    notihub_core::i18n::Language::parse(value)
+        .map(|lang| lang.as_str().to_string())
+        .unwrap_or_else(|| value.to_string())
+}
+
+fn matching_choice_index(key: &str, choices: &[&str], current: &str) -> Option<usize> {
+    if key == "Language" {
+        let current = canonical_language_value(current);
+        choices
+            .iter()
+            .position(|choice| canonical_language_value(choice) == current)
+    } else {
+        choices.iter().position(|choice| *choice == current)
     }
 }
 
@@ -468,8 +488,9 @@ fn field_control<'a>(state: &'a AppState, spec: &'a FieldSpec, current: &str, di
         }
         Control::Enum(choices) => {
             let labels: Vec<String> = choices.iter().map(|v| choice_label(state, section, key, v)).collect();
-            let cur_label = choice_label(state, section, key, current);
-            let selected = labels.iter().find(|l| l.as_str() == cur_label.as_str()).cloned().or_else(|| labels.first().cloned());
+            let selected = matching_choice_index(key, choices, &current)
+                .and_then(|index| labels.get(index).cloned())
+                .or_else(|| labels.first().cloned());
             let pairs: Vec<(String, String)> = choices.iter().zip(labels.iter()).map(|(v, l)| (v.to_string(), l.clone())).collect();
             let s = section_s.clone();
             let k = key_s.clone();
@@ -1312,7 +1333,7 @@ fn app_detail<'a>(state: &'a AppState, entry: &'a crate::backend::AppEntryInfo) 
             copy = copy.push(common::label(err.to_string(), small, common::DANGER, style.panel_body_font.clone()));
         }
         let draft_key = format!("{}.{}", app, spec.key);
-        let value = state.local.config_drafts.get(&("__app__".to_string(), draft_key)).cloned().unwrap_or_else(|| state.app_setting_value(&app, spec.key));
+        let value = state.draft_or("__app__", &draft_key);
         let control: Element<'a, Message> = match spec.kind {
             AppKind::Bool => {
                 let on = !disabled && style::parse_bool(&value, false);
@@ -1347,4 +1368,29 @@ fn app_detail<'a>(state: &'a AppState, entry: &'a crate::backend::AppEntryInfo) 
     col = col.push(common::t(format!("[Rule app-{}]", entry.id), small, common::muted(style)));
     col = col.push(common::t(format!("IGNORED={ignored_val} · ENABLED={enabled_val} · NEVER_EXPIRE={never}"), small, common::muted(style)));
     col.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_alias_matches_canonical_choice() {
+        let choices = ["system", "en", "zh_CN"];
+        for alias in ["zh-CN", "zh_cn", "ZH_cn", " zh-cn "] {
+            assert_eq!(canonical_language_value(alias), "zh_CN");
+            assert_eq!(
+                matching_choice_index("Language", &choices, alias),
+                Some(2),
+                "alias {alias:?} must select zh_CN, not fall back to system"
+            );
+            assert_eq!(
+                matching_choice_index("Language", &choices, "zh_CN"),
+                Some(2)
+            );
+        }
+        assert_eq!(matching_choice_index("Language", &choices, "EN"), Some(1));
+        assert_eq!(matching_choice_index("Language", &choices, "system"), Some(0));
+        assert_eq!(matching_choice_index("Language", &choices, "unknown"), None);
+    }
 }

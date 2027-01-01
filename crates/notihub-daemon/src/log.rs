@@ -12,9 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 struct Logger {
-    file: Option<Mutex<File>>,
-    path: Option<PathBuf>,
+    state: Mutex<LoggerState>,
     max_bytes: u64,
+}
+
+struct LoggerState {
+    file: Option<File>,
+    path: Option<PathBuf>,
 }
 
 static LOGGER: OnceLock<&'static Logger> = OnceLock::new();
@@ -37,23 +41,19 @@ impl log::Log for Logger {
             record.args()
         );
         let _ = std::io::stderr().write_all(line.as_bytes());
-        if let Some(file) = &self.file {
-            if let Ok(mut guard) = file.lock() {
-                let _ = guard.write_all(line.as_bytes());
-                let _ = guard.flush();
-                if let Some(path) = &self.path {
-                    if self.max_bytes > 0 {
-                        if let Ok(meta) = fs::metadata(path) {
-                            if meta.len() > self.max_bytes {
-                                let rotated = path.with_extension("log.1");
-                                drop(guard);
-                                let _ = fs::rename(path, &rotated);
-                                if let Ok(new_file) = open_append(path) {
-                                    if let Ok(mut g) = file.lock() {
-                                        *g = new_file;
-                                    }
-                                }
-                            }
+        if let Ok(mut state) = self.state.lock() {
+            if let Some(file) = state.file.as_mut() {
+                let _ = file.write_all(line.as_bytes());
+                let _ = file.flush();
+            }
+            if self.max_bytes > 0 {
+                if let Some(path) = state.path.clone() {
+                    if let Ok(meta) = fs::metadata(&path) {
+                        if meta.len() > self.max_bytes {
+                            let rotated = path.with_extension("log.1");
+                            drop(state.file.take());
+                            let _ = fs::rename(&path, &rotated);
+                            state.file = open_append(&path).ok();
                         }
                     }
                 }
@@ -62,9 +62,9 @@ impl log::Log for Logger {
     }
 
     fn flush(&self) {
-        if let Some(file) = &self.file {
-            if let Ok(mut guard) = file.lock() {
-                let _ = guard.flush();
+        if let Ok(mut state) = self.state.lock() {
+            if let Some(file) = state.file.as_mut() {
+                let _ = file.flush();
             }
         }
     }
@@ -77,19 +77,28 @@ fn open_append(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().create(true).append(true).open(path)
 }
 
-/// Initialise the process logger once. Subsequent calls only adjust the
-/// maximum level; the file target is fixed by the first call.
+/// Initialise the process logger once. Subsequent calls retarget the file
+/// sink to the latest caller (used when tests/processes re-initialise logging
+/// with an isolated log path) and adjust the maximum level.
 pub fn init(path: Option<&Path>, level: log::LevelFilter) {
-    let _ = LOGGER.get_or_init(|| {
-        let file = path.and_then(|p| open_append(p).ok());
+    let logger: &'static Logger = LOGGER.get_or_init(|| {
         let logger: &'static Logger = Box::leak(Box::new(Logger {
-            file: file.map(Mutex::new),
-            path: path.map(|p| p.to_path_buf()),
+            state: Mutex::new(LoggerState {
+                file: path.and_then(|p| open_append(p).ok()),
+                path: path.map(|p| p.to_path_buf()),
+            }),
             max_bytes: 2 * 1024 * 1024,
         }));
         let _ = log::set_logger(logger);
         logger
     });
+    if let Ok(mut state) = logger.state.lock() {
+        let wanted = path.map(|p| p.to_path_buf());
+        if state.path != wanted {
+            state.file = path.and_then(|p| open_append(p).ok());
+            state.path = wanted;
+        }
+    }
     log::set_max_level(level);
 }
 

@@ -276,6 +276,16 @@ impl SnoozeStore {
         self.snooze_at(n, minutes, Utc::now().fixed_offset())
     }
 
+    /// Fallible variant of [`SnoozeStore::snooze`]: returns the save error
+    /// instead of silently rolling back and reporting a wake time.
+    pub fn try_snooze(
+        &mut self,
+        n: SnoozedNotification,
+        minutes: i32,
+    ) -> io::Result<DateTime<FixedOffset>> {
+        self.try_snooze_at(n, minutes, Utc::now().fixed_offset())
+    }
+
     /// Deterministic variant of [`SnoozeStore::snooze`] with an injected
     /// "now": `wakeAt = now + max(1, minutes) minutes`.
     pub fn snooze_at(
@@ -285,15 +295,34 @@ impl SnoozeStore {
         now: DateTime<FixedOffset>,
     ) -> DateTime<FixedOffset> {
         let wake_at = now + Duration::seconds(i64::from(minutes.max(1)) * 60);
+        if self.try_snooze_at(n, minutes, now).is_err() {
+            // Kept for API compatibility; the item was rolled back by
+            // try_snooze_at and the caller has no way to observe the error.
+        }
+        wake_at
+    }
+
+    /// Fallible deterministic sibling of [`SnoozeStore::snooze_at`]. On a
+    /// save failure the in-memory list is rolled back and the error is
+    /// returned to the caller, so it can keep the notification open and
+    /// report the failure instead of pretending the snooze succeeded.
+    pub fn try_snooze_at(
+        &mut self,
+        n: SnoozedNotification,
+        minutes: i32,
+        now: DateTime<FixedOffset>,
+    ) -> io::Result<DateTime<FixedOffset>> {
+        let wake_at = now + Duration::seconds(i64::from(minutes.max(1)) * 60);
         self.items.push(SnoozeItem {
             notification: n,
             wake_at,
         });
-        if self.save().is_err() {
+        if let Err(e) = self.save() {
             self.items.pop();
             log::warn!("notihub: rolled back snooze after failed save: {}", self.path.display());
+            return Err(e);
         }
-        wake_at
+        Ok(wake_at)
     }
 
     /// Remove and return everything whose wake time is `<= now`, in store
@@ -368,5 +397,39 @@ impl SnoozeStore {
     /// Whether the store file exists (for diagnostics).
     pub fn file_exists(&self) -> bool {
         fs::metadata(&self.path).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_snooze_reports_save_failure_and_rolls_back() {
+        let dir = std::env::temp_dir().join(format!(
+            "notihub-snooze-fail-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        // A path that is itself a directory always fails to save (rename
+        // cannot replace a directory with the temporary regular file).
+        let blocked = dir.join("snoozed.json");
+        fs::create_dir_all(&blocked).unwrap();
+        let mut store = SnoozeStore::new(blocked);
+        let mut n = SnoozedNotification::default();
+        n.id = 7;
+        n.app_name = "mail".into();
+        n.summary = "hi".into();
+        let now = Utc::now().fixed_offset();
+        let err = store.try_snooze_at(n, 5, now).unwrap_err();
+        assert!(!err.to_string().is_empty());
+        assert!(store.is_empty(), "failed snooze must not leave a ghost item");
+        assert_eq!(store.count(), 0);
+        // The legacy infallible helper must not report success either: no item.
+        let mut n2 = SnoozedNotification::default();
+        n2.id = 8;
+        let _ = store.snooze_at(n2, 5, now);
+        assert!(store.is_empty());
     }
 }

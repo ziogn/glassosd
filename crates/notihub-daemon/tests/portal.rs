@@ -842,3 +842,40 @@ async fn portal_direct_blocking_fd_does_not_stall_daemon() {
     .expect("daemon unresponsive after blocking fd read");
     assert!(after.elapsed() < Duration::from_secs(1));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn portal_relay_ready_after_signal_subscription() {
+    // #16: once the daemon reports ready in relay mode, its FDO signal
+    // subscription must already be installed so the first notification's
+    // ActionInvoked is not lost.
+    let h = start_relay("portal-relay-ready-sub").await;
+    let mut action_sig = subscribe_portal_action(&h.front_conn).await;
+    let props = map(vec![
+        ("title", ov_str("ReadyRelay")),
+        ("default-action", ov_str("open")),
+        ("default-action-target", ov_str("conv:ready")),
+    ]);
+    call_ok(
+        &h.front_conn,
+        PORTAL,
+        PORTAL_PATH,
+        PORTAL_IFACE,
+        "AddNotification",
+        &("org.example.Ready", "r1", props),
+    )
+    .await;
+    assert!(wait_until(|| h.fake.calls.lock().unwrap().len() == 1, 2000).await);
+    h.fake_conn
+        .emit_signal(None::<&str>, FDO_PATH, FDO_IFACE, "ActionInvoked", &(42u32, "default"))
+        .await
+        .unwrap();
+    let msg = next_msg(&mut action_sig, 2000)
+        .await
+        .expect("ActionInvoked must be subscribed before the relay becomes ready");
+    let (app, pid, action, _): (String, String, String, Vec<OwnedValue>) =
+        msg.body().deserialize().unwrap();
+    assert_eq!(
+        (app.as_str(), pid.as_str(), action.as_str()),
+        ("org.example.Ready", "r1", "open")
+    );
+}

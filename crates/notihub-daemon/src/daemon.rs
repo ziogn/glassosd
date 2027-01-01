@@ -102,6 +102,9 @@ impl Daemon {
                             thread::sleep(Duration::from_millis(25));
                         }
                         rt.shutdown_timeout(Duration::from_millis(500));
+                        if let Err(e) = shared.flush_history_on_shutdown() {
+                            ::log::warn!("could not flush history on shutdown: {e}");
+                        }
                     }
                     Err(e) => {
                         let _ = tx.send(Err(e));
@@ -277,6 +280,7 @@ async fn setup(cfg: DaemonConfig, rt: tokio::runtime::Handle) -> Result<Arc<Shar
         started: std::time::Instant::now(),
         shutdown_flag: std::sync::atomic::AtomicBool::new(false),
         loop_tasks: Mutex::new(Vec::new()),
+        config_io: Mutex::new(()),
     });
 
     let address = match &cfg.bus_address {
@@ -307,7 +311,7 @@ async fn setup(cfg: DaemonConfig, rt: tokio::runtime::Handle) -> Result<Arc<Shar
     )
     .await
     .map_err(|e| DaemonError::Bus(format!("register {PORTAL_PATH}: {e}")))?;
-    obj.at(CONTROL_PATH, ControlIface { shared: shared.clone() })
+    obj.at(CONTROL_PATH, ControlIface::new(shared.clone()))
         .await
         .map_err(|e| DaemonError::Bus(format!("register {CONTROL_PATH}: {e}")))?;
 
@@ -363,15 +367,24 @@ async fn setup(cfg: DaemonConfig, rt: tokio::runtime::Handle) -> Result<Arc<Shar
     if serving && job_progress {
         crate::jobs::spawn(&shared);
     }
+    let mut portal_relay_ready = true;
     if !portal_direct {
-        crate::portal_relay::spawn(&shared);
+        // Await the signal subscription before publishing the portal name or
+        // reporting ready (review #16). If it cannot be established, do not
+        // register the portal backend at all rather than relaying blind.
+        portal_relay_ready = crate::portal_relay::spawn(&shared).await;
+        if !portal_relay_ready {
+            ::log::warn!("portal relay subscription failed; not registering the portal backend");
+        }
     }
     // Request the portal name last so the relay subscription (or the direct
     // notification service) is in place before the first portal call arrives.
-    match acquire_name(&conn, PORTAL_SERVICE, false).await {
-        Ok(()) => {}
-        Err(e) => {
-            ::log::warn!("{e}; portal backend disabled");
+    if portal_direct || portal_relay_ready {
+        match acquire_name(&conn, PORTAL_SERVICE, false).await {
+            Ok(()) => {}
+            Err(e) => {
+                ::log::warn!("{e}; portal backend disabled");
+            }
         }
     }
     if !serving {

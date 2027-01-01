@@ -16,6 +16,8 @@ use crate::wire;
 pub const NOTIF_SERVICE: &str = "org.freedesktop.Notifications";
 pub const NOTIF_PATH: &str = "/org/freedesktop/Notifications";
 pub const NOTIF_IFACE: &str = "org.freedesktop.Notifications";
+/// Notification protocol version advertised by GetServerInformation.
+pub const NOTIF_SPEC_VERSION: &str = "1.2";
 
 pub struct NotificationsIface {
     pub shared: Arc<Shared>,
@@ -55,8 +57,26 @@ impl NotificationsIface {
             let val: &Value<'_> = owned;
             match key.as_str() {
                 "urgency" => {
-                    if let Some(i) = wire::as_i64(val) {
-                        n.urgency = Urgency::from_i32(i as i32);
+                    // Match the exact 0/1/2 values; any other (including
+                    // U64 values that would truncate into range) falls back
+                    // to Normal (#43).
+                    let raw: Option<u64> = match wire::unwrap(val) {
+                        Value::U8(v) => Some(u64::from(*v)),
+                        Value::U16(v) => Some(u64::from(*v)),
+                        Value::U32(v) => Some(u64::from(*v)),
+                        Value::U64(v) => Some(*v),
+                        Value::I16(v) => u64::try_from(*v).ok(),
+                        Value::I32(v) => u64::try_from(*v).ok(),
+                        Value::I64(v) => u64::try_from(*v).ok(),
+                        _ => None,
+                    };
+                    if let Some(raw) = raw {
+                        n.urgency = match raw {
+                            0 => Urgency::Low,
+                            1 => Urgency::Normal,
+                            2 => Urgency::Critical,
+                            _ => Urgency::Normal,
+                        };
                     }
                 }
                 "x-kde-reply-placeholder-text" => {
@@ -112,6 +132,9 @@ impl NotificationsIface {
         n.inline_reply = n.actions.iter().any(|a| a == "inline-reply");
         n.actions = wire::cap_actions(&n.actions);
 
+        // Desktop lookup does file IO; keep it outside the state lock (#5).
+        crate::handle::resolve_desktop_entry(&mut n);
+
         let shared = self.shared.clone();
         let replaces = replaces_id;
         let mut id = 0u32;
@@ -155,7 +178,7 @@ impl NotificationsIface {
             "notiHub".to_string(),
             "notihub".to_string(),
             notihub_core::VERSION.to_string(),
-            "1.2".to_string(),
+            NOTIF_SPEC_VERSION.to_string(),
         )
     }
 

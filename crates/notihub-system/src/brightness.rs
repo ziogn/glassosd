@@ -5,14 +5,13 @@
 
 use crate::LevelState;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn run(args: &[&str]) -> Option<String> {
-    let out = Command::new("brightnessctl").args(args).output().ok()?;
-    if !out.status.success() {
+    let (ok, out) = crate::run_command_output("brightnessctl", args)?;
+    if !ok {
         return None;
     }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Parse `brightnessctl -m info`:

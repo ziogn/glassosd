@@ -1022,7 +1022,8 @@ fn history_save_failure_reports_and_leaves_history_intact() {
     assert!(outcome.save_failed);
     assert!(!outcome.saved);
     assert_eq!(m.total(), 1);
-    assert!(!m.save_pending());
+    // The failed save keeps a dirty retry pending instead of dropping it (#30).
+    assert!(m.save_pending());
     assert!(m.save().is_err());
     assert_eq!(m.total(), 1);
     // No .tmp file is left behind after a failed write.
@@ -1033,6 +1034,119 @@ fn history_save_failure_reports_and_leaves_history_intact() {
         .filter(|n| n.contains(".tmp."))
         .collect();
     assert!(leftovers.is_empty(), "{:?}", leftovers);
+}
+
+#[test]
+fn history_save_failure_retries_after_bounded_delay() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("history.json");
+    // A directory at the target path makes rename fail (EISDIR).
+    fs::create_dir(&path).unwrap();
+    let mut m = HistoryModel::empty(&path, 10);
+    m.record(entry(1, "App", "one", "b"));
+
+    let outcome = m.tick(SAVE_DEBOUNCE_MS);
+    assert!(outcome.save_failed);
+    assert!(!outcome.saved);
+    assert!(m.save_pending());
+
+    // No retry before SAVE_RETRY_MS has elapsed.
+    let outcome = m.tick(SAVE_RETRY_MS - 1);
+    assert!(!outcome.saved);
+    assert!(!outcome.save_failed);
+    assert!(m.save_pending());
+
+    // Once the obstruction is gone, the bounded retry writes the backlog and
+    // clears the pending flag.
+    fs::remove_dir(&path).unwrap();
+    let outcome = m.tick(1);
+    assert!(outcome.saved);
+    assert!(!outcome.save_failed);
+    assert!(!m.save_pending());
+    assert!(path.is_file());
+    let reloaded = HistoryModel::new(&path, 10);
+    assert_eq!(summaries(&reloaded), vec!["one"]);
+}
+
+#[test]
+fn history_mark_read_clears_unread_without_touching_view_or_saving() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("history.json");
+    let mut m = HistoryModel::empty(&path, 20);
+    m.record(timed(1, "Signal", "one", "2026-01-01T01:00:00Z"));
+    m.record(timed(2, "Dolphin", "two", "2026-01-01T02:00:00Z"));
+    m.record(timed(3, "Signal", "three", "2026-01-01T03:00:00Z"));
+    assert!(!m.panel_open());
+    assert_eq!(m.unread(), 3);
+    m.save().unwrap();
+    assert!(!m.save_pending());
+    let saved_bytes = fs::read(&path).unwrap();
+
+    // Put the view into a non-default state; none of these schedule a save.
+    m.set_search_immediate("o");
+    m.set_group_filter("Signal");
+    m.set_newest_first(false);
+    assert!(!m.save_pending());
+    let search_before = m.search().to_string();
+    let applied_before = m.applied_search().to_string();
+    let filter_before = m.group_filter().to_string();
+    let rows_before = row_summaries(&m);
+    assert_eq!(m.unread(), 3);
+
+    m.mark_read();
+
+    assert_eq!(m.unread(), 0);
+    assert!(!m.panel_open());
+    assert_eq!(m.search(), search_before);
+    assert_eq!(m.applied_search(), applied_before);
+    assert_eq!(m.group_filter(), filter_before);
+    assert_eq!(row_summaries(&m), rows_before);
+    assert!(!m.newest_first());
+    assert!(!m.save_pending());
+    assert_eq!(fs::read(&path).unwrap(), saved_bytes);
+}
+
+#[test]
+fn history_split_save_api_hands_off_and_finishes_off_lock() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("history.json");
+    let mut m = HistoryModel::empty(&path, 10);
+    m.record(entry(1, "App", "one", "b"));
+
+    let outcome = m.tick_without_save(SAVE_DEBOUNCE_MS - 1);
+    assert!(!outcome.saved && !outcome.save_failed);
+    assert!(m.save_pending());
+    assert!(m.take_pending_save().is_none());
+    assert!(!path.exists());
+
+    let outcome = m.tick_without_save(1);
+    assert!(!outcome.saved && !outcome.save_failed);
+    assert!(m.save_pending());
+    let job = m.take_pending_save().expect("due job");
+    assert!(!m.save_pending());
+    job.write().unwrap();
+    m.finish_save(job, Ok(())).unwrap();
+    assert!(!m.save_pending());
+    assert_eq!(summaries(&HistoryModel::new(&path, 10)), vec!["one"]);
+
+    // A failed off-lock write leaves a bounded retry pending.
+    m.record(entry(2, "App", "two", "b"));
+    let job = m.take_save_job().expect("pending job");
+    let result = m.finish_save(job, Err(std::io::Error::other("disk full")));
+    assert!(result.is_err());
+    assert!(m.save_pending());
+    let outcome = m.tick_without_save(SAVE_RETRY_MS - 1);
+    assert!(!outcome.saved && !outcome.save_failed);
+    assert!(m.take_pending_save().is_none());
+    m.tick_without_save(1);
+    let job = m.take_pending_save().expect("retry job");
+    let result = job.write();
+    m.finish_save(job, result).unwrap();
+    assert!(!m.save_pending());
+    assert_eq!(
+        summaries(&HistoryModel::new(&path, 10)),
+        vec!["two", "one"]
+    );
 }
 
 #[test]

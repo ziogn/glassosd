@@ -362,6 +362,20 @@ fn shortcuts_dbus_integration_registers_actions_and_receives_signal() {
         .unwrap();
     assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
 
+    // Another connection spoofing the signal name/interface/payload must be
+    // ignored: the worker only trusts the current kglobalaccel owner.
+    let spoof = connect(&bus.address);
+    spoof
+        .emit_signal(
+            None::<&str>,
+            KGE_PATH,
+            KGE_INTERFACE,
+            "globalShortcutPressed",
+            &("notihub", "toggle_dnd", 45i64),
+        )
+        .unwrap();
+    assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+
     service.stop();
 }
 

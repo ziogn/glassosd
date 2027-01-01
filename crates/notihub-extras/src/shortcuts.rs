@@ -213,6 +213,23 @@ pub fn shortcut_event_from_message(msg: &zbus::Message) -> Option<ShortcutEvent>
     shortcut_event_from_names(&component, &action)
 }
 
+/// Convert a signal from the current owner of `org.kde.kglobalaccel` into a
+/// [`ShortcutEvent`]. Signals from any other sender or path are ignored even
+/// when they spoof the interface, member and payload.
+pub fn shortcut_event_from_verified_message(
+    msg: &zbus::Message,
+    owner: &str,
+) -> Option<ShortcutEvent> {
+    let header = msg.header();
+    if header.sender().map(|sender| sender.as_str()) != Some(owner) {
+        return None;
+    }
+    if header.path().map(|path| path.as_str()) != Some(KGE_PATH) {
+        return None;
+    }
+    shortcut_event_from_message(msg)
+}
+
 /// Running shortcut listener. Dropping it stops the worker thread.
 pub struct ShortcutService {
     stop: Option<oneshot::Sender<()>>,
@@ -304,6 +321,26 @@ async fn call_name_has_owner(connection: &zbus::Connection) -> zbus::Result<bool
         .await?;
     let (owned,) = reply.body().deserialize::<(bool,)>()?;
     Ok(owned)
+}
+
+async fn call_name_owner(connection: &zbus::Connection) -> zbus::Result<String> {
+    let reply = connection
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "GetNameOwner",
+            &(KGE_SERVICE,),
+        )
+        .await?;
+    let (owner,) = reply.body().deserialize::<(String,)>()?;
+    Ok(owner)
+}
+
+fn match_rule() -> String {
+    format!(
+        "type='signal',sender='{KGE_SERVICE}',interface='{KGE_INTERFACE}',member='globalShortcutPressed'"
+    )
 }
 
 async fn call_set_shortcut(
@@ -473,6 +510,10 @@ fn run_worker(
                 return Ok(None);
             }
 
+            let owner = call_name_owner(&connection)
+                .await
+                .map_err(|err| ShortcutError::Bus(err.to_string()))?;
+
             let actions = [
                 (toggle_dnd_action_id(), DEFAULT_TOGGLE_DND_KEY),
                 (toggle_history_action_id(), DEFAULT_TOGGLE_HISTORY_KEY),
@@ -488,9 +529,7 @@ fn run_worker(
                 );
             }
 
-            let rule = format!(
-                "type='signal',interface='{KGE_INTERFACE}',member='globalShortcutPressed'"
-            );
+            let rule = match_rule();
             connection
                 .call_method(
                     Some("org.freedesktop.DBus"),
@@ -501,14 +540,14 @@ fn run_worker(
                 )
                 .await
                 .map_err(|err| ShortcutError::Registration(format!("AddMatch failed: {err}")))?;
-            Ok::<Option<zbus::Connection>, ShortcutError>(Some(connection))
+            Ok::<Option<(zbus::Connection, String)>, ShortcutError>(Some((connection, owner)))
         }
         .await;
 
-        let connection = match setup {
-            Ok(Some(connection)) => {
+        let (connection, owner) = match setup {
+            Ok(Some((connection, owner))) => {
                 let _ = ready_tx.send(Ok(true));
-                connection
+                (connection, owner)
             }
             Ok(None) => {
                 let _ = ready_tx.send(Ok(false));
@@ -528,7 +567,7 @@ fn run_worker(
                 message = stream.next() => {
                     match message {
                         Some(Ok(msg)) => {
-                            if let Some(event) = shortcut_event_from_message(&msg) {
+                            if let Some(event) = shortcut_event_from_verified_message(&msg, &owner) {
                                 callback(event);
                             }
                         }
@@ -661,5 +700,54 @@ mod tests {
             .build(&(42u32,))
             .unwrap();
         assert_eq!(shortcut_event_from_message(&message), None);
+    }
+
+    #[test]
+    fn match_rule_filters_by_kglobalaccel_well_known_name() {
+        let rule = match_rule();
+        assert!(rule.contains("type='signal'"), "{rule}");
+        assert!(rule.contains("sender='org.kde.kglobalaccel'"), "{rule}");
+        assert!(rule.contains("interface='org.kde.KGlobalAccel'"), "{rule}");
+        assert!(rule.contains("member='globalShortcutPressed'"), "{rule}");
+    }
+
+    fn signal_message_with_sender(
+        sender: &str,
+        path: &str,
+        component: &str,
+        action: &str,
+        timestamp: i64,
+    ) -> zbus::Message {
+        zbus::Message::signal(path, KGE_INTERFACE, "globalShortcutPressed")
+            .unwrap()
+            .sender(sender)
+            .unwrap()
+            .build(&(component, action, timestamp))
+            .unwrap()
+    }
+
+    #[test]
+    fn verified_signal_requires_current_owner_and_path() {
+        let owner = ":1.42";
+        let valid = signal_message_with_sender(owner, KGE_PATH, "notihub", "toggle_dnd", 1i64);
+        assert_eq!(
+            shortcut_event_from_verified_message(&valid, owner),
+            Some(ShortcutEvent::ToggleDnd)
+        );
+
+        let wrong_owner = signal_message_with_sender(":1.43", KGE_PATH, "notihub", "toggle_history", 1i64);
+        assert_eq!(shortcut_event_from_verified_message(&wrong_owner, owner), None);
+
+        let wrong_path = signal_message_with_sender(owner, "/spoofed", "notihub", "toggle_history", 1i64);
+        assert_eq!(shortcut_event_from_verified_message(&wrong_path, owner), None);
+
+        // Messages without a sender header are still accepted by the payload
+        // parser (unit-test helper), but never by the verified entry point.
+        let no_sender = signal_message("notihub", "toggle_history", 1i64);
+        assert_eq!(
+            shortcut_event_from_message(&no_sender),
+            Some(ShortcutEvent::ToggleHistory)
+        );
+        assert_eq!(shortcut_event_from_verified_message(&no_sender, owner), None);
     }
 }

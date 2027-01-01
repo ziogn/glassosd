@@ -3,14 +3,13 @@
 //! Audio probes: WirePlumber (`wpctl`) first, PulseAudio (`pactl`) fallback.
 
 use crate::LevelState;
-use std::process::Command;
 
 fn run(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program).args(args).output().ok()?;
-    if !out.status.success() {
+    let (ok, out) = crate::run_command_output(program, args)?;
+    if !ok {
         return None;
     }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Parse `wpctl get-volume` ("Volume: 0.45" / "Volume: 0.45 [MUTED]").

@@ -11,9 +11,11 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{json, Map, Value};
 
@@ -286,10 +288,100 @@ pub fn system_font_family() -> String {
     }
 }
 
-/// Snapshot the machine's font state for font resolution.
-pub fn font_environment() -> FontEnvironment {
+fn compute_font_environment() -> FontEnvironment {
     let installed = installed_font_families();
     FontEnvironment { installed, system_font: system_font_family() }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FontDirStamp {
+    path: PathBuf,
+    modified: Option<std::time::SystemTime>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedFontEnvironment {
+    stamps: Vec<FontDirStamp>,
+    environment: FontEnvironment,
+}
+
+static FONT_ENVIRONMENT_CACHE: OnceLock<Mutex<Option<CachedFontEnvironment>>> = OnceLock::new();
+
+fn font_environment_cache() -> &'static Mutex<Option<CachedFontEnvironment>> {
+    FONT_ENVIRONMENT_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn font_search_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from("/usr/share/fonts"), PathBuf::from("/usr/local/share/fonts")];
+    if let Some(home) = dirs::home_dir() {
+        dirs.push(home.join(".local/share/fonts"));
+        dirs.push(home.join(".fonts"));
+        dirs.push(home.join(".cache/fontconfig"));
+    }
+    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
+        let path = PathBuf::from(data_home);
+        if path.is_absolute() {
+            dirs.push(path.join("fonts"));
+        }
+    }
+    if let Some(cache_home) = std::env::var_os("XDG_CACHE_HOME") {
+        let path = PathBuf::from(cache_home);
+        if path.is_absolute() {
+            dirs.push(path.join("fontconfig"));
+        }
+    }
+    let mut unique: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        if !unique.contains(&dir) {
+            unique.push(dir);
+        }
+    }
+    unique
+}
+
+fn current_font_dir_stamps() -> Vec<FontDirStamp> {
+    font_search_dirs()
+        .into_iter()
+        .map(|path| {
+            let modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
+            FontDirStamp { path, modified }
+        })
+        .collect()
+}
+
+fn font_environment_with(
+    cache: &Mutex<Option<CachedFontEnvironment>>,
+    stamps: Vec<FontDirStamp>,
+    compute: impl FnOnce() -> FontEnvironment,
+) -> FontEnvironment {
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.stamps == stamps {
+                return cached.environment.clone();
+            }
+        }
+    }
+    let environment = compute();
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(CachedFontEnvironment { stamps, environment: environment.clone() });
+    }
+    environment
+}
+
+/// Snapshot the machine's font state for font resolution. The result is cached
+/// and only refreshed when the font directories' modification times change.
+pub fn font_environment() -> FontEnvironment {
+    font_environment_with(font_environment_cache(), current_font_dir_stamps(), compute_font_environment)
+}
+
+/// Refresh the font environment cache on a background thread so the UI thread
+/// does not have to run `fc-list`/`fc-match` synchronously.
+pub fn prefetch_font_environment() {
+    let _ = std::thread::Builder::new()
+        .name("notihub-font-env".to_string())
+        .spawn(|| {
+            let _ = font_environment();
+        });
 }
 
 /// Whether `family` is non-empty and installed.
@@ -407,11 +499,28 @@ fn sanitize_region(raw: &Map<String, Value>) -> (FontRegionSettings, bool) {
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn validate_written_font_file(path: &Path) -> Result<(), String> {
+    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(_)) => Ok(()),
+        Ok(_) => Err("root is not a JSON object".to_string()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
+    if let Ok(metadata) = fs::metadata(path) {
+        if metadata.permissions().mode() & 0o222 == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "target file is read-only",
+            ));
+        }
+    }
     fs::create_dir_all(parent)?;
     let existing_perms = fs::metadata(path).ok().map(|m| m.permissions());
     let file_name = path
@@ -554,7 +663,10 @@ impl FontConfig {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 self.panel = fallback.clone();
                 self.popup = fallback;
-                self.raw = None;
+                // A missing file is a valid starting point: the first write
+                // creates it with defaults. Corrupt/unreadable files stay
+                // unloaded until an explicit reset.
+                self.raw = Some(Map::new());
                 self.set_error(format!(
                     "Font configuration file not found: {display}. Using defaults."
                 ));
@@ -612,7 +724,19 @@ impl FontConfig {
 
     /// Serialise the candidate settings, preserving unknown fields, then commit.
     fn write_candidate(&mut self, panel: FontRegionSettings, popup: FontRegionSettings) -> bool {
-        let mut root = self.raw.clone().unwrap_or_default();
+        let display = self.path.display().to_string();
+        let Some(mut root) = self.raw.clone() else {
+            self.set_error(format!(
+                "Font configuration file is not valid JSON: {display}. Reset the configuration before saving."
+            ));
+            return false;
+        };
+        if !Self::write_target_writable(&self.path) {
+            self.set_error(format!(
+                "Could not write font configuration file: {display} (read-only)"
+            ));
+            return false;
+        }
         root.insert("version".to_string(), json!(1));
         for (name, region) in [("panel", &panel), ("popup", &popup)] {
             let mut object = match root.get(name) {
@@ -641,9 +765,20 @@ impl FontConfig {
             }
         };
         text.push('\n');
-        if write_atomic(&self.path, &text).is_err() {
-            let message = format!("Could not write font configuration file: {}", self.path.display());
+        if let Err(error) = write_atomic(&self.path, &text) {
+            let suffix = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                " (read-only)"
+            } else {
+                ""
+            };
+            let message = format!("Could not write font configuration file: {display}{suffix}");
             self.set_error(message);
+            return false;
+        }
+        if let Err(reason) = validate_written_font_file(&self.path) {
+            self.set_error(format!(
+                "Font configuration file failed validation after write: {display} ({reason})"
+            ));
             return false;
         }
         self.panel = panel;
@@ -652,6 +787,57 @@ impl FontConfig {
         self.clear_error();
         self.revision += 1;
         true
+    }
+
+    fn write_target_writable(path: &Path) -> bool {
+        if let Ok(metadata) = fs::metadata(path) {
+            if metadata.permissions().mode() & 0o222 == 0 {
+                return false;
+            }
+            if let Some(parent) = path.parent() {
+                if let Ok(parent_meta) = fs::metadata(parent) {
+                    if parent_meta.is_dir() && parent_meta.permissions().mode() & 0o222 == 0 {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        if let Some(parent) = path.parent() {
+            if let Ok(parent_meta) = fs::metadata(parent) {
+                return parent_meta.is_dir() && parent_meta.permissions().mode() & 0o222 != 0;
+            }
+        }
+        true
+    }
+
+    /// Whether the configuration is loaded well enough to accept writes.
+    /// Missing or valid files return true; corrupt or unreadable files return
+    /// false until `reset()` is called explicitly.
+    pub fn is_loaded(&self) -> bool {
+        self.raw.is_some()
+    }
+
+    /// Whether write operations can currently be attempted.
+    pub fn can_write(&self) -> bool {
+        self.raw.is_some() && Self::write_target_writable(&self.path)
+    }
+
+    /// Explicitly discard a corrupt/unreadable file and write defaults.
+    pub fn reset(&mut self) -> bool {
+        let previous_raw = self.raw.clone();
+        self.raw = Some(Map::new());
+        if self.write_candidate(FontRegionSettings::default(), FontRegionSettings::default()) {
+            true
+        } else {
+            self.raw = previous_raw;
+            false
+        }
+    }
+
+    /// Alias for `reset`.
+    pub fn reset_to_defaults(&mut self) -> bool {
+        self.reset()
     }
 
     fn validate_region(&mut self, region: &str) -> bool {
@@ -936,6 +1122,8 @@ fn resolve_family_list(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::{Duration, SystemTime};
 
     #[test]
     fn parses_fc_list_into_sorted_unique_families() {
@@ -964,5 +1152,80 @@ mod tests {
         assert_eq!(r.body_size, 14);
         assert_eq!(r.body_weight, 400);
         assert_eq!(r.body_spacing, 1.0);
+    }
+
+    fn synthetic_stamp(seconds: u64) -> Vec<FontDirStamp> {
+        vec![FontDirStamp {
+            path: PathBuf::from("/usr/share/fonts"),
+            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
+        }]
+    }
+
+    #[test]
+    fn font_environment_cache_reuses_result_until_directory_stamp_changes() {
+        let cache: Mutex<Option<CachedFontEnvironment>> = Mutex::new(None);
+        let calls = AtomicUsize::new(0);
+        let mut compute = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            FontEnvironment { installed: vec!["Sans".to_string()], system_font: "Sans".to_string() }
+        };
+        let first = font_environment_with(&cache, synthetic_stamp(1), &mut compute);
+        let second = font_environment_with(&cache, synthetic_stamp(1), &mut compute);
+        assert_eq!(first.installed, second.installed);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "unchanged stamps must reuse the cache");
+
+        let _ = font_environment_with(&cache, synthetic_stamp(2), &mut compute);
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "changed stamps must refresh the cache");
+    }
+
+    #[test]
+    fn font_write_refuses_readonly_and_corrupt_files_without_overwriting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("fonts.json");
+        let valid = "{\"version\":1,\"panel\":{\"bodySize\":16}}\n";
+        fs::write(&path, valid).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+
+        let mut readonly = FontConfig::new(&path);
+        assert!(readonly.is_loaded());
+        assert!(!readonly.can_write());
+        assert!(!readonly.set_font_size("panel", "body", 22));
+        assert!(readonly.error_message().contains("read-only"), "{}", readonly.error_message());
+        assert_eq!(fs::read_to_string(&path).unwrap(), valid);
+        assert_eq!(readonly.revision(), 1);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let corrupt = "{\"panel\": ";
+        fs::write(&path, corrupt).unwrap();
+        let mut broken = FontConfig::new(&path);
+        assert!(!broken.is_loaded());
+        assert!(!broken.can_write());
+        assert!(!broken.set_font_size("panel", "body", 22));
+        assert!(broken.error_message().contains("not valid JSON"), "{}", broken.error_message());
+        assert_eq!(fs::read_to_string(&path).unwrap(), corrupt);
+        assert_eq!(broken.revision(), 1);
+
+        // Explicit reset is the only path that rebuilds defaults over a corrupt file.
+        assert!(broken.reset());
+        assert!(broken.is_loaded());
+        assert!(broken.can_write());
+        assert!(broken.error().is_none());
+        assert!(validate_written_font_file(&path).is_ok());
+        let written: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written.get("version").and_then(Value::as_u64), Some(1));
+        assert_eq!(
+            written.pointer("/panel/bodySize").and_then(Value::as_u64),
+            Some(DEFAULT_BODY_SIZE as u64)
+        );
+    }
+
+    #[test]
+    fn post_write_validation_rejects_non_object_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("fonts.json");
+        fs::write(&path, "[]").unwrap();
+        assert!(validate_written_font_file(&path).is_err());
+        fs::write(&path, "{\"version\":1}").unwrap();
+        assert!(validate_written_font_file(&path).is_ok());
     }
 }

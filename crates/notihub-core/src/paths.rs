@@ -8,7 +8,8 @@
 //! must never be used as a destination for new data.
 
 use std::env;
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 /// Resolved XDG base directories. Keeping this as an explicit value makes
 /// path selection testable without mutating process-wide environment
@@ -22,26 +23,28 @@ pub struct XdgPaths {
     pub data_dirs: Vec<PathBuf>,
 }
 
-fn env_dir(var: &str, fallback: &str) -> PathBuf {
-    match env::var_os(var) {
-        Some(v) if !v.is_empty() => PathBuf::from(v),
-        _ => dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")).join(fallback),
+fn env_dir_value(value: Option<OsString>, default: PathBuf) -> PathBuf {
+    match value {
+        Some(v) if !v.is_empty() && Path::new(&v).is_absolute() => PathBuf::from(v),
+        _ => default,
     }
+}
+
+fn env_dir(var: &str, fallback: &str) -> PathBuf {
+    let default = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")).join(fallback);
+    env_dir_value(env::var_os(var), default)
 }
 
 fn runtime_dir_from_env() -> PathBuf {
-    match env::var_os("XDG_RUNTIME_DIR") {
-        Some(v) if !v.is_empty() => PathBuf::from(v),
-        _ => PathBuf::from("/tmp"),
-    }
+    env_dir_value(env::var_os("XDG_RUNTIME_DIR"), PathBuf::from("/tmp"))
 }
 
-fn data_dirs_from_env() -> Vec<PathBuf> {
-    let raw = env::var_os("XDG_DATA_DIRS").unwrap_or_default();
+fn data_dirs_from_value(raw: Option<OsString>) -> Vec<PathBuf> {
+    let raw = raw.unwrap_or_default();
     let mut dirs: Vec<PathBuf> = raw
         .to_string_lossy()
         .split(':')
-        .filter(|part| !part.is_empty())
+        .filter(|part| !part.is_empty() && Path::new(part).is_absolute())
         .map(PathBuf::from)
         .collect();
     if dirs.is_empty() {
@@ -49,6 +52,10 @@ fn data_dirs_from_env() -> Vec<PathBuf> {
         dirs.push(PathBuf::from("/usr/share"));
     }
     dirs
+}
+
+fn data_dirs_from_env() -> Vec<PathBuf> {
+    data_dirs_from_value(env::var_os("XDG_DATA_DIRS"))
 }
 
 impl XdgPaths {
@@ -331,4 +338,36 @@ pub fn old_system_config_file() -> PathBuf {
 
 pub fn old_system_themes_dir() -> PathBuf {
     PathBuf::from("/usr/share/glassosd/themes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_xdg_override_falls_back_to_default() {
+        assert_eq!(env_dir_value(Some("relative/path".into()), PathBuf::from("/home/u/.config")), PathBuf::from("/home/u/.config"));
+        assert_eq!(env_dir_value(Some("".into()), PathBuf::from("/home/u/.config")), PathBuf::from("/home/u/.config"));
+        assert_eq!(env_dir_value(None, PathBuf::from("/home/u/.config")), PathBuf::from("/home/u/.config"));
+        assert_eq!(env_dir_value(Some("/custom/config".into()), PathBuf::from("/home/u/.config")), PathBuf::from("/custom/config"));
+    }
+
+    #[test]
+    fn relative_runtime_and_data_dirs_are_ignored() {
+        assert_eq!(env_dir_value(Some("./run".into()), PathBuf::from("/tmp")), PathBuf::from("/tmp"));
+        assert_eq!(env_dir_value(Some("/run/user/1000".into()), PathBuf::from("/tmp")), PathBuf::from("/run/user/1000"));
+
+        assert_eq!(
+            data_dirs_from_value(Some("relative:/usr/local/share:/opt/share".into())),
+            vec![PathBuf::from("/usr/local/share"), PathBuf::from("/opt/share")]
+        );
+        assert_eq!(
+            data_dirs_from_value(Some("relative:./also-relative".into())),
+            vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")]
+        );
+        assert_eq!(
+            data_dirs_from_value(None),
+            vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")]
+        );
+    }
 }

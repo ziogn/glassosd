@@ -854,6 +854,32 @@ fn themeconfig_themefile_cannot_escape_theme_directories() {
     assert_eq!(PathBuf::from(cfg.style_path()), d0.join("rose.json"));
 }
 
+#[test]
+fn themeconfig_style_edit_rechecks_directory_boundary_before_write() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let d0 = root.join("themes");
+    let rose_path = d0.join("rose.json");
+    write_file(&rose_path, r##"{"accent":"#123456"}"##);
+    let rc = root.join("notihubrc");
+    write_file(&rc, "[Appearance]\nThemeFile=rose\n");
+    let mut cfg = ThemeConfig::with_user_config(rc, appearance_paths(root, &[&d0]));
+    assert!(cfg.style_editable(), "message: {}", cfg.style_message());
+
+    // Replace the previously validated theme file with a symlink escaping the
+    // configured theme directories after the state was computed.
+    let outside = root.join("outside").join("evil.json");
+    let outside_content = r##"{"accent":"#654321"}"##;
+    write_file(&outside, outside_content);
+    fs::remove_file(&rose_path).unwrap();
+    std::os::unix::fs::symlink(&outside, &rose_path).unwrap();
+
+    assert!(!cfg.set_style_value("accent", "#abcdef"));
+    assert!(cfg.error().contains("outside"), "error was {:?}", cfg.error());
+    assert_eq!(fs::read_to_string(&outside).unwrap(), outside_content);
+    assert_eq!(cfg.changes().style, 0);
+}
+
 // ---------------------------------------------------------------------------
 // Font configuration
 // ---------------------------------------------------------------------------

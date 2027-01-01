@@ -328,3 +328,46 @@ async fn inhibit_uninhibit_and_service_owner_cleanup() {
     assert!(cleared, "inhibition must be removed when the caller leaves the bus");
     assert!(!ov_bool(&prop_get(&b, NOTIFY, NOTIFY_PATH, NOTIFY, "Inhibited").await));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn urgency_uses_exact_u64_values_and_falls_back_to_normal() {
+    let env = TestEnv::new("urgency-u64");
+    let bus = TestBus::start(&env);
+    let (_daemon, handle) = start_daemon(&env, &bus);
+    let conn = connect(&bus).await;
+
+    // Only exact 0/1/2 map to Low/Normal/Critical. Any other u64, including
+    // values whose low 32 bits would otherwise look like 0 or 2, is Normal (#43).
+    let cases: [(u64, i32); 6] = [
+        (0, 0),
+        (1, 1),
+        (2, 2),
+        (3, 1),
+        (0x0000_0001_0000_0002, 1),
+        (0x0000_0001_0000_0000, 1),
+    ];
+    for (index, (raw, expected)) in cases.iter().enumerate() {
+        let mut hint_map = hints();
+        let value = OwnedValue::try_from(zbus::zvariant::Value::U64(*raw)).unwrap();
+        hint_map.insert("urgency".to_string(), value);
+        let id = notify_full(
+            &conn,
+            "org.example.Urgency",
+            0,
+            "",
+            &format!("urgency-{index}"),
+            "body",
+            Vec::new(),
+            hint_map,
+            5000,
+        )
+        .await;
+        let found = wait_snapshot(&handle, |s| s.notifications.iter().any(|n| n.id == id), 2000).await;
+        assert!(found, "notification {id} missing");
+        let snap = handle.snapshot();
+        let n = snap.notifications.iter().find(|n| n.id == id).unwrap();
+        assert_eq!(n.urgency, *expected, "raw urgency {raw:#x} mapped incorrectly");
+        handle.dismiss(id);
+        assert!(wait_snapshot(&handle, |s| s.notifications.iter().all(|n| n.id != id), 2000).await);
+    }
+}

@@ -994,3 +994,308 @@ fn timer_wanted_true_while_closing_row_waits_for_exit() {
     assert!(m.displayed().is_empty());
     assert!(!m.timer_wanted());
 }
+
+fn test_image(width: u32) -> notihub_core::notification::ImageData {
+    notihub_core::notification::ImageData::from_rgba(width, 1, &vec![7u8; (width * 4) as usize])
+}
+
+#[test]
+fn locked_closing_hide_rows_clear_content_and_never_expose_visible_text() {
+    let mut m = plain();
+    m.set_exit_ms(300);
+    let mut hidden = note("app", "secret summary");
+    hidden.body = "secret body".into();
+    hidden.lock_privacy = LockPrivacy::Hide;
+    hidden.image = test_image(1);
+    let id = m.insert(hidden, T0);
+    assert!(m.is_live(id));
+    m.take_events();
+
+    m.set_screen_locked(true, T0 + 10);
+    let events = m.take_events();
+    assert!(has_closed(&events, id, CloseReason::Expired));
+    // The closing row stays for the fade-out, but its payload is gone at once.
+    assert_eq!(m.displayed().len(), 1);
+    let row = m.displayed()[0].clone();
+    assert!(row.closing);
+    assert_eq!(row.summary, "");
+    assert_eq!(row.body, "");
+    assert!(!row.image.is_valid());
+    assert!(!m.image_for(id).unwrap().is_valid());
+    assert_eq!(m.visible_summary(&row), "");
+    assert_eq!(m.visible_body(&row), "");
+    m.tick(T0 + 309);
+    assert_eq!(m.displayed().len(), 1);
+    m.tick(T0 + 310);
+    assert!(m.displayed().is_empty());
+}
+
+#[test]
+fn hot_reloading_default_to_hide_clears_closing_rows_immediately() {
+    let mut m = plain();
+    m.set_exit_ms(300);
+    m.set_lock_privacy_default(LockPrivacy::Show);
+    m.set_screen_locked(true, T0);
+    let mut n = note("app", "private summary");
+    n.body = "private body".into();
+    n.image = test_image(1);
+    let id = m.insert(n, T0 + 1);
+    assert!(m.is_live(id));
+    m.take_events();
+
+    m.set_lock_privacy_default(LockPrivacy::Hide);
+    let events = m.take_events();
+    assert!(has_closed(&events, id, CloseReason::Expired));
+    assert_eq!(m.displayed().len(), 1);
+    let row = m.displayed()[0].clone();
+    assert!(row.closing);
+    assert_eq!(row.summary, "");
+    assert_eq!(row.body, "");
+    assert!(!row.image.is_valid());
+    assert_eq!(m.visible_summary(&row), "");
+    assert_eq!(m.visible_body(&row), "");
+    // No clock was supplied, so the next tick removes the empty row.
+    m.tick(T0 + 2);
+    assert!(m.displayed().is_empty());
+}
+
+#[test]
+fn locking_clears_rows_already_fading_out_with_hide_privacy() {
+    let mut m = plain();
+    m.set_exit_ms(300);
+    m.set_lock_privacy_default(LockPrivacy::Hide);
+    let mut n = note("app", "secret summary");
+    n.body = "secret body".into();
+    n.image = test_image(1);
+    let id = m.insert(n, T0);
+    assert!(m.close_id(id, CloseReason::Dismissed, T0 + 10));
+    assert_eq!(m.displayed()[0].summary, "secret summary");
+    assert_eq!(m.displayed()[0].body, "secret body");
+    m.take_events();
+
+    m.set_screen_locked(true, T0 + 20);
+    let row = m.displayed()[0].clone();
+    assert!(row.closing);
+    assert_eq!(row.summary, "");
+    assert_eq!(row.body, "");
+    assert!(!row.image.is_valid());
+    assert_eq!(m.visible_summary(&row), "");
+    assert_eq!(m.visible_body(&row), "");
+    // It was already closed before the lock, so locking must not close it again.
+    assert!(!m.take_events().iter().any(|e| matches!(e, ModelEvent::Closed { .. })));
+}
+
+#[test]
+fn locked_closing_hide_content_row_only_exposes_placeholder() {
+    let mut m = plain();
+    m.set_exit_ms(300);
+    let mut n = note("app", "secret summary");
+    n.body = "secret body".into();
+    n.lock_privacy = LockPrivacy::HideContent;
+    let id = m.insert(n, T0);
+    assert!(m.close_id(id, CloseReason::Dismissed, T0 + 10));
+    m.set_screen_locked(true, T0 + 20);
+    let row = m.displayed()[0].clone();
+    assert!(row.closing);
+    assert_eq!(m.visible_summary(&row), "Notification hidden");
+    assert_eq!(m.visible_body(&row), "");
+}
+
+#[test]
+fn replace_by_tag_skips_closing_rows() {
+    let mut m = plain();
+    m.set_exit_ms(300);
+    let mut old = note("app", "old");
+    old.stack_tag = "tag".into();
+    let id_old = m.insert(old, T0);
+    assert!(m.close_id(id_old, CloseReason::Dismissed, T0 + 10));
+    m.take_events();
+
+    let mut new = note("app", "new");
+    new.stack_tag = "tag".into();
+    let id_new = m.insert(new, T0 + 20);
+    let events = m.take_events();
+    assert!(events.iter().all(|e| !matches!(e, ModelEvent::Closed { id, .. } if *id == id_old)),
+        "closing row must not be closed/replaced again: {events:?}");
+    assert!(m.is_live(id_new));
+    assert_eq!(m.displayed().iter().filter(|n| n.id == id_new).count(), 1);
+    let old_row = m.displayed().iter().find(|n| n.id == id_old).unwrap();
+    assert!(old_row.closing);
+    assert_eq!(old_row.summary, "old");
+    assert_eq!(m.displayed().iter().filter(|n| n.closing).count(), 1);
+    assert!(m.timer_wanted());
+    m.tick(T0 + 320);
+    assert!(m.displayed().iter().all(|n| n.id != id_old));
+    assert!(m.is_live(id_new));
+}
+
+#[test]
+fn replace_by_id_inherits_image_in_displayed_and_waiting() {
+    let mut m = plain();
+    let mut first = note("app", "first");
+    first.id = 42;
+    first.image = test_image(2);
+    m.insert(first, T0);
+    let mut second = note("app", "second");
+    second.id = 42;
+    assert_eq!(m.insert(second, T0 + 1), 42);
+    assert_eq!(m.displayed().len(), 1);
+    assert_eq!(m.displayed()[0].summary, "second");
+    assert_eq!(m.displayed()[0].image.width, 2);
+
+    let mut m = plain();
+    m.set_limit(1, T0);
+    m.set_indicate_hidden(false, T0);
+    m.insert(note("app", "shown"), T0);
+    let mut queued = note("app", "queued");
+    queued.id = 77;
+    queued.image = test_image(3);
+    m.insert(queued, T0 + 1);
+    assert_eq!(m.waiting().len(), 1);
+    let mut updated = note("app", "updated");
+    updated.id = 77;
+    assert_eq!(m.insert(updated, T0 + 2), 77);
+    assert_eq!(m.waiting().len(), 1);
+    assert_eq!(m.waiting()[0].summary, "updated");
+    assert_eq!(m.waiting()[0].image.width, 3);
+}
+
+#[test]
+fn replace_by_tag_inherits_image_in_displayed_and_waiting() {
+    let mut m = plain();
+    let mut first = note("app", "old");
+    first.id = 10;
+    first.stack_tag = "tag".into();
+    first.image = test_image(2);
+    m.insert(first, T0);
+    let mut second = note("app", "new");
+    second.id = 11;
+    second.stack_tag = "tag".into();
+    assert_eq!(m.insert(second, T0 + 1), 11);
+    assert_eq!(m.displayed().len(), 1);
+    assert_eq!(m.displayed()[0].id, 11);
+    assert_eq!(m.displayed()[0].summary, "new");
+    assert_eq!(m.displayed()[0].image.width, 2);
+
+    let mut m = plain();
+    m.set_limit(1, T0);
+    m.set_indicate_hidden(false, T0);
+    m.insert(note("other", "shown"), T0);
+    let mut queued = note("app", "queued");
+    queued.id = 20;
+    queued.stack_tag = "tag".into();
+    queued.image = test_image(4);
+    m.insert(queued, T0 + 1);
+    assert_eq!(m.waiting().len(), 1);
+    let mut replacement = note("app", "replacement");
+    replacement.id = 21;
+    replacement.stack_tag = "tag".into();
+    assert_eq!(m.insert(replacement, T0 + 2), 21);
+    assert_eq!(m.waiting().len(), 1);
+    assert_eq!(m.waiting()[0].id, 21);
+    assert_eq!(m.waiting()[0].summary, "replacement");
+    assert_eq!(m.waiting()[0].image.width, 4);
+}
+
+#[test]
+fn dismiss_all_and_hide_for_centre_count_only_live_rows() {
+    let mut m = plain();
+    m.set_exit_ms(300);
+    let a = m.insert(note("app", "a"), T0);
+    let b = m.insert(note("app", "b"), T0 + 1);
+    assert!(m.close_id(a, CloseReason::Dismissed, T0 + 10));
+    assert_eq!(m.dismiss_all(T0 + 20), 1);
+    assert_eq!(m.dismiss_all(T0 + 30), 0);
+    assert!(!m.is_live(b));
+    assert_eq!(m.displayed().len(), 2);
+    m.tick(T0 + 310);
+    assert_eq!(m.displayed().len(), 1);
+    m.tick(T0 + 330);
+    assert!(m.displayed().is_empty());
+
+    let mut m = plain();
+    m.set_exit_ms(300);
+    let a = m.insert(note("app", "a"), T0);
+    let b = m.insert(note("app", "b"), T0 + 1);
+    assert!(m.close_id(a, CloseReason::Dismissed, T0 + 10));
+    assert_eq!(m.hide_for_centre(T0 + 20), 1);
+    assert_eq!(m.hide_for_centre(T0 + 30), 0);
+    assert!(!m.is_live(b));
+    assert_eq!(m.displayed().len(), 2);
+}
+
+// Failed snooze persistence: the closing row must be revived in place, with
+// no duplicate waiting copy, no second Closed event and no new sound.
+#[test]
+fn restore_snoozed_revives_closing_row_without_duplicate_events() {
+    let mut m = plain();
+    m.set_exit_ms(300);
+    let mut n = note("app", "keep me");
+    n.timeout_ms = 0;
+    let id = m.insert(n, T0);
+    m.take_events();
+    assert!(m.snooze(id, T0 + 10));
+    let events = m.take_events();
+    let payload = events
+        .iter()
+        .find_map(|e| match e {
+            ModelEvent::SnoozeRequested { notification } => Some(notification.clone()),
+            _ => None,
+        })
+        .expect("snooze emits the captured notification");
+    assert!(m.displayed().iter().any(|row| row.id == id && row.closing));
+
+    m.restore_snoozed(payload, T0 + 20);
+
+    assert_eq!(m.displayed().len(), 1, "no duplicate row may be inserted");
+    assert!(m.waiting().is_empty(), "no waiting duplicate may be created");
+    let row = &m.displayed()[0];
+    assert_eq!(row.id, id);
+    assert!(!row.closing, "restored row must be live again");
+    assert_eq!(row.summary, "keep me");
+    assert_eq!(row.displayed_at, Some(T0 + 20));
+    let events = m.take_events();
+    assert!(
+        !events.iter().any(|e| matches!(e, ModelEvent::Closed { .. } | ModelEvent::SoundWanted { .. })),
+        "rollback must not emit a second Closed or SoundWanted: {events:?}"
+    );
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, ModelEvent::DataChanged { id: Some(i) } if *i == id)));
+    // The old fade deadline must not remove the revived row later.
+    m.tick(T0 + 400);
+    assert!(m.is_live(id));
+    assert_eq!(m.displayed().len(), 1);
+}
+
+// When exit animations are disabled the snoozed row is removed immediately;
+// restore must put exactly one live copy back without sound or Closed events.
+#[test]
+fn restore_snoozed_reinserts_removed_row_without_duplicate_events() {
+    let mut m = plain();
+    let mut n = note("app", "still here");
+    n.timeout_ms = 0;
+    let id = m.insert(n, T0);
+    let payload = m.notification(id).cloned().unwrap();
+    m.take_events();
+    assert!(m.snooze(id, T0 + 10));
+    assert!(m.displayed().is_empty());
+    assert!(!m.is_live(id));
+    m.take_events();
+
+    m.restore_snoozed(payload, T0 + 20);
+
+    assert_eq!(m.displayed().len(), 1, "restored card must be displayed once");
+    assert!(m.waiting().is_empty());
+    assert!(m.is_live(id));
+    assert_eq!(m.displayed()[0].id, id);
+    assert_eq!(m.displayed()[0].summary, "still here");
+    let events = m.take_events();
+    assert!(
+        !events.iter().any(|e| matches!(e, ModelEvent::Closed { .. } | ModelEvent::SoundWanted { .. })),
+        "restore must stay silent: {events:?}"
+    );
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, ModelEvent::DataChanged { id: Some(i) } if *i == id)));
+}

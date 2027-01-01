@@ -182,8 +182,8 @@ fn read_fn_lock(root: &Path) -> Option<bool> {
     devices.sort();
     for device in devices {
         let candidate = device.join("fn_lock");
-        if candidate.exists() {
-            return read_bool(&candidate);
+        if let Some(value) = read_bool(&candidate) {
+            return Some(value);
         }
     }
     None
@@ -493,6 +493,36 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         watcher.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fn_lock_skips_unreadable_candidate_and_uses_next_device() {
+        let root = std::env::temp_dir().join(format!(
+            "notihub-lock-fallback-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let devices = root.join("devices");
+        // Sorted first, but the candidate is empty/unreadable.
+        std::fs::create_dir_all(devices.join("platform-a")).unwrap();
+        std::fs::write(devices.join("platform-a/fn_lock"), "\n").unwrap();
+        // A directory named fn_lock is another unreadable candidate.
+        std::fs::create_dir_all(devices.join("platform-b/fn_lock")).unwrap();
+        std::fs::create_dir_all(devices.join("platform-c")).unwrap();
+        std::fs::write(devices.join("platform-c/fn_lock"), "1\n").unwrap();
+
+        assert_eq!(read_fn_lock(&devices), Some(true));
+
+        // No readable candidate at all still returns None.
+        let only_unreadable = root.join("only-unreadable");
+        std::fs::create_dir_all(only_unreadable.join("platform-a")).unwrap();
+        std::fs::write(only_unreadable.join("platform-a/fn_lock"), "").unwrap();
+        assert_eq!(read_fn_lock(&only_unreadable), None);
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

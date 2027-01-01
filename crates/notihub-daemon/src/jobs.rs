@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
 use notihub_core::i18n;
@@ -355,6 +355,9 @@ struct BridgeJob {
     dismissed: bool,
     dirty: bool,
     smooth_speed: f64,
+    /// A terminal update that could not be published yet (quiet/locked), kept
+    /// so the final card is retried instead of lost (review #4).
+    pending_final: Option<(u32, String)>,
 }
 
 fn prop_str(props: &BTreeMap<String, JobProp>, key: &str) -> String {
@@ -596,8 +599,7 @@ fn present(
     final_: bool,
     code: u32,
     message: &str,
-) {
-    job.dirty = false;
+) -> bool {
     let mut summary = running_summary(job);
     let mut body = if final_ { String::new() } else { running_body(job) };
     let mut percent = percent_of(job);
@@ -639,10 +641,27 @@ fn present(
     if !final_ || code == 0 {
         n.progress_value = percent;
     }
-    let id = shared.deliver(n);
-    let live = id != 0 && shared.state.lock().unwrap().model.is_live(id);
+    // Do not call deliver while Do-Not-Disturb / inhibit / busy quiet or a
+    // locked Hide privacy rule would reject the notification: retrying every
+    // 250ms would thrash the model and broadcast pointless events (#4).
+    let suppressed = {
+        let st = shared.state.lock().unwrap();
+        st.model.is_quiet()
+            || (st.model.screen_locked()
+                && st.model.effective_lock_privacy(&n)
+                    == notihub_core::notification::LockPrivacy::Hide)
+    };
+    if suppressed {
+        job.dirty = true;
+        return false;
+    }
+    // deliver_checked resolves the desktop entry outside the state lock and
+    // confirms liveness while still holding it, so present cannot race a
+    // concurrent close/dismiss (reviews #4/#5/#14).
+    let (id, live) = shared.deliver_checked(n);
     if live {
         job.notification_id = id;
+        job.dirty = false;
     } else {
         job.notification_id = 0;
         job.dirty = true;
@@ -658,11 +677,12 @@ fn present(
         },
         percent,
     };
-    if final_ {
+    if final_ && live {
         handle.remove_job(path);
-    } else {
+    } else if !final_ {
         handle.update_job(ui);
     }
+    live
 }
 
 fn apply_event(
@@ -683,6 +703,7 @@ fn apply_event(
                     dismissed: false,
                     dirty: false,
                     smooth_speed: 0.0,
+                    pending_final: None,
                 },
             );
         }
@@ -707,7 +728,7 @@ fn apply_event(
             code,
             message,
         } => {
-            let Some(mut job) = jobs.remove(&path) else {
+            let Some(job) = jobs.get_mut(&path) else {
                 return;
             };
             if job.dismissed {
@@ -715,6 +736,7 @@ fn apply_event(
                 // update must not re-present a notification, but the stale
                 // UiJob entry still has to go away.
                 handle.remove_job(&path);
+                jobs.remove(&path);
                 return;
             }
             let shown = job.notification_id != 0;
@@ -729,13 +751,21 @@ fn apply_event(
                     });
                 }
                 handle.remove_job(&path);
+                jobs.remove(&path);
                 return;
             }
             if !shown && code == 0 {
                 handle.remove_job(&path);
+                jobs.remove(&path);
                 return;
             }
-            present(shared, handle, &path, &mut job, true, code, &message);
+            // Keep the job in the map until the final card is actually
+            // published; during quiet/lock the retry is deferred to flush (#4).
+            job.pending_final = Some((code, message.clone()));
+            job.dirty = true;
+            if present(shared, handle, &path, job, true, code, &message) {
+                jobs.remove(&path);
+            }
         }
     }
 }
@@ -747,7 +777,21 @@ fn flush(shared: &Arc<Shared>, handle: &DaemonHandle, jobs: &mut HashMap<String,
         let Some(job) = jobs.get_mut(&path) else {
             continue;
         };
-        if job.dismissed || !job.dirty || now - job.started_ms < SHOW_AFTER_MS {
+        if job.dismissed {
+            continue;
+        }
+        if let Some((code, message)) = job.pending_final.clone() {
+            job.dirty = true;
+            if present(shared, handle, &path, job, true, code, &message) {
+                jobs.remove(&path);
+            }
+            continue;
+        }
+        if !job.dirty || now - job.started_ms < SHOW_AFTER_MS {
+            continue;
+        }
+        if shared.state.lock().unwrap().model.is_quiet() {
+            // Pause retries during Do-Not-Disturb / inhibit / busy quiet (#4).
             continue;
         }
         present(shared, handle, &path, job, false, 0, "");
@@ -772,34 +816,145 @@ fn handle_owner_change(
 /// daemon.
 pub(crate) fn spawn(shared: &Arc<Shared>) {
     let s = shared.clone();
-    shared.rt.spawn(async move {
+    let handle = shared.rt.spawn(async move {
         run_monitor(s).await;
     });
+    // Track the monitor task so shutdown can account for it (review #12).
+    shared.loop_tasks.lock().unwrap().push(handle);
+}
+
+const MONITOR_RETRY_MIN_MS: u64 = 250;
+const MONITOR_RETRY_MAX_MS: u64 = 5_000;
+
+fn next_monitor_backoff(current_ms: u64) -> u64 {
+    (current_ms * 2).min(MONITOR_RETRY_MAX_MS)
+}
+
+/// How long a monitor connection must stay up before the retry backoff is
+/// considered recovered. Fast connect/disconnect cycles keep escalating so a
+/// flapping bus cannot turn into a 250ms reconnect storm.
+const MONITOR_STABLE_MS: u64 = 5_000;
+
+fn monitor_backoff_after_disconnect(current_ms: u64, connected_for_ms: u64) -> u64 {
+    if connected_for_ms >= MONITOR_STABLE_MS {
+        MONITOR_RETRY_MIN_MS
+    } else {
+        next_monitor_backoff(current_ms)
+    }
+}
+
+/// Full reconciliation after the broadcast channel lagged: stop presenting
+/// notifications that were already closed/dismissed and drop jobs the tracker
+/// no longer considers open (review #14).
+fn reconcile_jobs(
+    shared: &Arc<Shared>,
+    handle: &DaemonHandle,
+    tracker: &JobTracker,
+    jobs: &mut HashMap<String, BridgeJob>,
+) {
+    let mut remove: Vec<String> = Vec::new();
+    {
+        let st = shared.state.lock().unwrap();
+        for (path, job) in jobs.iter_mut() {
+            if !tracker.open.contains_key(path) && job.pending_final.is_none() {
+                remove.push(path.clone());
+                continue;
+            }
+            if job.notification_id == 0 {
+                continue;
+            }
+            let id = job.notification_id;
+            if let Some(reason) = st.close_reason(id) {
+                if reason == notihub_core::notification::CloseReason::Dismissed {
+                    job.dismissed = true;
+                    job.notification_id = 0;
+                } else {
+                    job.notification_id = 0;
+                    job.dirty = true;
+                }
+            } else if !st.model.is_live(id) {
+                job.notification_id = 0;
+                job.dirty = true;
+            }
+        }
+    }
+    for path in remove {
+        jobs.remove(&path);
+        handle.remove_job(&path);
+    }
+}
+
+/// Called after the monitor connection is (re)established. Any job whose
+/// terminate/owner-change event was missed while the stream was down is no
+/// longer in the tracker and is dropped here; notifications closed during
+/// the gap are also reconciled against the model.
+fn on_monitor_connected(
+    shared: &Arc<Shared>,
+    handle: &DaemonHandle,
+    tracker: &JobTracker,
+    jobs: &mut HashMap<String, BridgeJob>,
+) {
+    reconcile_jobs(shared, handle, tracker, jobs);
 }
 
 async fn run_monitor(shared: Arc<Shared>) {
+    let mut tracker = JobTracker::new(shared.state.lock().unwrap().settings.app_progress);
+    let mut jobs: HashMap<String, BridgeJob> = HashMap::new();
+    let mut backoff = MONITOR_RETRY_MIN_MS;
+    loop {
+        if shared.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        let connected_from = Instant::now();
+        match monitor_session(&shared, &mut tracker, &mut jobs).await {
+            Ok(true) => {
+                if shared.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let connected_for = connected_from.elapsed().as_millis() as u64;
+                let next = monitor_backoff_after_disconnect(backoff, connected_for);
+                log::warn!(
+                    "job progress: monitor stream ended after {connected_for}ms; reconnecting in {next}ms"
+                );
+                backoff = next;
+            }
+            Ok(false) => break,
+            Err(e) => {
+                if shared.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let next = next_monitor_backoff(backoff);
+                log::warn!(
+                    "job progress: monitor unavailable: {e}; retrying in {next}ms"
+                );
+                backoff = next;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(backoff)).await;
+    }
+}
+
+/// Run one monitor connection. Returns Ok(true) if a connection was
+/// established and later lost, Ok(false) on shutdown, Err on connect/monitor
+/// failure.
+async fn monitor_session(
+    shared: &Arc<Shared>,
+    tracker: &mut JobTracker,
+    jobs: &mut HashMap<String, BridgeJob>,
+) -> Result<bool, String> {
     let address = match &shared.cfg.bus_address {
         Some(a) if !a.is_empty() => a.clone(),
         _ => match std::env::var("DBUS_SESSION_BUS_ADDRESS") {
             Ok(a) => a,
-            Err(_) => {
-                log::info!("job progress: no session bus address; job monitoring disabled");
-                return;
-            }
+            Err(_) => return Err("no session bus address".to_string()),
         },
     };
     let conn = match zbus::connection::Builder::address(address.as_str()) {
         Ok(b) => match b.build().await {
             Ok(c) => c,
-            Err(e) => {
-                log::info!("job progress: cannot open session bus: {e}");
-                return;
-            }
+            Err(e) => return Err(format!("cannot open session bus: {e}")),
         },
-        Err(e) => {
-            log::info!("job progress: invalid bus address: {e}");
-            return;
-        },
+        Err(e) => return Err(format!("invalid bus address: {e}")),
     };
     let rules: Vec<&str> = vec![REQUEST_RULE, JOB_RULE, LAUNCHER_RULE, REPLY_RULE, NAME_RULE];
     if let Err(e) = conn
@@ -812,13 +967,13 @@ async fn run_monitor(shared: Arc<Shared>) {
         )
         .await
     {
-        log::info!("job progress: BecomeMonitor refused: {e}; job monitoring disabled");
-        return;
+        return Err(format!("BecomeMonitor refused: {e}"));
     }
     let mut stream = zbus::MessageStream::from(conn);
     let handle = DaemonHandle::new(shared.clone());
-    let mut tracker = JobTracker::new(shared.state.lock().unwrap().settings.app_progress);
-    let mut jobs: HashMap<String, BridgeJob> = HashMap::new();
+    // Reconcile right after (re)connecting: jobs that ended while the stream
+    // was down never produced a terminate event and must not linger (#12).
+    on_monitor_connected(shared, &handle, tracker, jobs);
     let mut flush_iv = tokio::time::interval(Duration::from_millis(250));
     flush_iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut events = shared.events_tx.subscribe();
@@ -826,10 +981,10 @@ async fn run_monitor(shared: Arc<Shared>) {
         tokio::select! {
             _ = flush_iv.tick() => {
                 if shared.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
-                    break;
+                    return Ok(false);
                 }
                 tracker.set_app_progress(shared.state.lock().unwrap().settings.app_progress);
-                flush(&shared, &handle, &mut jobs);
+                flush(shared, &handle, jobs);
             }
             ev = events.recv() => {
                 match ev {
@@ -847,14 +1002,26 @@ async fn run_monitor(shared: Arc<Shared>) {
                         }
                     }
                     Ok(_) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        log::warn!(
+                            "job progress: event broadcast lagged by {n}; reconciling job state"
+                        );
+                        reconcile_jobs(shared, &handle, tracker, jobs);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(false),
                 }
             }
             msg = stream.next() => {
-                let Some(Ok(msg)) = msg else { break };
+                let msg = match msg {
+                    Some(Ok(msg)) => msg,
+                    Some(Err(e)) => {
+                        log::warn!("job progress: monitor stream error: {e}");
+                        return Ok(true);
+                    }
+                    None => return Ok(true),
+                };
                 if shared.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
-                    break;
+                    return Ok(false);
                 }
                 let header = msg.header();
                 let member = header.member().map(|m| m.to_string()).unwrap_or_default();
@@ -873,13 +1040,13 @@ async fn run_monitor(shared: Arc<Shared>) {
                             if member == "update" {
                                 if let Ok(map) = body.deserialize::<HashMap<String, OwnedValue>>() {
                                     if let Some(ev) = tracker.on_update(&path, &map) {
-                                        apply_event(&shared, &handle, &mut jobs, ev);
+                                        apply_event(shared, &handle, jobs, ev);
                                     }
                                 }
                             } else if member == "terminate" {
                                 if let Ok((code, message)) = body.deserialize::<(u32, String)>() {
                                     if let Some(ev) = tracker.on_terminate(&path, code, &message) {
-                                        apply_event(&shared, &handle, &mut jobs, ev);
+                                        apply_event(shared, &handle, jobs, ev);
                                     }
                                 }
                             }
@@ -895,7 +1062,7 @@ async fn run_monitor(shared: Arc<Shared>) {
                                     reply_serial.get(),
                                     &path_str,
                                 ) {
-                                    apply_event(&shared, &handle, &mut jobs, ev);
+                                    apply_event(shared, &handle, jobs, ev);
                                 }
                             }
                         }
@@ -906,10 +1073,10 @@ async fn run_monitor(shared: Arc<Shared>) {
                                 body.deserialize::<(String, String, String)>()
                             {
                                 handle_owner_change(
-                                    &shared,
+                                    shared,
                                     &handle,
-                                    &mut tracker,
-                                    &mut jobs,
+                                    tracker,
+                                    jobs,
                                     &name,
                                     &new_owner,
                                 );
@@ -919,7 +1086,7 @@ async fn run_monitor(shared: Arc<Shared>) {
                                 body.deserialize::<(String, HashMap<String, OwnedValue>)>()
                             {
                                 for ev in tracker.on_launcher_entry(&sender, &uri, &map) {
-                                    apply_event(&shared, &handle, &mut jobs, ev);
+                                    apply_event(shared, &handle, jobs, ev);
                                 }
                             }
                         }
@@ -929,6 +1096,7 @@ async fn run_monitor(shared: Arc<Shared>) {
             }
         }
     }
+    Ok(false)
 }
 
 // Keep PlayerCache import referenced (shared player cache is owned by Shared).
@@ -951,6 +1119,7 @@ mod tests {
             dismissed,
             dirty: false,
             smooth_speed: 0.0,
+            pending_final: None,
         }
     }
 
@@ -1034,5 +1203,155 @@ mod tests {
             .notification(id)
             .expect("final card should be live under the same id");
         assert_eq!(row.category, "transfer.complete");
+    }
+
+    // #4: while Do-Not-Disturb is on, final job failures must be deferred
+    // without a 250ms retry storm and must not be lost; once DND ends the
+    // final card is presented and the job is cleaned up.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn quiet_retains_final_job_until_dnd_clears() {
+        let shared = test_shared("issue4-quiet-final");
+        let handle = DaemonHandle::new(shared.clone());
+        let path = "/org/example/Job/quiet";
+        let mut jobs = HashMap::new();
+        apply_event(
+            &shared,
+            &handle,
+            &mut jobs,
+            JobEvent::Started {
+                path: path.to_string(),
+                app_id: "org.example.Job".into(),
+            },
+        );
+        handle.set_dnd(true);
+        assert!(shared.state.lock().unwrap().model.is_quiet());
+        apply_event(
+            &shared,
+            &handle,
+            &mut jobs,
+            JobEvent::Ended {
+                path: path.to_string(),
+                code: 2,
+                message: "disk full".into(),
+            },
+        );
+        assert!(
+            jobs.get(path).is_some_and(|j| j.pending_final.is_some()),
+            "deferred final failure must stay pending instead of being dropped"
+        );
+        assert!(shared.state.lock().unwrap().model.displayed().is_empty());
+        for _ in 0..20 {
+            flush(&shared, &handle, &mut jobs);
+        }
+        assert!(
+            shared.state.lock().unwrap().model.displayed().is_empty(),
+            "no card may be presented while DND is active"
+        );
+        assert!(jobs.contains_key(path));
+
+        handle.set_dnd(false);
+        flush(&shared, &handle, &mut jobs);
+        assert!(jobs.is_empty(), "final card should consume the pending job");
+        let st = shared.state.lock().unwrap();
+        let shown = st.model.displayed();
+        assert_eq!(shown.len(), 1, "final failure card must be delivered after DND");
+        assert!(shown[0].summary.to_lowercase().contains("failed") || shown[0].body.contains("disk full"));
+    }
+
+    // #12: the job monitor is tracked in loop_tasks and reconnects after a
+    // stream/connection failure until shutdown.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn monitor_task_is_tracked_and_reconnects_until_shutdown() {
+        let shared = test_shared("issue12-monitor-loop");
+        spawn(&shared);
+        assert_eq!(shared.loop_tasks.lock().unwrap().len(), 1);
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        {
+            let mut tasks = shared.loop_tasks.lock().unwrap();
+            assert_eq!(tasks.len(), 1);
+            assert!(
+                !tasks[0].is_finished(),
+                "monitor must stay alive and retry when the session bus is unavailable"
+            );
+            shared.shutdown();
+            for task in tasks.drain(..) {
+                let joined = tokio::time::timeout(std::time::Duration::from_secs(2), task).await;
+                assert!(joined.is_ok(), "monitor task must exit promptly after shutdown");
+            }
+        }
+    }
+
+    // #14: after a lagged broadcast, reconciliation drops jobs that are no
+    // longer open and marks closed/dismissed notifications so nothing stale
+    // is shown.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reconcile_drops_closed_and_untracked_jobs() {
+        let shared = test_shared("issue14-reconcile");
+        let handle = DaemonHandle::new(shared.clone());
+        let path = "/org/example/Job/keep";
+        let gone = "/org/example/Job/gone";
+        let id = shared.deliver(Notification::new("org.example.Job", "running"));
+        assert!(handle.dismiss(id));
+
+        let mut tracker = JobTracker::new(false);
+        tracker.on_request_view("org.example.Client", 1, "org.example.Job");
+        assert!(tracker
+            .on_request_reply("org.example.Client", 1, path)
+            .is_some());
+        let mut jobs = HashMap::new();
+        jobs.insert(path.to_string(), running_job(path, id, false));
+        jobs.insert(gone.to_string(), running_job(gone, 0, false));
+        handle.update_job(ui_job(gone));
+
+        reconcile_jobs(&shared, &handle, &tracker, &mut jobs);
+
+        assert!(!jobs.contains_key(gone), "job no longer tracked must be dropped");
+        assert!(
+            handle.jobs().iter().all(|j| j.path != gone),
+            "untracked job's UiJob must be removed"
+        );
+        let keep = jobs.get(path).expect("tracked job remains until it ends");
+        assert!(keep.dismissed, "closed notification must mark job dismissed");
+        assert_eq!(keep.notification_id, 0);
+    }
+
+    // Reconnect (#12): a job that ended while the monitor stream was down
+    // produced no terminate event; the reconnect reconcile must drop it
+    // instead of leaving a stale progress entry around.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reconnect_reconcile_drops_jobs_ended_during_gap() {
+        let shared = test_shared("issue12-reconnect-gap");
+        let handle = DaemonHandle::new(shared.clone());
+        let path = "/org/example/Job/gap";
+        let mut tracker = JobTracker::new(false);
+        tracker.on_request_view("org.example.Client", 1, "org.example.Job");
+        assert!(tracker.on_request_reply("org.example.Client", 1, path).is_some());
+        let mut jobs = HashMap::new();
+        jobs.insert(path.to_string(), running_job(path, 0, false));
+        handle.update_job(ui_job(path));
+
+        // The job finished while the monitor was disconnected: the tracker
+        // no longer has it open, but the bridge never saw the Ended event.
+        tracker.open.remove(path);
+        assert!(jobs.contains_key(path));
+
+        on_monitor_connected(&shared, &handle, &tracker, &mut jobs);
+
+        assert!(!jobs.contains_key(path), "ended job must not survive reconnect");
+        assert!(handle.jobs().iter().all(|j| j.path != path));
+    }
+
+    // #12: quick connect/disconnect cycles must keep escalating the retry
+    // delay; only a connection that stayed up for a stable period resets it.
+    #[test]
+    fn monitor_backoff_escalates_on_flapping_and_resets_after_stable_session() {
+        let mut backoff = MONITOR_RETRY_MIN_MS;
+        for expected in [500, 1000, 2000, 4000, 5000, 5000] {
+            backoff = monitor_backoff_after_disconnect(backoff, 10);
+            assert_eq!(backoff, expected);
+        }
+        assert_eq!(monitor_backoff_after_disconnect(backoff, MONITOR_STABLE_MS), 250);
+        assert_eq!(monitor_backoff_after_disconnect(backoff, MONITOR_STABLE_MS - 1), 5000);
+        assert_eq!(next_monitor_backoff(5000), 5000);
     }
 }

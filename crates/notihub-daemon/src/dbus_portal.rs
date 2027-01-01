@@ -171,6 +171,60 @@ fn cache_sound(bytes: &[u8]) -> String {
     path.display().to_string()
 }
 
+/// Display-hint flags shared by the direct portal backend and the relay
+/// (review #18).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PortalDisplayHints {
+    pub transient: bool,
+    pub tray: bool,
+    pub persistent: bool,
+    pub show_as_new: bool,
+    pub hide_on_lockscreen: bool,
+    pub hide_content_on_lockscreen: bool,
+}
+
+pub(crate) fn portal_display_hints(props: &HashMap<String, OwnedValue>) -> PortalDisplayHints {
+    let hints = prop(props, "display-hint")
+        .map(string_list)
+        .unwrap_or_default();
+    let has = |needle: &str| hints.iter().any(|h| h == needle);
+    PortalDisplayHints {
+        transient: has("transient"),
+        tray: has("tray"),
+        persistent: has("persistent"),
+        show_as_new: has("show-as-new"),
+        hide_on_lockscreen: has("hide-on-lockscreen"),
+        hide_content_on_lockscreen: has("hide-content-on-lockscreen"),
+    }
+}
+
+/// Resolve the portal `sound` property exactly like the direct backend:
+/// `silent` maps to `none`, a sound file descriptor is cached and mapped to
+/// its file path, anything else is left empty.
+pub(crate) fn portal_sound_name(
+    props: &HashMap<String, OwnedValue>,
+    sound_fd: Option<&[u8]>,
+) -> String {
+    let Some(sound) = prop(props, "sound") else {
+        return String::new();
+    };
+    if let Some(name) = wire::as_str(sound) {
+        return if name == "silent" {
+            "none".to_string()
+        } else {
+            String::new()
+        };
+    }
+    if let Some((kind, _inner)) = read_pair(sound) {
+        if kind == "file-descriptor" {
+            if let Some(bytes) = sound_fd {
+                return cache_sound(bytes);
+            }
+        }
+    }
+    String::new()
+}
+
 fn urgency_for(priority: &str) -> Urgency {
     match priority {
         "low" => Urgency::Low,
@@ -284,12 +338,12 @@ impl PortalNotificationsIface {
             return;
         }
         let shared = self.shared.clone();
+        // Desktop lookup is blocking file IO; do it before taking the lock (#5).
+        let desktop = wire::lookup_desktop_entry(&app_id);
         shared.mutate(|s, st, out, sounds| {
-            let hints = prop(&props, "display-hint")
-                .map(string_list)
-                .unwrap_or_default();
+            let hints = portal_display_hints(&props);
             let (mut id, replacing) = st.portal.mint(&app_id, &portal_id);
-            let show_as_new = hints.iter().any(|h| h == "show-as-new");
+            let show_as_new = hints.show_as_new;
             if replacing && show_as_new {
                 st.model.close_id(id, CloseReason::Closed, now_ms());
                 st.portal.forget(id);
@@ -350,35 +404,30 @@ impl PortalNotificationsIface {
                 }
             }
 
-            // Sound.
-            if let Some(sound) = prop(&props, "sound") {
-                if let Some(name) = wire::as_str(sound) {
-                    if name == "silent" {
-                        n.sound = "none".to_string();
-                    }
-                } else if let Some((kind, inner)) = read_pair(sound) {
-                    if kind == "file-descriptor" {
-                        let _ = inner;
-                        if let Some(bytes) = fd_bytes.sound.as_deref() {
-                            n.sound = cache_sound(bytes);
-                        }
-                    }
-                }
-            }
+            // Sound (same parser the relay reuses, review #18).
+            n.sound = portal_sound_name(&props, fd_bytes.sound.as_deref());
 
-            if hints.iter().any(|h| h == "transient") {
+            if hints.transient {
                 n.transient_hint = true;
             }
-            if hints.iter().any(|h| h == "tray") {
+            if hints.tray {
                 n.skip_display = true;
             }
-            if hints.iter().any(|h| h == "persistent") {
+            if hints.persistent {
                 n.timeout_ms = 0;
             }
-            if hints.iter().any(|h| h == "hide-on-lockscreen") {
+            if hints.hide_on_lockscreen {
                 n.lock_privacy = LockPrivacy::Hide;
-            } else if hints.iter().any(|h| h == "hide-content-on-lockscreen") {
+            } else if hints.hide_content_on_lockscreen {
                 n.lock_privacy = LockPrivacy::HideContent;
+            }
+            if let Some((name, icon)) = &desktop {
+                if n.app_name.is_empty() {
+                    n.app_name = name.clone();
+                }
+                if n.app_icon.is_empty() {
+                    n.app_icon = icon.clone();
+                }
             }
 
             // Default action.
