@@ -36,10 +36,12 @@ icon_set! {
     "search" => SEARCH,
     "settings" => SETTINGS,
     "snooze" => SNOOZE,
+    "volume" => VOLUME,
     "volume-high" => VOLUME_HIGH,
     "volume-low" => VOLUME_LOW,
     "volume-medium" => VOLUME_MEDIUM,
     "volume-muted" => VOLUME_MUTED,
+    "volume-off" => VOLUME_OFF,
     "wifi" => WIFI,
 }
 
@@ -83,6 +85,16 @@ pub fn app_icon<'a, M: 'a>(icon_source: &str, app_icon: &str, size: f32, color: 
     bundled(cleaned, size, color)
 }
 
+/// Volume OSD uses one fixed outline speaker, switching to the crossed-out
+/// variant when muted, matching the theme prototype.
+pub fn volume_osd_icon(icon: &str) -> &'static str {
+    if icon.trim().eq_ignore_ascii_case("volume-muted") {
+        "volume-off"
+    } else {
+        "volume"
+    }
+}
+
 /// Name of the notification kind icon used by the OSD.
 pub fn osd_icon_name(kind: &str) -> &'static str {
     match kind {
@@ -104,7 +116,7 @@ mod tests {
 
     #[test]
     fn all_bundled_icons_are_present() {
-        assert_eq!(ALL.len(), 26);
+        assert_eq!(ALL.len(), 28);
         for (name, data) in ALL {
             assert!(!data.is_empty(), "{name} missing");
             assert!(data.starts_with(b"<svg"), "{name} not svg");
@@ -116,5 +128,11 @@ mod tests {
     fn osd_icons_map() {
         assert_eq!(osd_icon_name("volume"), "volume-high");
         assert_eq!(osd_icon_name("unknown"), "media");
+        for icon in ["volume", "volume-low", "volume-medium", "volume-high", ""] {
+            assert_eq!(volume_osd_icon(icon), "volume", "icon={icon}");
+        }
+        assert_eq!(volume_osd_icon("volume-muted"), "volume-off");
+        assert!(bytes("volume").is_some());
+        assert!(bytes("volume-off").is_some());
     }
 }

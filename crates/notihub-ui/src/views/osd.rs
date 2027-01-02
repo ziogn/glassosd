@@ -13,6 +13,11 @@ use iced::{Element, Length};
 
 pub(crate) const OSD_SEGMENTS: usize = 16;
 
+/// Prototype `.osd-icon`: the circular badge is 24px larger than the glyph.
+pub(crate) fn volume_badge_diameter(icon_px: f32) -> f32 {
+    icon_px + 24.0
+}
+
 /// Lock-key OSDs (Caps/Num/Fn Lock) show an On/Off indicator with the lock
 /// icon instead of the segmented level bar.
 pub(crate) fn is_lock_osd(kind: &str, icon: &str, lock_on: Option<bool>) -> bool {
@@ -56,9 +61,12 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     let raw_kind = osd.kind.trim().to_ascii_lowercase();
     let raw_icon = osd.icon.trim().to_ascii_lowercase();
     let is_lock = is_lock_osd(&osd.kind, &osd.icon, osd.lock_on);
+    let is_volume = raw_kind == "volume";
     let lock_on = lock_is_on(&osd.text, osd.lock_on);
     let icon_name = if is_lock {
         "lock"
+    } else if is_volume {
+        icons::volume_osd_icon(&osd.icon)
     } else if !osd.icon.trim().is_empty() && icons::bytes(osd.icon.trim()).is_some() {
         osd.icon.trim()
     } else {
@@ -143,8 +151,27 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         text_col = text_col.push(segs);
     }
 
+    let icon: Element<'_, Message> = if is_volume {
+        let volume_px = if t.size_osd_icon > 0 { t.size_osd_icon as f32 } else { 22.0 };
+        let badge_px = volume_badge_diameter(volume_px);
+        let badge_bg = iced::Color { a: icon_color.a * 0.13, ..icon_color };
+        container(icons::bundled(icon_name, volume_px, icon_color))
+            .width(Length::Fixed(badge_px))
+            .height(Length::Fixed(badge_px))
+            .center_x(Length::Fixed(badge_px))
+            .center_y(Length::Fixed(badge_px))
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(badge_bg)),
+                border: iced::Border { radius: common::radius(999.0), ..iced::Border::default() },
+                ..container::Style::default()
+            })
+            .into()
+    } else {
+        icons::bundled(icon_name, icon_px, icon_color)
+    };
+
     let content = row![
-        icons::bundled(icon_name, icon_px, icon_color),
+        icon,
         Space::new(Length::Fixed(12.0), Length::Shrink),
         text_col,
     ]
@@ -185,6 +212,12 @@ mod tests {
         assert!(!lock_is_on("Caps Lock 关闭", None));
         assert!(lock_is_on("whatever", Some(true)));
         assert!(!lock_is_on("Caps Lock On", Some(false)));
+    }
+
+    #[test]
+    fn volume_badge_follows_prototype_geometry() {
+        assert_eq!(volume_badge_diameter(22.0), 46.0);
+        assert_eq!(volume_badge_diameter(30.0), 54.0);
     }
 
     #[test]

@@ -891,6 +891,7 @@ pub struct ThemeTokens {
     pub size_hit_target: i32,
     pub size_osd_min_height: i32,
     pub size_osd_value: i32,
+    pub size_osd_icon: i32,
     pub level_segments: i32,
     pub level_segment_height: i32,
     pub level_segment_gap: i32,
@@ -1122,6 +1123,7 @@ impl ThemeTokens {
         let size_hit_target = int_plain("size.hitTarget", 0.0);
         let size_osd_min_height = int_plain("size.osdMinHeight", 0.0);
         let size_osd_value = int_plain("size.osdValue", 0.0);
+        let size_osd_icon = int_px("size.osdIcon", 22.0);
 
         let level_segments = int_plain("level.segments", 16.0);
         let level_segment_height = int_px("level.segmentHeight", 14.0);
@@ -1219,6 +1221,7 @@ impl ThemeTokens {
             size_hit_target,
             size_osd_min_height,
             size_osd_value,
+            size_osd_icon,
             level_segments,
             level_segment_height,
             level_segment_gap,
@@ -2248,6 +2251,20 @@ mod tests {
             assert_eq!(theme.name(), name);
             let _tokens = ThemeTokens::from_theme(&theme, true);
             let _tokens = ThemeTokens::from_theme(&theme, false);
+        }
+    }
+
+    #[test]
+    fn prototype_themes_use_prototype_osd_icon_colors() {
+        for (name, r, g, b) in [
+            ("soft-neumorphic", 0x22, 0xa0, 0x6b),
+            ("glass-light", 0x2b, 0x6c, 0xb0),
+            ("luxury-dark", 0xe8, 0xe2, 0xd6),
+            ("matte-night", 0xf0, 0xa3, 0x5e),
+        ] {
+            let theme = Theme::builtin(name).unwrap();
+            let tokens = ThemeTokens::from_theme(&theme, true);
+            assert_eq!(tokens.osd_icon_color, Rgba::new(r, g, b, 1.0), "{name}");
         }
     }
 

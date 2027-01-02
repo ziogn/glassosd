@@ -58,7 +58,7 @@
   "toggle.knob": "#FFFFFF",
   "input.background": "#F7F9FC",
   "input.edge": "#D5DEE8",
-  "osd.iconColor": "#FFFFFF",
+  "osd.iconColor": "#2B6CB0",
   "osd.valueColor": "#10151C",
   "osd.accentColor": "#CC4520",
   "chip.idle": "#E8EEF5",
