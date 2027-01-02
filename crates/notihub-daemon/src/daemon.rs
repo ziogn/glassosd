@@ -416,14 +416,26 @@ extern "C" fn on_signal(_sig: libc::c_int) {
     SIGNAL_STOP.store(true, Ordering::SeqCst);
 }
 
-/// Default headless daemon entry used by the `notihub` binary when no UI is
-/// wired. Installs SIGINT/SIGTERM handlers, waits for shutdown and returns
-/// the process exit code.
-pub fn run_daemon_binary() -> i32 {
+/// Install SIGINT/SIGTERM handlers that set the process-wide stop flag.
+/// The handler itself only sets an atomic; the owning entry point is
+/// responsible for waking up and running the graceful shutdown path.
+pub(crate) fn install_signal_handlers() {
     unsafe {
         libc::signal(libc::SIGINT, on_signal as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as libc::sighandler_t);
     }
+}
+
+/// Whether a handled SIGINT/SIGTERM has requested process shutdown.
+pub(crate) fn stop_requested() -> bool {
+    SIGNAL_STOP.load(Ordering::SeqCst)
+}
+
+/// Default headless daemon entry used by the `notihub` binary when no UI is
+/// wired. Installs SIGINT/SIGTERM handlers, waits for shutdown and returns
+/// the process exit code.
+pub fn run_daemon_binary() -> i32 {
+    install_signal_handlers();
     let mut daemon = match Daemon::start(DaemonConfig::default()) {
         Ok(d) => d,
         Err(e) => {

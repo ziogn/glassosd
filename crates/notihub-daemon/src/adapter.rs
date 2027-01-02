@@ -250,6 +250,10 @@ impl Backend for Adapter {
         let _ = self.tx.send(cmd);
     }
 
+    fn shutdown_requested(&self) -> bool {
+        self.handle.is_shutdown_requested()
+    }
+
     fn extras(&self) -> ControlExtras {
         self.extras.lock().unwrap().clone()
     }
@@ -1083,6 +1087,7 @@ fn set_power_profile(profile: &str) {
 /// Full `notihub` process: daemon + optional iced interface + integrations.
 /// Returns the process exit code.
 pub fn run_notihub(ui_allowed: bool) -> i32 {
+    crate::daemon::install_signal_handlers();
     let mut daemon = match crate::Daemon::start(DaemonConfig::default()) {
         Ok(daemon) => daemon,
         Err(err) => {
@@ -1091,6 +1096,7 @@ pub fn run_notihub(ui_allowed: bool) -> i32 {
         }
     };
     let handle = daemon.handle();
+    let shutdown_handle = handle.clone();
     let (adapter, _services) = match Adapter::start(handle) {
         Ok(pair) => pair,
         Err(err) => {
@@ -1102,6 +1108,19 @@ pub fn run_notihub(ui_allowed: bool) -> i32 {
     let has_display = std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var_os("WAYLAND_SOCKET").is_some();
     if ui_allowed && has_display {
+        // SIGTERM/SIGINT only set an atomic in the handler. This watcher turns
+        // it into daemon shutdown; the UI event loop polls the same flag and
+        // exits, so the main thread reaches daemon.shutdown() and flushes
+        // debounced history before the process terminates (#17 follow-up).
+        let watcher_handle = shutdown_handle.clone();
+        let _ = thread::Builder::new()
+            .name("notihub-shutdown".into())
+            .spawn(move || {
+                while !crate::daemon::stop_requested() && !watcher_handle.is_shutdown_requested() {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                watcher_handle.shutdown();
+            });
         let result = notihub_ui::run(adapter.clone());
         if let Err(err) = result {
             log::error!("ui: {err}");
@@ -1111,8 +1130,8 @@ pub fn run_notihub(ui_allowed: bool) -> i32 {
         if ui_allowed {
             log::info!("notihub: no Wayland display; running headless");
         }
-        loop {
-            thread::park();
+        while !crate::daemon::stop_requested() && !shutdown_handle.is_shutdown_requested() {
+            thread::sleep(Duration::from_millis(25));
         }
     }
     drop(adapter);

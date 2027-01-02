@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use notihub_core::history::{format_iso_datetime, HistoryEntry, HistoryImage};
@@ -1433,6 +1434,13 @@ impl DaemonHandle {
     /// Request daemon shutdown; the runtime loop exits shortly afterwards.
     pub fn shutdown(&self) {
         self.shared.shutdown();
+    }
+
+    /// True after shutdown has been requested, including from a SIGTERM/SIGINT
+    /// watcher. The UI polls this to leave its event loop and let the owning
+    /// process join the runtime thread (which flushes debounced history).
+    pub fn is_shutdown_requested(&self) -> bool {
+        self.shared.shutdown_flag.load(Ordering::SeqCst)
     }
 
     // ---- Notification card actions ------------------------------------

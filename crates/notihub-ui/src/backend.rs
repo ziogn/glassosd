@@ -26,6 +26,12 @@ pub trait Backend: Send + Sync + 'static {
     fn snapshot(&self) -> UISnapshot;
     /// Fire-and-forget user action.
     fn send(&self, cmd: Command);
+    /// True once the owning daemon has been asked to shut down (for example
+    /// after SIGTERM from the service manager). The UI must then exit its
+    /// event loop so the process can flush pending state and terminate.
+    fn shutdown_requested(&self) -> bool {
+        false
+    }
     /// Optional control-centre data (media, levels, buttons, save errors).
     fn extras(&self) -> ControlExtras {
         ControlExtras::default()

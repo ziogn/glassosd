@@ -1122,6 +1122,9 @@ impl AppState {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick => {
+                if self.backend.shutdown_requested() {
+                    return iced::exit();
+                }
                 return self.poll();
             }
             Message::IcedEvent(event) => return self.handle_event(event),
