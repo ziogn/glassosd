@@ -469,4 +469,6 @@
 - 源码/测试提交 `0ef3658`（`fix: address 47 code review findings with regression tests`）；报告更新单独提交。
 - `cargo test --workspace` → EXIT 0；28 个 `test result`，563 passed / 0 failed / 0 ignored（修复前基线 483 passed）；日志 `/tmp/fix-workspace-test2.log`。
 - `git diff --check` → EXIT 0；无空白错误。
-- 失败用例：无。未执行 `cargo fmt`、`cargo clippy`、`cargo test --locked`；未启动 daemon/GUI，未做真实 D-Bus/portal、systemd、锁屏、音频、MPRIS、kglobalaccel 集成验证，相关回归用例均基于 mock/临时目录。
+- 追加提交 `3b899d1`（`fix(daemon): flush history on SIGTERM in the notihub binary`）：首轮本地重装验证发现 #17 的关停 flush 在 systemd SIGTERM 下不生效（`run_notihub` 未安装信号处理器），补上 SIGTERM/SIGINT → 停止 daemon/UI → `daemon.shutdown()` 路径；`cargo test --workspace` → EXIT 0，563 passed / 0 failed（`/tmp/fix-signal-test.log`）。
+- 本地重装验证：`packaging/build-deb.sh --outdir dist` → EXIT 0；`dpkg -i notihub_1.0.0_amd64.deb notihub-notify-config_1.0.0_all.deb` → EXIT 0；`/usr/bin/notihub` sha256 `5591598c...` 与 `target/release/notihub` 一致；`systemctl --user restart notihub.service` 后 active；`notify-send` 测试通知写入 history，`notihubctl osd volume 40`、`notihubctl dismiss`、`notihubctl status` EXIT 0；发送通知后 0.4s 内 SIGTERM/restart，重启后该通知仍在 history（mtime 更新），确认 #17 生效；journal 无 ERROR/panic。
+- 失败用例：无。未执行 `cargo fmt`、`cargo clippy`、`cargo test --locked`；除上述本地 systemd 实例验证外，未做真实 D-Bus/portal、锁屏、音频、MPRIS、kglobalaccel 集成验证，相关回归用例均基于 mock/临时目录。
