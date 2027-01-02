@@ -601,11 +601,12 @@ impl LegacyNotice {
 }
 
 /// Whether a `portals.conf` still names the legacy backend for the
-/// notification portal interface. Comments and inline comments are ignored.
+/// notification portal interface. Only `#` starts a comment; `;` separates
+/// backends and every entry is inspected.
 pub fn portals_conf_uses_legacy_backend(contents: &str) -> bool {
     for raw in contents.lines() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
@@ -614,9 +615,9 @@ pub fn portals_conf_uses_legacy_backend(contents: &str) -> bool {
         if key.trim() != "org.freedesktop.impl.portal.Notification" {
             continue;
         }
-        let value = value.split(['#', ';']).next().unwrap_or(value);
+        let value = value.split('#').next().unwrap_or(value);
         if value
-            .split(',')
+            .split([';', ','])
             .any(|backend| backend.trim() == "glassosd")
         {
             return true;

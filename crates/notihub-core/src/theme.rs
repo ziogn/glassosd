@@ -2039,6 +2039,13 @@ impl ThemeConfig {
             }
         };
         let path = PathBuf::from(&self.style_path);
+        if !self.is_theme_dir_child(&path) {
+            self.error = format!(
+                "Theme file is outside the configured theme directories: {}",
+                path.display()
+            );
+            return false;
+        }
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(_) => {
@@ -2066,6 +2073,13 @@ impl ThemeConfig {
             }
         };
         serialized.push('\n');
+        if !self.is_theme_dir_child(&path) {
+            self.error = format!(
+                "Theme file is outside the configured theme directories: {}",
+                path.display()
+            );
+            return false;
+        }
         if let Err(err) = write_theme_file_atomic(&path, &serialized) {
             self.error = if err.kind() == io::ErrorKind::PermissionDenied {
                 format!("Theme file is read-only: {}", path.display())

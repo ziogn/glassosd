@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, SecondsFormat};
-use notihub_core::config::{Config, ConfigError};
+use notihub_core::config::{validate_name, Config, ConfigError};
 use notihub_core::i18n::Lang;
 use notihub_core::paths::XdgPaths;
 use notihub_core::snooze::SnoozeStore;
@@ -430,6 +430,9 @@ impl<'a> Ctx<'a> {
             }
             Action::Rules => self.cmd_rules(),
             Action::RuleSet { name, pairs } => {
+                if let Err(reason) = validate_name(&name) {
+                    return fail(Msg::new("Invalid name for rule-set: %1", [reason]));
+                }
                 let mut writes = Vec::with_capacity(pairs.len());
                 for (k, v) in &pairs {
                     if !RULE_KEYS.contains(&k.as_str()) {
@@ -451,6 +454,9 @@ impl<'a> Ctx<'a> {
                 Ok(())
             }
             Action::RuleDel(name) => {
+                if let Err(reason) = validate_name(&name) {
+                    return fail(Msg::new("Invalid name for rule-del: %1", [reason]));
+                }
                 if !self.user_has_exact_line(&format!("[Rule {name}]")) {
                     return fail(Msg::new("no rule '%1'", [name]));
                 }
@@ -484,6 +490,9 @@ impl<'a> Ctx<'a> {
             Action::QuietWhileBusy(v) => self.cmd_quiet_while_busy(v.as_deref()),
             Action::Focus(v) => self.cmd_focus(v.as_deref()),
             Action::FocusSet { name, pairs } => {
+                if let Err(reason) = validate_name(&name) {
+                    return fail(Msg::new("Invalid name for focus-set: %1", [reason]));
+                }
                 let mut writes: Vec<(&str, &str)> = Vec::with_capacity(pairs.len());
                 for (k, v) in &pairs {
                     let key = match k.as_str() {
@@ -508,6 +517,9 @@ impl<'a> Ctx<'a> {
                 Ok(())
             }
             Action::FocusDel(name) => {
+                if let Err(reason) = validate_name(&name) {
+                    return fail(Msg::new("Invalid name for focus-del: %1", [reason]));
+                }
                 if !self.user_has_exact_line(&format!("[Focus {name}]")) {
                     return fail(Msg::new("no focus mode '%1'", [name]));
                 }
@@ -1879,9 +1891,17 @@ impl<'a> Ctx<'a> {
         );
         let backup = self.env.paths.config_home.join(&backup_name);
         let backup_str = backup.to_string_lossy().to_string();
-        if self.export_to(&backup_str, false).is_ok() {
-            self.say(&format!("existing config backed up to {backup_str}"));
-        }
+        self.export_to(&backup_str, false).map_err(|e| {
+            let detail = match &e {
+                CmdError::Msg(msg) => msg.render(self.env.lang),
+                CmdError::Code(code) => format!("exit status {code}"),
+            };
+            CmdError::Msg(Msg::new(
+                "Could not back up existing config to %1: %2",
+                [backup_str.clone(), detail],
+            ))
+        })?;
+        self.say(&format!("existing config backed up to {backup_str}"));
         let map_write = |dst: &Path, e: std::io::Error| -> CmdError {
             CmdError::Msg(Msg::new(
                 "Could not write %1: %2",
@@ -1891,24 +1911,22 @@ impl<'a> Ctx<'a> {
         let src_rc = stage.join("notihubrc");
         if is_regular_file_nofollow(&src_rc) {
             let dst = self.env.paths.user_config_file();
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent).map_err(|e| map_write(parent, e))?;
-            }
-            fs::copy(&src_rc, &dst).map_err(|e| map_write(&dst, e))?;
+            write_import_file_under(&self.env.paths.config_home, &src_rc, &dst)
+                .map_err(|e| map_write(&dst, e))?;
             self.say("  restored notihubrc");
         }
         let src_themes = stage.join("themes-config");
         if is_dir_nofollow(&src_themes) {
             let dst = self.env.paths.user_themes_dir();
-            fs::create_dir_all(&dst).map_err(|e| map_write(&dst, e))?;
-            copy_tree(&src_themes, &dst).map_err(|e| map_write(&dst, e))?;
+            copy_tree_under(&self.env.paths.config_home, &src_themes, &dst)
+                .map_err(|e| map_write(&dst, e))?;
             self.say("  restored ~/.config themes");
         }
         let src_data_themes = stage.join("themes-data");
         if is_dir_nofollow(&src_data_themes) {
             let dst = self.env.paths.data_themes_dir();
-            fs::create_dir_all(&dst).map_err(|e| map_write(&dst, e))?;
-            copy_tree(&src_data_themes, &dst).map_err(|e| map_write(&dst, e))?;
+            copy_tree_under(&self.env.paths.data_home, &src_data_themes, &dst)
+                .map_err(|e| map_write(&dst, e))?;
             self.say("  restored ~/.local/share themes");
         }
         for (name, dst) in [
@@ -1917,10 +1935,8 @@ impl<'a> Ctx<'a> {
         ] {
             let src_file = stage.join(name);
             if is_regular_file_nofollow(&src_file) {
-                if let Some(parent) = dst.parent() {
-                    fs::create_dir_all(parent).map_err(|e| map_write(parent, e))?;
-                }
-                fs::copy(&src_file, &dst).map_err(|e| map_write(&dst, e))?;
+                write_import_file_under(&self.env.paths.data_home, &src_file, &dst)
+                    .map_err(|e| map_write(&dst, e))?;
                 self.say(&format!("  restored {name}"));
             }
         }
@@ -2033,7 +2049,120 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     copy_tree_depth(src, dst, 0)
 }
 
+fn copy_tree_under(root: &Path, src: &Path, dst: &Path) -> std::io::Result<()> {
+    validate_destination_ancestors(root, dst)?;
+    copy_tree(src, dst)
+}
+
 const MAX_TREE_DEPTH: usize = 32;
+
+/// Atomically replace `dst` with a copy of `src`, always using mode 0600.
+/// The old file is only replaced after the temporary file is fully written,
+/// so a failure leaves any existing destination untouched.
+fn write_import_file(src: &Path, dst: &Path) -> io::Result<()> {
+    let parent = dst
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut input = fs::File::open(src)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    io::copy(&mut input, tmp.as_file_mut())?;
+    tmp.as_file().flush()?;
+    tmp.as_file().sync_all()?;
+    tmp.as_file().set_permissions(fs::Permissions::from_mode(0o600))?;
+    tmp.persist(dst).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// Check every component from the XDG base directory down to `target` for
+/// symlinks before any create_dir_all/write can follow one.
+fn validate_destination_ancestors(root: &Path, target: &Path) -> io::Result<()> {
+    let relative = target.strip_prefix(root).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is outside {}", target.display(), root.display()),
+        )
+    })?;
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("refusing to follow symlink at {}", current.display()),
+                    ));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn write_import_file_under(root: &Path, src: &Path, dst: &Path) -> io::Result<()> {
+    validate_destination_ancestors(root, dst)?;
+    write_import_file(src, dst)
+}
+
+fn check_target_has_no_symlink(dst: &Path, want_dir: bool) -> io::Result<()> {
+    match fs::symlink_metadata(dst) {
+        Ok(meta) => {
+            let kind = meta.file_type();
+            if kind.is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("refusing to follow symlink at {}", dst.display()),
+                ));
+            }
+            if kind.is_dir() != want_dir {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("destination has an unexpected type: {}", dst.display()),
+                ));
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Reject target symlinks anywhere the copy will write, before changing any
+/// existing file. This keeps a partially-copied tree from mutating existing
+/// data when a later entry turns out to be a symlink.
+fn validate_copy_target(src: &Path, dst: &Path, depth: usize) -> io::Result<()> {
+    if depth > MAX_TREE_DEPTH {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("directory nesting exceeds {MAX_TREE_DEPTH} levels"),
+        ));
+    }
+    check_target_has_no_symlink(dst, true)?;
+    if !is_dir_nofollow(dst) {
+        return Ok(());
+    }
+    let mut entries: Vec<_> = fs::read_dir(src)?.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let meta = fs::symlink_metadata(&from)?;
+        let kind = meta.file_type();
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
+            validate_copy_target(&from, &to, depth + 1)?;
+        } else if kind.is_file() {
+            check_target_has_no_symlink(&to, false)?;
+        }
+    }
+    Ok(())
+}
 
 fn copy_tree_depth(src: &Path, dst: &Path, depth: usize) -> std::io::Result<()> {
     if depth > MAX_TREE_DEPTH {
@@ -2041,6 +2170,9 @@ fn copy_tree_depth(src: &Path, dst: &Path, depth: usize) -> std::io::Result<()> 
             std::io::ErrorKind::InvalidInput,
             format!("directory nesting exceeds {MAX_TREE_DEPTH} levels"),
         ));
+    }
+    if depth == 0 {
+        validate_copy_target(src, dst, 0)?;
     }
     fs::create_dir_all(dst)?;
     let mut entries: Vec<_> = fs::read_dir(src)?.filter_map(|e| e.ok()).collect();
@@ -2057,7 +2189,7 @@ fn copy_tree_depth(src: &Path, dst: &Path, depth: usize) -> std::io::Result<()> 
         if kind.is_dir() {
             copy_tree_depth(&from, &to, depth + 1)?;
         } else if kind.is_file() {
-            fs::copy(&from, &to)?;
+            write_import_file(&from, &to)?;
         } else {
             // Sockets, FIFOs and device nodes are not part of a config backup.
             continue;
@@ -2181,6 +2313,8 @@ mod tests {
         have: BTreeSet<String>,
         results: HashMap<String, CmdResult>,
         spawn_code: i32,
+        extract: HashMap<String, String>,
+        fail_czf: bool,
     }
 
     struct FakeRunner {
@@ -2202,6 +2336,28 @@ mod tests {
             let mut st = self.state.borrow_mut();
             let key = format!("{program} {}", args.join(" "));
             st.runs.push(key.clone());
+            if program == "tar" && args.first() == Some(&"-xzf") {
+                if let Some(pos) = args.iter().position(|a| *a == "-C") {
+                    if let Some(dir) = args.get(pos + 1) {
+                        let files: Vec<(String, String)> =
+                            st.extract.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                        for (rel, content) in files {
+                            let path = Path::new(dir).join("notihub").join(rel);
+                            if let Some(parent) = path.parent() {
+                                let _ = fs::create_dir_all(parent);
+                            }
+                            let _ = fs::write(path, content);
+                        }
+                    }
+                }
+            }
+            if program == "tar" && args.first() == Some(&"-czf") && st.fail_czf {
+                return Ok(CmdResult {
+                    status: Some(1),
+                    stdout: String::new(),
+                    stderr: "disk full".into(),
+                });
+            }
             Ok(st.results.get(&key).cloned().unwrap_or(CmdResult {
                 status: Some(0),
                 stdout: String::new(),
@@ -2372,12 +2528,12 @@ mod tests {
         let h = Harness::new(Lang::En);
         let (code, out, err) = h.run(&["--help"]);
         assert_eq!(code, 0);
-        assert!(out.contains("notiHub 1.0.0"));
+        assert!(out.contains(&format!("notiHub {}", help::VERSION)));
         assert!(out.contains("Usage: notihubctl <command> [arguments]"));
         assert!(err.is_empty());
         let (code, out, _) = h.run(&["--version"]);
         assert_eq!(code, 0);
-        assert_eq!(out, "1.0.0\n");
+        assert_eq!(out, format!("{}\n", help::VERSION));
         assert!(h.client.calls().is_empty());
         assert!(!h.env.paths.user_config_file().exists());
     }
@@ -2843,6 +2999,184 @@ mod tests {
         let (code, _, err) = h.run(&["import", "/nonexistent/file.tar.gz"]);
         assert_eq!(code, 1);
         assert!(err.contains("no such file: /nonexistent/file.tar.gz"));
+    }
+
+    fn mock_archive(h: &Harness, archive: &Path, listing: &str, verbose: &str) {
+        let path = archive.to_string_lossy().to_string();
+        h.runner.borrow_mut().results.insert(
+            format!("tar -tzf {path}"),
+            CmdResult { status: Some(0), stdout: listing.into(), stderr: String::new() },
+        );
+        h.runner.borrow_mut().results.insert(
+            format!("tar -tvzf {path}"),
+            CmdResult { status: Some(0), stdout: verbose.into(), stderr: String::new() },
+        );
+    }
+
+    #[test]
+    fn import_backup_failure_aborts_without_overwriting_existing_config() {
+        let h = Harness::new(Lang::En);
+        let cfg = h.env.paths.user_config_file();
+        fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+        let old = "[Notifications]\nLimit=3\n";
+        fs::write(&cfg, old).unwrap();
+        let archive = h._tmp.path().join("restore.tar.gz");
+        fs::write(&archive, b"archive").unwrap();
+        let path = archive.to_string_lossy().to_string();
+        mock_archive(
+            &h,
+            &archive,
+            "notihub/\nnotihub/notihubrc\n",
+            "-rw-r--r-- 0/0 1 2027-01-01 00:00 notihub/notihubrc\n",
+        );
+        h.runner.borrow_mut().extract.insert("notihubrc".into(), "[Notifications]\nLimit=99\n".into());
+        h.runner.borrow_mut().fail_czf = true;
+        let (code, _, err) = h.run(&["import", &path]);
+        assert_eq!(code, 1);
+        assert!(err.contains("Could not back up existing config"), "{err}");
+        assert_eq!(fs::read_to_string(&cfg).unwrap(), old);
+    }
+
+    #[test]
+    fn import_overwrites_atomically_with_mode_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let h = Harness::new(Lang::En);
+        let cfg = h.env.paths.user_config_file();
+        let theme = h.env.paths.user_themes_dir().join("custom.json");
+        fs::create_dir_all(theme.parent().unwrap()).unwrap();
+        fs::write(&cfg, "[Notifications]\nLimit=3\n").unwrap();
+        fs::write(&theme, "old theme").unwrap();
+        fs::set_permissions(&cfg, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&theme, fs::Permissions::from_mode(0o644)).unwrap();
+        let archive = h._tmp.path().join("restore.tar.gz");
+        fs::write(&archive, b"archive").unwrap();
+        let path = archive.to_string_lossy().to_string();
+        mock_archive(
+            &h,
+            &archive,
+            "notihub/\nnotihub/notihubrc\nnotihub/themes-config/\nnotihub/themes-config/custom.json\n",
+            "-rw-r--r-- 0/0 1 2027-01-01 00:00 notihub/notihubrc\n-rw-r--r-- 0/0 1 2027-01-01 00:00 notihub/themes-config/custom.json\n",
+        );
+        h.runner.borrow_mut().extract.insert("notihubrc".into(), "[Notifications]\nLimit=99\n".into());
+        h.runner.borrow_mut().extract.insert("themes-config/custom.json".into(), "new theme".into());
+        let (code, _, err) = h.run(&["import", &path]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(fs::read_to_string(&cfg).unwrap(), "[Notifications]\nLimit=99\n");
+        assert_eq!(fs::read_to_string(&theme).unwrap(), "new theme");
+        assert_eq!(fs::metadata(&cfg).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(&theme).unwrap().permissions().mode() & 0o777, 0o600);
+
+        // A failed write keeps the old file intact and leaves no temp file behind.
+        let err = write_import_file(&h._tmp.path().join("missing"), &cfg).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(fs::read_to_string(&cfg).unwrap(), "[Notifications]\nLimit=99\n");
+        let leftovers: Vec<_> = fs::read_dir(cfg.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(leftovers.is_empty(), "unexpected temp files: {leftovers:?}");
+    }
+
+    #[test]
+    fn copy_tree_rejects_existing_target_symlinks_before_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.txt"), "new a").unwrap();
+        fs::write(src.join("z.txt"), "new z").unwrap();
+        let outside = tmp.path().join("outside.txt");
+        fs::write(&outside, "keep me").unwrap();
+        let dst = tmp.path().join("dst");
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(dst.join("a.txt"), "old a").unwrap();
+        std::os::unix::fs::symlink(&outside, dst.join("z.txt")).unwrap();
+        let err = copy_tree(&src, &dst).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{err}");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep me");
+        assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "old a");
+
+        let outside_dir = tmp.path().join("outside-dir");
+        fs::create_dir_all(&outside_dir).unwrap();
+        let linked_dst = tmp.path().join("linked-dst");
+        std::os::unix::fs::symlink(&outside_dir, &linked_dst).unwrap();
+        assert!(copy_tree(&src, &linked_dst).is_err());
+        assert!(!outside_dir.join("a.txt").exists());
+
+        let src_sub = tmp.path().join("src-sub");
+        fs::create_dir_all(src_sub.join("sub")).unwrap();
+        fs::write(src_sub.join("sub/inner.txt"), "inner").unwrap();
+        let dst_sub = tmp.path().join("dst-sub");
+        fs::create_dir_all(&dst_sub).unwrap();
+        std::os::unix::fs::symlink(&outside_dir, dst_sub.join("sub")).unwrap();
+        assert!(copy_tree(&src_sub, &dst_sub).is_err());
+        assert!(!outside_dir.join("inner.txt").exists());
+    }
+
+    #[test]
+    fn rejects_symlinked_ancestor_directories_before_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("config");
+        fs::create_dir_all(&base).unwrap();
+        let outside = tmp.path().join("outside-config");
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, base.join("notihub")).unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.txt"), "new a").unwrap();
+        let dst = base.join("notihub").join("themes");
+        let err = copy_tree_under(&base, &src, &dst).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{err}");
+        assert!(!outside.join("themes").exists());
+        assert!(!outside.join("themes/a.txt").exists());
+
+        // The CLI import path must reject a symlinked ~/.config/notihub before
+        // creating themes underneath it.
+        let h = Harness::new(Lang::En);
+        fs::create_dir_all(&h.env.paths.config_home).unwrap();
+        let outside_config = h._tmp.path().join("outside-config-home");
+        fs::create_dir_all(&outside_config).unwrap();
+        std::os::unix::fs::symlink(&outside_config, h.env.paths.config_home.join("notihub")).unwrap();
+        let archive = h._tmp.path().join("restore-ancestor.tar.gz");
+        fs::write(&archive, b"archive").unwrap();
+        let path = archive.to_string_lossy().to_string();
+        mock_archive(
+            &h,
+            &archive,
+            "notihub/\nnotihub/themes-config/\nnotihub/themes-config/custom.json\n",
+            "-rw-r--r-- 0/0 1 2027-01-01 00:00 notihub/themes-config/custom.json\n",
+        );
+        h.runner.borrow_mut().extract.insert(
+            "themes-config/custom.json".into(),
+            "new theme".into(),
+        );
+        let (code, _, err) = h.run(&["import", &path]);
+        assert_eq!(code, 1, "{err}");
+        assert!(err.contains("refusing to follow symlink"), "{err}");
+        assert!(!outside_config.join("themes/custom.json").exists());
+    }
+
+    #[test]
+    fn rule_and_focus_names_are_validated_by_cli() {
+        let h = Harness::new(Lang::En);
+        let (code, _, err) = h.run(&["rule-set", "bad\nname", "app=x"]);
+        assert_eq!(code, 2);
+        assert!(err.contains("Invalid name for rule-set"), "{err}");
+        let (code, _, err) = h.run(&["focus-set", "[evil]", "a=b"]);
+        assert_eq!(code, 2);
+        assert!(err.contains("Invalid name for focus-set"), "{err}");
+        let (code, _, err) = h.run(&["rule-del", ""]);
+        assert_eq!(code, 2);
+        assert!(err.contains("Invalid name for rule-del"), "{err}");
+        let (code, _, err) = h.run(&["focus-del", "bad\tname"]);
+        assert_eq!(code, 2);
+        assert!(err.contains("Invalid name for focus-del"), "{err}");
+        assert!(!h.env.paths.user_config_file().exists());
+        let (code, _, err) = h.run(&["rule-set", "Good", "appname=Good"]);
+        assert_eq!(code, 0, "{err}");
+        let (code, out, _) = h.run(&["rules"]);
+        assert_eq!(code, 0);
+        assert!(out.contains("Good:"), "{out}");
     }
 
     #[test]

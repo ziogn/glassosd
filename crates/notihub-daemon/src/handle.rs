@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use notihub_core::history::{format_iso_datetime, HistoryEntry, HistoryImage};
@@ -218,11 +219,31 @@ fn build_history(st: &State) -> UiHistory {
 /// Build the complete UI snapshot from locked state.
 pub fn build_snapshot(st: &State, revision: u64, ready: bool) -> UISnapshot {
     let now = now_ms();
+    let locked = st.model.screen_locked();
     let notifications: Vec<UiNotification> = st
         .model
         .displayed()
         .iter()
-        .map(|n| UiNotification {
+        .filter_map(|n| {
+            // #6: a Hide row that is fading out while the screen is locked
+            // must disappear from the snapshot immediately instead of
+            // exposing its content during the closing animation.
+            let privacy = st.model.effective_lock_privacy(n);
+            if n.closing && locked && privacy == LockPrivacy::Hide {
+                return None;
+            }
+            let redact_raw = n.closing && locked && privacy == LockPrivacy::HideContent;
+            let raw_summary = if redact_raw {
+                st.model.visible_summary(n)
+            } else {
+                n.summary.clone()
+            };
+            let raw_body = if redact_raw {
+                st.model.visible_body(n)
+            } else {
+                n.body.clone()
+            };
+            Some(UiNotification {
             id: n.id,
             app_name: n.app_name.clone(),
             desktop_entry: n.desktop_entry.clone(),
@@ -230,8 +251,8 @@ pub fn build_snapshot(st: &State, revision: u64, ready: bool) -> UISnapshot {
             icon_source: st.model.icon_source(n),
             summary: st.model.visible_summary(n),
             body: st.model.visible_body(n),
-            raw_summary: n.summary.clone(),
-            raw_body: n.body.clone(),
+            raw_summary,
+            raw_body,
             urgency: n.urgency.as_i32(),
             category: n.category.clone(),
             stack_tag: n.stack_tag.clone(),
@@ -256,6 +277,7 @@ pub fn build_snapshot(st: &State, revision: u64, ready: bool) -> UISnapshot {
             displayed_at_ms: n.displayed_at,
             when: st.model.when_label(n, now),
             lock_privacy: n.lock_privacy.as_str().to_string(),
+            })
         })
         .collect();
     let snoozed: Vec<UiSnoozed> = st
@@ -429,6 +451,21 @@ fn spawn_plan(plan: CommandPlan) {
     }
 }
 
+/// Resolve the desktop entry name/icon before taking the state lock (#5).
+pub(crate) fn resolve_desktop_entry(n: &mut Notification) {
+    if !n.app_name.is_empty() && !n.app_icon.is_empty() {
+        return;
+    }
+    if let Some((name, icon)) = crate::wire::lookup_desktop_entry(&n.desktop_entry) {
+        if n.app_name.is_empty() {
+            n.app_name = name;
+        }
+        if n.app_icon.is_empty() {
+            n.app_icon = icon;
+        }
+    }
+}
+
 fn spawn_detached(mut cmd: Command, what: &str) {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     match cmd.spawn() {
@@ -503,14 +540,89 @@ impl Shared {
     {
         let mut signals = Vec::new();
         let mut sounds = Vec::new();
+        let mut commands = Vec::new();
         {
             let mut st = self.state.lock().unwrap();
             f(self, &mut st, &mut signals, &mut sounds);
             self.drain_events_locked(&mut st, &mut signals, &mut sounds);
+            commands = std::mem::take(&mut st.pending_commands);
             let _ = self.bump(&mut st);
         }
         self.play_sounds(sounds);
         self.dispatch_signals(signals);
+        for plan in commands {
+            spawn_plan(plan);
+        }
+    }
+
+    /// Commit a configuration snapshot that was edited or reloaded outside
+    /// the state lock. The revision check rejects stale snapshots so a
+    /// concurrent reload/write is never overwritten (#5).
+    pub(crate) fn commit_reloaded_config(
+        &self,
+        config: notihub_core::config::Config,
+        expected_revision: u64,
+    ) -> bool {
+        let mut signals = Vec::new();
+        let mut sounds = Vec::new();
+        let mut commands = Vec::new();
+        let mut revision = 0;
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.config_revision != expected_revision {
+                return false;
+            }
+            st.apply_loaded_config(config, now_ms());
+            self.drain_events_locked(&mut st, &mut signals, &mut sounds);
+            commands = std::mem::take(&mut st.pending_commands);
+            revision = st.config_revision;
+            let _ = self.bump(&mut st);
+            self.send_event(UiEvent::ConfigReloaded { revision });
+        }
+        self.play_sounds(sounds);
+        self.dispatch_signals(signals);
+        for plan in commands {
+            spawn_plan(plan);
+        }
+        true
+    }
+
+    /// Reload the config file outside the state lock and commit it if no
+    /// other configuration change raced with the read (#5).
+    pub(crate) fn reload_config_off_lock(&self) -> bool {
+        let _serial = self.config_io.lock().unwrap();
+        for _ in 0..4 {
+            let (mut config, revision) = {
+                let st = self.state.lock().unwrap();
+                (st.config.clone(), st.config_revision)
+            };
+            config.reload();
+            if self.commit_reloaded_config(config, revision) {
+                return true;
+            }
+        }
+        log::warn!("notihub: configuration changed concurrently while reloading; retry later");
+        false
+    }
+
+    /// Edit the user configuration outside the state lock, then apply the
+    /// result under a fresh lock only if the revision is unchanged (#5).
+    pub(crate) fn edit_config_off_lock<F>(&self, edit: F) -> Result<(), String>
+    where
+        F: Fn(&mut notihub_core::config::Config) -> Result<(), String>,
+    {
+        let _serial = self.config_io.lock().unwrap();
+        for _ in 0..4 {
+            let (mut config, revision) = {
+                let st = self.state.lock().unwrap();
+                (st.config.clone(), st.config_revision)
+            };
+            edit(&mut config)?;
+            if self.commit_reloaded_config(config, revision) {
+                return Ok(());
+            }
+        }
+        Err("configuration changed concurrently; try again".to_string())
     }
 
     pub(crate) fn drain_events_locked(
@@ -521,9 +633,19 @@ impl Shared {
     ) {
         let now = now_ms();
         let events = st.model.take_events();
+        // Snooze requests whose persistence failed are restored after the
+        // event loop; the model's companion Closed event is suppressed so the
+        // card stays open and the sender/UI sees no false success. Restoring
+        // revives the still-closing row in place (or re-queues it) without
+        // creating a duplicate card or emitting another Closed/SoundWanted.
+        let mut failed_snoozes: Vec<Notification> = Vec::new();
         for ev in events {
             match ev {
                 ModelEvent::Closed { id, reason } => {
+                    if failed_snoozes.iter().any(|n| n.id == id) {
+                        continue;
+                    }
+                    st.record_closed(id, reason);
                     if notihub_core::notification::is_portal_id(id) {
                         st.portal.forget(id);
                     } else {
@@ -582,8 +704,13 @@ impl Shared {
                         st.settings.snooze_minutes
                     };
                     let sn = snoozed_from_notification(&notification);
-                    let _ = st.snooze.snooze_at(sn, minutes, local_now());
-                    self.send_event(UiEvent::SnoozeChanged);
+                    match st.snooze.try_snooze_at(sn, minutes, local_now()) {
+                        Ok(_) => self.send_event(UiEvent::SnoozeChanged),
+                        Err(e) => {
+                            log::warn!("notihub: could not persist snooze: {e}");
+                            failed_snoozes.push(notification);
+                        }
+                    }
                 }
                 ModelEvent::SoundWanted { name } => {
                     if let Some(play) = st.sound.request_notification(&name, now) {
@@ -603,6 +730,9 @@ impl Shared {
                     self.send_event(UiEvent::InhibitedChanged { enabled });
                 }
             }
+        }
+        for notification in failed_snoozes {
+            st.model.restore_snoozed(notification, now);
         }
     }
 
@@ -669,25 +799,24 @@ impl Shared {
         if n.id == 0 {
             n.id = st.alloc_id();
         }
-        if n.app_name.is_empty() || n.app_icon.is_empty() {
-            if let Some((name, icon)) = crate::wire::lookup_desktop_entry(&n.desktop_entry) {
-                if n.app_name.is_empty() {
-                    n.app_name = name;
-                }
-                if n.app_icon.is_empty() {
-                    n.app_icon = icon;
-                }
-            }
-        }
         let mut rn = rule_notification_from(n);
         st.rules.apply(&mut rn);
         apply_rule_result(n, &rn);
         if !n.run.is_empty() {
             if let Some(plan) = CommandPlan::from_run(&n.run, &rn) {
-                spawn_plan(plan);
+                // Spawn after the state lock is released (#5).
+                st.pending_commands.push(plan);
             }
         }
         if n.snooze_minutes > 0 {
+            let minutes = n.snooze_minutes;
+            let sn = snoozed_from_notification(n);
+            if let Err(e) = st.snooze.try_snooze_at(sn, minutes, local_now()) {
+                // Keep the existing card open and report the failure; the
+                // notification was not actually snoozed.
+                log::warn!("notihub: could not persist snooze for {}: {e}", n.id);
+                return n.id;
+            }
             // A snoozed notification replaces any live card with the same id:
             // close the old one so model/UI/protocol stay consistent (#9).
             if st.model.is_live(n.id) {
@@ -697,9 +826,6 @@ impl Shared {
             if !n.transient_hint {
                 st.history.record(history_entry_from_notification(n));
             }
-            let minutes = n.snooze_minutes;
-            let sn = snoozed_from_notification(n);
-            let _ = st.snooze.snooze_at(sn, minutes, local_now());
             self.send_event(UiEvent::SnoozeChanged);
             return n.id;
         }
@@ -728,11 +854,20 @@ impl Shared {
     /// Deliver a notification originating from the Notify method, portal or
     /// test hook. n.id must already be chosen/replaced by the caller.
     pub(crate) fn deliver(self: &Arc<Self>, mut n: Notification) -> u32 {
+        self.deliver_checked(n).0
+    }
+
+    /// Deliver a notification and report, under the same state lock, whether
+    /// it ended up live in the model (#14).
+    pub(crate) fn deliver_checked(self: &Arc<Self>, mut n: Notification) -> (u32, bool) {
+        resolve_desktop_entry(&mut n);
         let mut id = 0;
+        let mut live = false;
         self.mutate(|s, st, out, sounds| {
             id = s.deliver_locked(st, out, sounds, &mut n);
+            live = id != 0 && st.model.is_live(id);
         });
-        id
+        (id, live)
     }
 
     /// Advance every clock: notification timeouts/closing animations, history
@@ -741,6 +876,8 @@ impl Shared {
         let mut signals = Vec::new();
         let mut sounds = Vec::new();
         let mut changed = false;
+        let mut save_job = None;
+        let mut commands = Vec::new();
         {
             let mut st = self.state.lock().unwrap();
             let now = now_ms();
@@ -752,11 +889,14 @@ impl Shared {
                 .collect();
             let before_waiting = st.model.waiting().len();
             st.model.tick(now);
-            let hist = st.history.tick(crate::daemon::TICK_MS);
-            if hist.search_applied || hist.saved || hist.save_failed {
+            let hist = st.history.tick_without_save(crate::daemon::TICK_MS);
+            if hist.search_applied {
                 changed = true;
                 self.send_event(UiEvent::HistoryChanged);
             }
+            // Serialize the pending history snapshot under the lock, write it
+            // outside and commit the result after re-locking (#5/#17).
+            save_job = st.history.take_pending_save();
             let now_local = local_now();
             if let Some(delay) = st.snooze.next_delay_ms(now_local) {
                 if delay == 0 {
@@ -810,12 +950,24 @@ impl Shared {
                 changed = true;
             }
             self.drain_events_locked(&mut st, &mut signals, &mut sounds);
+            commands = std::mem::take(&mut st.pending_commands);
             if changed {
                 let _ = self.bump(&mut st);
             }
         }
+        if let Some(job) = save_job {
+            let result = job.write();
+            let mut st = self.state.lock().unwrap();
+            let _ = st.history.finish_save(job, result);
+            let _ = self.bump(&mut st);
+            drop(st);
+            self.send_event(UiEvent::HistoryChanged);
+        }
         self.play_sounds(sounds);
         self.dispatch_signals(signals);
+        for plan in commands {
+            spawn_plan(plan);
+        }
     }
 
     pub(crate) fn set_screen_locked_observed(&self, locked: bool) {
@@ -885,26 +1037,67 @@ impl Shared {
         });
     }
 
+    /// Called when the NameOwnerChanged watcher cannot subscribe or its
+    /// stream is lost (#13). We no longer know whether inhibited clients are
+    /// still on the bus, so reset every inhibition and warn instead of
+    /// keeping stale inhibits forever.
+    pub(crate) fn watcher_lost(&self, reason: &str) {
+        self.mutate(|_s, st, out, _snd| {
+            let count = st.inhibitions.len();
+            if count == 0 {
+                log::warn!("NameOwnerChanged watcher lost ({reason}); no inhibitions to reset");
+                return;
+            }
+            log::warn!(
+                "NameOwnerChanged watcher lost ({reason}); resetting {count} stale notification inhibition(s)"
+            );
+            st.inhibitions.clear();
+            refresh_inhibited_locked(st, out);
+        });
+    }
+
     /// Persistent DND toggle: updates the model and writes DoNotDisturb to
     /// the user config (best effort), showing the OSD like the C++ daemon.
     pub(crate) fn set_dnd_enabled(&self, enabled: bool) {
         self.mutate(|s, st, _out, sounds| {
-            st.model.set_do_not_disturb(enabled);
-            st.settings.do_not_disturb = enabled;
-            if let Err(e) = st
-                .config
-                .write_key("Notifications", "DoNotDisturb", if enabled { "true" } else { "false" })
-            {
-                log::warn!("could not persist DoNotDisturb: {e}");
-            }
-            let lang = st.settings.language();
-            let text = if enabled {
-                i18n::tr(lang, "Do Not Disturb On")
-            } else {
-                i18n::tr(lang, "Do Not Disturb Off")
-            };
-            let _ = s.show_osd_locked(st, sounds, "dnd", "dnd", &text, 0, 0, None);
+            s.apply_dnd_locked(st, sounds, enabled);
         });
+        self.persist_dnd_off_lock(enabled);
+    }
+
+    fn apply_dnd_locked(&self, st: &mut State, sounds: &mut Vec<String>, enabled: bool) {
+        st.model.set_do_not_disturb(enabled);
+        st.settings.do_not_disturb = enabled;
+        let lang = st.settings.language();
+        let text = if enabled {
+            i18n::tr(lang, "Do Not Disturb On")
+        } else {
+            i18n::tr(lang, "Do Not Disturb Off")
+        };
+        let _ = self.show_osd_locked(st, sounds, "dnd", "dnd", &text, 0, 0, None);
+    }
+
+    /// Persist the DND flag outside the state lock and install the updated
+    /// in-memory config only if no reload/write raced with it (#5).
+    fn persist_dnd_off_lock(&self, enabled: bool) {
+        let _serial = self.config_io.lock().unwrap();
+        let value = if enabled { "true" } else { "false" };
+        for _ in 0..4 {
+            let (mut config, revision) = {
+                let st = self.state.lock().unwrap();
+                (st.config.clone(), st.config_revision)
+            };
+            if let Err(e) = config.write_key("Notifications", "DoNotDisturb", value) {
+                log::warn!("could not persist DoNotDisturb: {e}");
+                return;
+            }
+            let mut st = self.state.lock().unwrap();
+            if st.config_revision == revision {
+                st.config = config;
+                return;
+            }
+        }
+        log::warn!("could not persist DoNotDisturb: configuration changed concurrently");
     }
 
     fn show_osd_locked(
@@ -1058,9 +1251,12 @@ impl Shared {
     }
 
     pub(crate) fn control_toggle_dnd(&self) -> bool {
-        let current = self.state.lock().unwrap().model.do_not_disturb();
-        let next = !current;
-        self.set_dnd_enabled(next);
+        let mut next = false;
+        self.mutate(|s, st, _out, sounds| {
+            next = !st.model.do_not_disturb();
+            s.apply_dnd_locked(st, sounds, next);
+        });
+        self.persist_dnd_off_lock(next);
         next
     }
 
@@ -1069,12 +1265,7 @@ impl Shared {
     }
 
     pub(crate) fn control_reload(&self) {
-        self.mutate(|s, st, _out, _snd| {
-            st.apply_config(now_ms());
-            s.send_event(UiEvent::ConfigReloaded {
-                revision: st.config_revision,
-            });
-        });
+        self.reload_config_off_lock();
     }
 }
 
@@ -1245,6 +1436,13 @@ impl DaemonHandle {
         self.shared.shutdown();
     }
 
+    /// True after shutdown has been requested, including from a SIGTERM/SIGINT
+    /// watcher. The UI polls this to leave its event loop and let the owning
+    /// process join the runtime thread (which flushes debounced history).
+    pub fn is_shutdown_requested(&self) -> bool {
+        self.shared.shutdown_flag.load(Ordering::SeqCst)
+    }
+
     // ---- Notification card actions ------------------------------------
 
     /// Close (dismiss) a card, emitting NotificationClosed reason Dismissed.
@@ -1315,7 +1513,21 @@ impl DaemonHandle {
     /// Snooze a live notification for minutes (None/<=0 uses configured
     /// SnoozeMinutes). Returns the wake time in unix ms, if the card existed.
     pub fn snooze(&self, id: u32, minutes: Option<i32>) -> Option<i64> {
+        match self.try_snooze(id, minutes) {
+            Ok(wake) => wake,
+            Err(e) => {
+                log::warn!("notihub: could not snooze notification {id}: {e}");
+                None
+            }
+        }
+    }
+
+    /// Fallible variant of [`DaemonHandle::snooze`]: `Ok(None)` means the
+    /// notification did not exist, `Err` means persisting the snooze failed
+    /// and the notification was left untouched.
+    pub fn try_snooze(&self, id: u32, minutes: Option<i32>) -> Result<Option<i64>, String> {
         let mut wake = None;
+        let mut failure: Option<String> = None;
         self.shared.mutate(|_s, st, _o, _snd| {
             let Some(n) = st.model.notification(id).cloned() else {
                 return;
@@ -1324,11 +1536,20 @@ impl DaemonHandle {
                 .filter(|m| *m > 0)
                 .unwrap_or_else(|| st.settings.snooze_minutes.max(1));
             let sn = snoozed_from_notification(&n);
-            let when = st.snooze.snooze_at(sn, minutes, local_now());
+            let when = match st.snooze.try_snooze_at(sn, minutes, local_now()) {
+                Ok(when) => when,
+                Err(e) => {
+                    failure = Some(e.to_string());
+                    return;
+                }
+            };
             wake = Some(when.timestamp_millis());
             st.model.dismiss(id, now_ms());
         });
-        wake
+        match failure {
+            Some(e) => Err(e),
+            None => Ok(wake),
+        }
     }
 
     pub fn cancel_snooze(&self, index: usize) -> bool {
@@ -1463,11 +1684,7 @@ impl DaemonHandle {
     /// Mark the history read (opening the centre clears the unread counter).
     pub fn history_mark_read(&self) {
         self.shared.mutate(|_s, st, _o, _snd| {
-            let was_open = st.history.panel_open();
-            st.history.set_panel_open(true);
-            if !was_open {
-                st.history.set_panel_open(false);
-            }
+            st.history.mark_read();
         });
     }
 
@@ -1475,6 +1692,7 @@ impl DaemonHandle {
     /// otherwise launch its desktop entry with gio launch.
     pub fn history_activate(&self, row: usize) -> bool {
         let mut activated = false;
+        let mut launch_entry: Option<String> = None;
         self.shared.mutate(|_s, st, _o, _snd| {
             let Some(act) = st.history.activate_entry(row) else {
                 return;
@@ -1494,8 +1712,11 @@ impl DaemonHandle {
                 log::info!("history item has no desktop entry to activate");
                 return;
             };
-            let file = find_desktop_file(&entry);
-            match file {
+            launch_entry = Some(entry);
+        });
+        // Desktop file lookup and gio fork happen outside the state lock (#5).
+        if let Some(entry) = launch_entry {
+            match find_desktop_file(&entry) {
                 Some(path) => {
                     let mut cmd = Command::new("gio");
                     cmd.arg("launch").arg(&path);
@@ -1503,7 +1724,7 @@ impl DaemonHandle {
                 }
                 None => log::info!("desktop entry {} not found", entry),
             }
-        });
+        }
         activated
     }
 
@@ -1537,25 +1758,12 @@ impl DaemonHandle {
         }
         let parsed = parse_setting_value(key, value)?;
         let text = setting_text(&parsed);
-        let mut failure: Option<String> = None;
-        self.shared.mutate(|s, st, _o, _snd| {
-            match st.config.write_key(group, key, &text) {
-                Ok(()) => {
-                    st.apply_config(now_ms());
-                    s.send_event(UiEvent::ConfigReloaded {
-                        revision: st.config_revision,
-                    });
-                }
-                Err(e) => {
-                    failure = Some(format!("{e}"));
-                    log::warn!("config write failed for {group}/{key}: {e}");
-                }
-            }
-        });
-        match failure {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
+        self.shared.edit_config_off_lock(|config| {
+            config.write_key(group, key, &text).map_err(|e| {
+                log::warn!("config write failed for {group}/{key}: {e}");
+                format!("{e}")
+            })
+        })
     }
 
     pub fn config_reload(&self) {
@@ -1564,24 +1772,9 @@ impl DaemonHandle {
 
     /// Delete a user configuration key, then reload the daemon settings.
     pub fn delete_config_key(&self, section: &str, key: &str) -> Result<(), String> {
-        let mut failure: Option<String> = None;
-        self.shared.mutate(|s, st, _o, _snd| {
-            match st.config.delete_key(section, key) {
-                Ok(()) => {
-                    st.apply_config(now_ms());
-                    s.send_event(UiEvent::ConfigReloaded {
-                        revision: st.config_revision,
-                    });
-                }
-                Err(e) => {
-                    failure = Some(format!("{e}"));
-                }
-            }
-        });
-        match failure {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
+        self.shared.edit_config_off_lock(|config| {
+            config.delete_key(section, key).map_err(|e| format!("{e}"))
+        })
     }
 
     /// Deliver the settings-page test notification.
@@ -1681,26 +1874,21 @@ impl DaemonHandle {
     /// (coupled skip_display/history_ignore rules, urgency groups, validation).
     pub fn set_app_setting(&self, app: &str, field: &str, value: &str) -> Result<(), String> {
         let parsed = parse_setting_value(field, value)?;
-        let mut failure: Option<String> = None;
-        self.shared.mutate(|s, st, _o, _snd| {
-            let mut settings = AppSettings::with_config(st.config.clone());
-            if settings.set_app_value(app, field, parsed) {
-                st.config = settings.config().clone();
-                st.apply_config(now_ms());
-                s.send_event(UiEvent::ConfigReloaded { revision: st.config_revision });
+        let parsed_for_edit = parsed.clone();
+        self.shared.edit_config_off_lock(|config| {
+            let mut settings = AppSettings::with_config(config.clone());
+            if settings.set_app_value(app, field, parsed_for_edit.clone()) {
+                *config = settings.config().clone();
+                Ok(())
             } else {
                 let message = settings.error();
-                failure = Some(if message.trim().is_empty() {
+                Err(if message.trim().is_empty() {
                     format!("Could not save {field} for {app}")
                 } else {
                     message.to_string()
-                });
+                })
             }
-        });
-        match failure {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
+        })
     }
 
     pub fn hide_osd(&self) {
@@ -1867,6 +2055,7 @@ pub(crate) mod tests {
             started: Instant::now(),
             shutdown_flag: AtomicBool::new(false),
             loop_tasks: Mutex::new(Vec::new()),
+            config_io: Mutex::new(()),
         })
     }
 
@@ -2005,5 +2194,203 @@ pub(crate) mod tests {
         }
         handle.set_hovered(None);
         assert_eq!(shared.state.lock().unwrap().hovered, None);
+    }
+
+    // #11: if the snooze file cannot be written, the notification must stay
+    // live and the failure must be surfaced instead of silently dismissing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn snooze_failure_keeps_notification_open() {
+        let shared = test_shared("issue11-snooze-fail");
+        let handle = DaemonHandle::new(shared.clone());
+        let n = Notification::new("org.example.Mail", "do not lose me");
+        let id = shared.deliver(n);
+        assert!(shared.state.lock().unwrap().model.is_live(id));
+        let bad = shared
+            .cfg
+            .snooze_path
+            .as_ref()
+            .unwrap()
+            .with_extension("blocked-dir");
+        std::fs::create_dir_all(&bad).unwrap();
+        shared.state.lock().unwrap().snooze = notihub_core::snooze::SnoozeStore::new(bad);
+
+        let err = handle.try_snooze(id, Some(5)).unwrap_err();
+        assert!(!err.is_empty());
+        assert!(
+            shared.state.lock().unwrap().model.is_live(id),
+            "failed snooze must not close the notification"
+        );
+        assert_eq!(handle.snooze(id, Some(5)), None);
+        assert!(shared.state.lock().unwrap().model.is_live(id));
+    }
+
+    // #11: the model-initiated snooze path (SnoozeRequested -> persistence
+    // failure) must roll back atomically: the closing row is revived in
+    // place, with no waiting duplicate and no duplicate Closed signal/event.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn snooze_requested_failure_restores_row_without_duplicates() {
+        let shared = test_shared("issue11-drain-fail");
+        let mut n = Notification::new("org.example.Mail", "revive me");
+        n.timeout_ms = 0;
+        let id = shared.deliver(n);
+        let bad = shared
+            .cfg
+            .snooze_path
+            .as_ref()
+            .unwrap()
+            .with_extension("blocked-dir");
+        std::fs::create_dir_all(&bad).unwrap();
+        let mut signals: Vec<OutSignal> = Vec::new();
+        let mut sounds: Vec<String> = Vec::new();
+        {
+            let mut st = shared.state.lock().unwrap();
+            st.snooze = notihub_core::snooze::SnoozeStore::new(bad);
+            st.model.set_exit_ms(250);
+            assert!(st.model.snooze(id, now_ms()), "row must be live to snooze");
+            shared.drain_events_locked(&mut st, &mut signals, &mut sounds);
+
+            assert_eq!(st.model.displayed().len(), 1, "no duplicate card may exist");
+            assert!(st.model.waiting().is_empty(), "no waiting duplicate may exist");
+            let row = &st.model.displayed()[0];
+            assert_eq!(row.id, id);
+            assert!(!row.closing, "failed snooze must revive the card in place");
+            assert!(st.model.is_live(id));
+            assert!(st.close_reason(id).is_none(), "no Closed may be recorded");
+            let tail = st.model.take_events();
+            assert!(
+                !tail.iter().any(|e| matches!(
+                    e,
+                    ModelEvent::Closed { .. } | ModelEvent::SoundWanted { .. }
+                )),
+                "rollback must not queue a duplicate Closed/SoundWanted: {tail:?}"
+            );
+        }
+        assert!(
+            !signals.iter().any(|s| matches!(s, OutSignal::NotificationClosed { id: i, .. } if *i == id)),
+            "sender must not see a duplicate NotificationClosed: {signals:?}"
+        );
+        assert!(sounds.is_empty(), "rollback must not replay a sound");
+    }
+
+    // #6: while the screen is locked and a card is fading out, Hide rows must
+    // be absent from the snapshot and HideContent raw fields must be redacted.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn locked_closing_cards_follow_privacy_in_snapshot() {
+        let shared = test_shared("issue6-lock-closing");
+        let handle = DaemonHandle::new(shared.clone());
+        let mut hide = Notification::new("org.example.App", "hide-secret-summary");
+        hide.lock_privacy = LockPrivacy::Hide;
+        let hide_id = shared.deliver(hide);
+        let mut content = Notification::new("org.example.App", "content-secret-summary");
+        content.body = "content-secret-body".into();
+        content.lock_privacy = LockPrivacy::HideContent;
+        let content_id = shared.deliver(content);
+        shared.state.lock().unwrap().model.set_exit_ms(250);
+        shared.set_screen_locked_observed(true);
+        handle.dismiss(hide_id);
+        handle.dismiss(content_id);
+        let st = shared.state.lock().unwrap();
+        assert!(st.model.screen_locked());
+        let snap = build_snapshot(&st, 0, true);
+        assert!(
+            snap.notifications.iter().all(|n| n.id != hide_id),
+            "closing Hide card must disappear from snapshot while locked"
+        );
+        let shown = snap
+            .notifications
+            .iter()
+            .find(|n| n.id == content_id)
+            .expect("closing HideContent row should still be present for fade-out");
+        assert!(!shown.raw_summary.contains("content-secret-summary"));
+        assert!(!shown.raw_body.contains("content-secret-body"));
+        assert!(shown.raw_body.is_empty());
+    }
+
+    // #15: concurrent control_toggle_dnd calls must be one locked atomic
+    // read-modify-write, so the final parity matches the number of toggles.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn control_toggle_dnd_is_atomic_under_concurrency() {
+        let shared = test_shared("issue15-toggle-dnd");
+        let start = shared.state.lock().unwrap().model.do_not_disturb();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let shared = shared.clone();
+                scope.spawn(move || {
+                    for _ in 0..25 {
+                        shared.control_toggle_dnd();
+                    }
+                });
+            }
+        });
+        let end = shared.state.lock().unwrap().model.do_not_disturb();
+        assert_eq!(end, start, "200 toggles must return to the initial DND state");
+    }
+
+    // #5: a config snapshot edited off-lock must not overwrite a newer revision.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stale_config_commit_is_rejected() {
+        let shared = test_shared("issue5-config-revision");
+        let (cfg, revision) = {
+            let st = shared.state.lock().unwrap();
+            (st.config.clone(), st.config_revision)
+        };
+        let stale = revision.wrapping_sub(1);
+        assert!(!shared.commit_reloaded_config(cfg.clone(), stale));
+        assert_eq!(
+            shared.state.lock().unwrap().config_revision,
+            revision,
+            "stale commit must not change config revision"
+        );
+        assert!(shared.commit_reloaded_config(cfg.clone(), revision));
+        assert_eq!(
+            shared.state.lock().unwrap().config_revision,
+            revision.wrapping_add(1)
+        );
+    }
+
+    // #47: marking history read must only clear the unread counter; it must
+    // not open the panel or drop rows.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn history_mark_read_keeps_panel_closed_and_rows() {
+        let shared = test_shared("issue47-mark-read");
+        let handle = DaemonHandle::new(shared.clone());
+        let id = shared.deliver(Notification::new("org.example.App", "history row"));
+        assert!(shared.state.lock().unwrap().model.is_live(id));
+        let (total_before, unread_before, open_before) = {
+            let st = shared.state.lock().unwrap();
+            (st.history.total(), st.history.unread(), st.history.panel_open())
+        };
+        assert!(!open_before);
+        assert!(unread_before > 0, "delivery while panel closed should be unread");
+        handle.history_mark_read();
+        let st = shared.state.lock().unwrap();
+        assert_eq!(st.history.unread(), 0);
+        assert_eq!(st.history.total(), total_before);
+        assert!(!st.history.panel_open(), "mark_read must not open the panel");
+    }
+
+    // #17: shutdown flushes a debounced history save to disk.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_flushes_pending_history_save() {
+        let shared = test_shared("issue17-shutdown-flush");
+        let _ = shared.deliver(Notification::new("org.example.App", "persist-on-shutdown"));
+        shared.flush_history_on_shutdown().expect("shutdown flush");
+        let path = shared.cfg.history_path.as_ref().unwrap();
+        let body = std::fs::read_to_string(path).expect("history file must exist after flush");
+        assert!(body.contains("persist-on-shutdown"));
+    }
+
+    // #25: applying reloaded settings clears the pending volume-sound deadline.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn apply_loaded_config_clears_volume_sound_deadline() {
+        let shared = test_shared("issue25-volume-deadline");
+        let cfg = notihub_core::config::Config::with_paths(
+            shared.cfg.user_config_path.clone().unwrap(),
+            shared.cfg.system_config_path.clone().unwrap(),
+        );
+        let mut st = shared.state.lock().unwrap();
+        st.volume_sound_deadline_ms = Some(123_456);
+        st.apply_loaded_config(cfg, now_ms());
+        assert_eq!(st.volume_sound_deadline_ms, None);
     }
 }

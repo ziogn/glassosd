@@ -8,9 +8,13 @@ mod common;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::Mutex;
 
 use common::*;
 use notihub_daemon::Daemon;
+
+/// Serialises tests in this binary that mutate process-wide XDG variables.
+static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn set_env(env: &TestEnv) {
     std::env::set_var("HOME", &env.home);
@@ -31,6 +35,7 @@ fn write(path: &std::path::Path, text: &str) {
 
 #[tokio::test]
 async fn startup_migrates_copies_once_and_does_not_log_private_content() {
+    let _env_lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // Both scenarios live in one test so process-wide XDG variables stay
     // isolated from every other integration test binary.
     let env = TestEnv::new("migrate");
@@ -134,14 +139,24 @@ async fn startup_migrates_copies_once_and_does_not_log_private_content() {
     )
     .await;
     let (app, vendor, version, spec): (String, String, String, String) = info.body().deserialize().unwrap();
-    assert_eq!((app.as_str(), vendor.as_str(), version.as_str(), spec.as_str()), ("notiHub", "notihub", "1.0.0", "1.2"));
+    assert_eq!(
+        (app.as_str(), vendor.as_str(), version.as_str(), spec.as_str()),
+        (
+            "notiHub",
+            "notihub",
+            notihub_core::VERSION,
+            notihub_daemon::dbus_notify::NOTIF_SPEC_VERSION
+        )
+    );
     drop(conn2);
     daemon2.shutdown();
     let _ = fs::set_permissions(&broken, fs::Permissions::from_mode(0o755));
 
-    // The logger file target is fixed by the first initialisation in this
-    // process, so the failure diagnostic lands in the first log path.
-    let log2 = fs::read_to_string(&log_path).unwrap();
+    // The second daemon re-initialises the logger with its own isolated log
+    // path, so diagnostics never leak into the first scenario's log.
+    let log2_path = env2.root.join("notihub.log");
+    let log2 = fs::read_to_string(&log2_path).unwrap();
     assert!(log2.contains("migration failed:"), "failed item not logged:\n{log2}");
     assert!(log2.contains("glassosdrc"), "failed path not logged:\n{log2}");
+    assert!(!log2.contains("migration: 6 migrated"), "second scenario reused first log:\n{log2}");
 }

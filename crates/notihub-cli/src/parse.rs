@@ -5,6 +5,7 @@
 //! theme names, ...) happens in the command handlers.
 
 use crate::msg::Msg;
+use notihub_core::config::validate_name;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -103,6 +104,21 @@ impl ParseError {
     fn invalid(cmd: &'static str, value: &str) -> Self {
         Self::new(Msg::new("Invalid value for %1: %2", [cmd, value]))
     }
+
+    fn invalid_name(cmd: &'static str, name: &str) -> Self {
+        match validate_name(name) {
+            Ok(()) => Self::new(Msg::plain("invalid name")),
+            Err(reason) => Self::new(Msg::new("Invalid name for %1: %2", [cmd, reason.as_str()])),
+        }
+    }
+}
+
+fn check_name(cmd: &'static str, name: &str) -> Result<(), ParseError> {
+    if validate_name(name).is_ok() {
+        Ok(())
+    } else {
+        Err(ParseError::invalid_name(cmd, name))
+    }
 }
 
 /// Parse command-line arguments (without argv[0]).
@@ -174,6 +190,7 @@ pub fn parse(args: &[String]) -> Result<Action, ParseError> {
             if rest.is_empty() {
                 return Err(ParseError::missing("rule-set <name> [key=value]..."));
             }
+            check_name("rule-set", &rest[0])?;
             Action::RuleSet { name: rest[0].clone(), pairs: split_pairs(&rest[1..]) }
         }
         "rule-del" => {
@@ -181,6 +198,7 @@ pub fn parse(args: &[String]) -> Result<Action, ParseError> {
                 return Err(ParseError::missing("rule-del <name>"));
             }
             no_more(rest, 1)?;
+            check_name("rule-del", &rest[0])?;
             Action::RuleDel(rest[0].clone())
         }
         "themes" => {
@@ -221,6 +239,7 @@ pub fn parse(args: &[String]) -> Result<Action, ParseError> {
                     "usage: notihubctl focus-set <name> [allow=A,B] [block=C,D]",
                 ));
             }
+            check_name("focus-set", &rest[0])?;
             Action::FocusSet { name: rest[0].clone(), pairs: split_pairs(&rest[1..]) }
         }
         "focus-del" => {
@@ -228,6 +247,7 @@ pub fn parse(args: &[String]) -> Result<Action, ParseError> {
                 return Err(ParseError::usage("usage: notihubctl focus-del <name>"));
             }
             no_more(rest, 1)?;
+            check_name("focus-del", &rest[0])?;
             Action::FocusDel(rest[0].clone())
         }
         "search" => {
@@ -503,6 +523,26 @@ mod tests {
             })
         );
         assert!(a(&["focus-set"]).is_err());
+    }
+
+    #[test]
+    fn rule_and_focus_names_reject_invalid_characters() {
+        for args in [
+            vec!["rule-set", "", "a=b"],
+            vec!["rule-set", "bad\nname", "a=b"],
+            vec!["rule-set", "[x]", "a=b"],
+            vec!["focus-set", "", "a=b"],
+            vec!["focus-set", "x]y", "a=b"],
+            vec!["rule-del", ""],
+            vec!["rule-del", "a\nb"],
+            vec!["focus-del", ""],
+            vec!["focus-del", "a[b"],
+        ] {
+            assert!(a(&args).is_err(), "{args:?} should be rejected");
+        }
+        assert!(a(&["rule-set", "Good", "a=b"]).is_ok());
+        assert!(a(&["focus-del", "Good"]).is_ok());
+        assert!(a(&["rule-del", "Good"]).is_ok());
     }
 
     #[test]

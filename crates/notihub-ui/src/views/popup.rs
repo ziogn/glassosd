@@ -31,6 +31,21 @@ fn card_kind(n: &UiNotification) -> CardKind {
     CardKind::Plain
 }
 
+/// Whether a popup row's text may be rendered. A Hide row that is fading out
+/// while the screen is locked must not expose its summary/body (#6).
+fn content_visible(n: &UiNotification, screen_locked: bool) -> bool {
+    !(screen_locked && n.closing && n.lock_privacy.eq_ignore_ascii_case("hide"))
+}
+
+/// Summary and body to render for a popup row, blanked for hidden closing rows.
+fn visible_text<'a>(n: &'a UiNotification, screen_locked: bool) -> (&'a str, &'a str) {
+    if content_visible(n, screen_locked) {
+        (n.summary.as_str(), n.body.as_str())
+    } else {
+        ("", "")
+    }
+}
+
 /// Which empty-state copy applies when the popup stack has no visible cards.
 fn empty_kind(do_not_disturb: bool, disabled: bool) -> &'static str {
     if do_not_disturb {
@@ -282,15 +297,16 @@ fn reply_view<'a>(state: &'a AppState, card: &PopupCard, n: &UiNotification) -> 
 fn title_body<'a>(content: iced::widget::Column<'a, Message>, state: &'a AppState, n: &UiNotification, body_px: f32, title_px: f32) -> iced::widget::Column<'a, Message> {
     let style = &state.style;
     let mut content = content;
-    if !n.summary.trim().is_empty() {
+    let (summary, body_text) = visible_text(n, state.snapshot.screen_locked);
+    if !summary.trim().is_empty() {
         content = content.push(common::label(
-            n.summary.clone(),
+            summary.to_string(),
             title_px,
             common::primary(style),
             style.popup_title_font.clone(),
         ));
     }
-    let body = common::truncate_lines(&n.body, style.body_lines);
+    let body = common::truncate_lines(body_text, style.body_lines);
     if !body.trim().is_empty() {
         content = content.push(common::label(
             body,
@@ -328,17 +344,26 @@ fn card_view<'a>(state: &'a AppState, card: PopupCard) -> Element<'a, Message> {
                 } else {
                     state.i18n.maybe(&item.app_name)
                 };
-                let text_line = if !item.body.trim().is_empty() { item.body.clone() } else { item.summary.clone() };
+                let (summary, body_text) = visible_text(item, state.snapshot.screen_locked);
+                let text_line = if !body_text.trim().is_empty() { body_text } else { summary };
+                let mut text_col = column![
+                    common::t(name, (body_px - 1.0).max(10.0), common::muted(style)),
+                ]
+                .spacing(1)
+                .width(Length::Fill);
+                if !text_line.trim().is_empty() {
+                    text_col = text_col.push(common::label(
+                        text_line.to_string(),
+                        body_px,
+                        common::primary(style),
+                        style.popup_body_font.clone(),
+                    ));
+                }
                 messages = messages.push(
                     container(
                         row![
                             icons::app_icon(&item.icon_source, &item.app_icon, 18.0, common::muted(style)),
-                            column![
-                                common::t(name, (body_px - 1.0).max(10.0), common::muted(style)),
-                                common::label(text_line, body_px, common::primary(style), style.popup_body_font.clone()),
-                            ]
-                            .spacing(1)
-                            .width(Length::Fill),
+                            text_col,
                         ]
                         .spacing(6)
                         .align_y(iced::Alignment::Center),
@@ -391,7 +416,7 @@ fn card_view<'a>(state: &'a AppState, card: PopupCard) -> Element<'a, Message> {
         }
         CardKind::Plain => {
             content = title_body(content, state, n, body_px, title_px);
-            if n.has_image {
+            if n.has_image && content_visible(n, state.snapshot.screen_locked) {
                 let placeholder = container(
                     row![
                         icons::bundled("media", 28.0, common::muted(style)),
@@ -471,5 +496,27 @@ mod tests {
         assert_eq!(empty_kind(true, false), "dnd");
         assert_eq!(empty_kind(false, true), "disabled");
         assert_eq!(empty_kind(false, false), "none");
+    }
+
+    #[test]
+    fn locked_closing_hide_row_text_is_not_rendered() {
+        let mut n = UiNotification::default();
+        n.summary = "secret summary".into();
+        n.body = "secret body".into();
+        n.closing = true;
+        n.lock_privacy = "hide".into();
+        assert!(!content_visible(&n, true));
+        assert_eq!(visible_text(&n, true), ("", ""));
+        // While unlocked the fade-out keeps its text; locking an explicit
+        // non-Hide row keeps the visible (privacy-filtered) content.
+        assert!(content_visible(&n, false));
+        assert_eq!(visible_text(&n, false), ("secret summary", "secret body"));
+        n.lock_privacy = "hide_content".into();
+        assert!(content_visible(&n, true));
+        n.lock_privacy = "show".into();
+        assert!(content_visible(&n, true));
+        n.lock_privacy = "hide".into();
+        n.closing = false;
+        assert!(content_visible(&n, true));
     }
 }

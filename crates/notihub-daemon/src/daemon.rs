@@ -102,6 +102,9 @@ impl Daemon {
                             thread::sleep(Duration::from_millis(25));
                         }
                         rt.shutdown_timeout(Duration::from_millis(500));
+                        if let Err(e) = shared.flush_history_on_shutdown() {
+                            ::log::warn!("could not flush history on shutdown: {e}");
+                        }
                     }
                     Err(e) => {
                         let _ = tx.send(Err(e));
@@ -277,6 +280,7 @@ async fn setup(cfg: DaemonConfig, rt: tokio::runtime::Handle) -> Result<Arc<Shar
         started: std::time::Instant::now(),
         shutdown_flag: std::sync::atomic::AtomicBool::new(false),
         loop_tasks: Mutex::new(Vec::new()),
+        config_io: Mutex::new(()),
     });
 
     let address = match &cfg.bus_address {
@@ -307,7 +311,7 @@ async fn setup(cfg: DaemonConfig, rt: tokio::runtime::Handle) -> Result<Arc<Shar
     )
     .await
     .map_err(|e| DaemonError::Bus(format!("register {PORTAL_PATH}: {e}")))?;
-    obj.at(CONTROL_PATH, ControlIface { shared: shared.clone() })
+    obj.at(CONTROL_PATH, ControlIface::new(shared.clone()))
         .await
         .map_err(|e| DaemonError::Bus(format!("register {CONTROL_PATH}: {e}")))?;
 
@@ -363,15 +367,24 @@ async fn setup(cfg: DaemonConfig, rt: tokio::runtime::Handle) -> Result<Arc<Shar
     if serving && job_progress {
         crate::jobs::spawn(&shared);
     }
+    let mut portal_relay_ready = true;
     if !portal_direct {
-        crate::portal_relay::spawn(&shared);
+        // Await the signal subscription before publishing the portal name or
+        // reporting ready (review #16). If it cannot be established, do not
+        // register the portal backend at all rather than relaying blind.
+        portal_relay_ready = crate::portal_relay::spawn(&shared).await;
+        if !portal_relay_ready {
+            ::log::warn!("portal relay subscription failed; not registering the portal backend");
+        }
     }
     // Request the portal name last so the relay subscription (or the direct
     // notification service) is in place before the first portal call arrives.
-    match acquire_name(&conn, PORTAL_SERVICE, false).await {
-        Ok(()) => {}
-        Err(e) => {
-            ::log::warn!("{e}; portal backend disabled");
+    if portal_direct || portal_relay_ready {
+        match acquire_name(&conn, PORTAL_SERVICE, false).await {
+            Ok(()) => {}
+            Err(e) => {
+                ::log::warn!("{e}; portal backend disabled");
+            }
         }
     }
     if !serving {
@@ -403,14 +416,26 @@ extern "C" fn on_signal(_sig: libc::c_int) {
     SIGNAL_STOP.store(true, Ordering::SeqCst);
 }
 
-/// Default headless daemon entry used by the `notihub` binary when no UI is
-/// wired. Installs SIGINT/SIGTERM handlers, waits for shutdown and returns
-/// the process exit code.
-pub fn run_daemon_binary() -> i32 {
+/// Install SIGINT/SIGTERM handlers that set the process-wide stop flag.
+/// The handler itself only sets an atomic; the owning entry point is
+/// responsible for waking up and running the graceful shutdown path.
+pub(crate) fn install_signal_handlers() {
     unsafe {
         libc::signal(libc::SIGINT, on_signal as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as libc::sighandler_t);
     }
+}
+
+/// Whether a handled SIGINT/SIGTERM has requested process shutdown.
+pub(crate) fn stop_requested() -> bool {
+    SIGNAL_STOP.load(Ordering::SeqCst)
+}
+
+/// Default headless daemon entry used by the `notihub` binary when no UI is
+/// wired. Installs SIGINT/SIGTERM handlers, waits for shutdown and returns
+/// the process exit code.
+pub fn run_daemon_binary() -> i32 {
+    install_signal_handlers();
     let mut daemon = match Daemon::start(DaemonConfig::default()) {
         Ok(d) => d,
         Err(e) => {

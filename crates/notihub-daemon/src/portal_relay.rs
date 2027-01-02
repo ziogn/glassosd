@@ -8,7 +8,7 @@
 //! org.freedesktop.Notifications. Signals from that daemon are mapped back
 //! to portal action responses and the application's own actions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -21,6 +21,7 @@ use zbus::{MatchRule, MessageStream};
 use crate::handle::OutSignal;
 use crate::state::Shared;
 use crate::wire;
+use crate::dbus_portal::{portal_display_hints, portal_sound_name};
 
 const FDO_SERVICE: &str = "org.freedesktop.Notifications";
 const FDO_PATH: &str = "/org/freedesktop/Notifications";
@@ -64,9 +65,46 @@ pub struct RelayState {
     pub withdrawn: HashMap<String, u64>,
     pub tokens: HashMap<u32, String>,
     pub next_seq: u64,
+    /// Recently closed notification ids whose Notify reply has not arrived
+    /// yet (review #42). Bounded; oldest entries fall off.
+    pub closed: VecDeque<u32>,
 }
 
+const MAX_CLOSED_TOMBSTONES: usize = 256;
+
 impl RelayState {
+    pub fn record_closed(&mut self, id: u32) {
+        if self.closed.contains(&id) {
+            return;
+        }
+        if self.closed.len() >= MAX_CLOSED_TOMBSTONES {
+            self.closed.pop_front();
+        }
+        self.closed.push_back(id);
+    }
+
+    /// Consume a tombstone for `id`, returning true when that notification
+    /// was already closed before its Notify reply arrived.
+    pub fn take_closed(&mut self, id: u32) -> bool {
+        if let Some(pos) = self.closed.iter().position(|x| *x == id) {
+            self.closed.remove(pos);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Handle an org.freedesktop.Notifications NotificationClosed signal:
+    /// forget known entries, otherwise remember a tombstone for a reply that
+    /// is still in flight.
+    pub fn on_closed(&mut self, id: u32) {
+        if self.entries.contains_key(&id) || self.ids.values().any(|v| *v == id) {
+            self.forget(id);
+        } else {
+            self.record_closed(id);
+        }
+    }
+
     pub fn forget(&mut self, id: u32) {
         if let Some(entry) = self.entries.remove(&id) {
             let key = key_for(&entry.app_id, &entry.portal_id);
@@ -266,13 +304,14 @@ fn urgency_for(priority: &str) -> u8 {
 /// Translate portal notification properties to a freedesktop Notify call.
 /// Pure function, mirroring C++ PortalRelay::translate().
 pub fn translate(app_id: &str, props: &HashMap<String, OwnedValue>) -> RelayCall {
-    translate_with_icon_fd(app_id, props, None)
+    translate_with_icon_fd(app_id, props, None, None)
 }
 
 fn translate_with_icon_fd(
     app_id: &str,
     props: &HashMap<String, OwnedValue>,
     icon_fd: Option<&[u8]>,
+    sound_fd: Option<&[u8]>,
 ) -> RelayCall {
     let mut hints: HashMap<String, OwnedValue> = HashMap::new();
     let mut actions: Vec<String> = Vec::new();
@@ -330,12 +369,28 @@ fn translate_with_icon_fd(
             OwnedValue::from(zbus::zvariant::Str::from(category.as_str())),
         );
     }
-    let display_hints = rprop(props, "display-hint")
-        .map(string_list)
-        .unwrap_or_default();
-    if display_hints.iter().any(|h| h == "transient") {
+    let display_hints = portal_display_hints(props);
+    if display_hints.transient {
         hints.insert("transient".to_string(), OwnedValue::from(true));
     }
+    // Reuse the direct backend's sound and persistent/tray parsing (#18).
+    let sound = portal_sound_name(props, sound_fd);
+    if sound == "none" {
+        hints.insert("suppress-sound".to_string(), OwnedValue::from(true));
+    } else if !sound.is_empty() {
+        hints.insert(
+            "sound-file".to_string(),
+            OwnedValue::from(zbus::zvariant::Str::from(sound.as_str())),
+        );
+    }
+    if display_hints.tray {
+        hints.insert("tray".to_string(), OwnedValue::from(true));
+    }
+    let timeout = if display_hints.persistent || display_hints.tray {
+        0
+    } else {
+        -1
+    };
 
     let default_action_name = prop_string(props, "default-action");
     let mut default_action_target: Option<OwnedValue> = None;
@@ -389,7 +444,7 @@ fn translate_with_icon_fd(
         body,
         actions,
         hints,
-        timeout: -1,
+        timeout,
         targets,
         action_names,
         default_action_name,
@@ -426,7 +481,21 @@ impl Shared {
             },
             _ => None,
         };
-        let call = translate_with_icon_fd(&app_id, &props, icon_fd.as_deref());
+        let sound_fd = match rprop(&props, "sound") {
+            Some(sound) if wire::as_str(sound).is_none() => match read_pair(sound) {
+                Some((kind, inner)) if kind == "file-descriptor" => {
+                    Some(wire::read_fd_async(inner).await)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let call = translate_with_icon_fd(
+            &app_id,
+            &props,
+            icon_fd.as_deref(),
+            sound_fd.as_deref(),
+        );
         let key = key_for(&app_id, &portal_id);
         let (replaces, seq) = {
             let mut r = self.relay.lock().unwrap();
@@ -498,6 +567,11 @@ impl Shared {
                 if r.withdrawn.get(&key).copied() == Some(seq) {
                     r.withdrawn.remove(&key);
                     Some(id)
+                } else if r.take_closed(id) {
+                    // NotificationClosed arrived before our Notify reply: the
+                    // notification was already closed, never resurrect it as
+                    // a ghost entry (review #42).
+                    Some(id)
                 } else {
                     if replaces != 0 && replaces != id {
                         r.forget(replaces);
@@ -565,60 +639,48 @@ impl Shared {
 /// Subscribe to the current notification daemon's ActionInvoked /
 /// ActivationToken / NotificationClosed signals and map them back to portal
 /// actions. Only started in relay mode.
-pub(crate) fn spawn(shared: &Arc<Shared>) {
-    let s = shared.clone();
-    shared.rt.spawn(async move {
-        let Some(conn) = s.conn.get().cloned() else {
-            return;
-        };
-        let rule = match MatchRule::builder()
+const SUBSCRIBE_ATTEMPTS: u32 = 3;
+const SUBSCRIBE_RETRY_MIN_MS: u64 = 100;
+const SUBSCRIBE_RETRY_MAX_MS: u64 = 5_000;
+
+fn relay_signal_rule() -> zbus::Result<MatchRule<'static>> {
+    Ok(MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             // The sender cannot be pinned in the match rule: the well-known
             // name may be (re)acquired by another unique owner at any time, so
             // each message is checked against GetNameOwner below (review #6).
             .interface(FDO_IFACE)
-            .map(|b| b.build())
-        {
-            Ok(r) => r,
-            Err(e) => {
-                log::warn!("portal relay: cannot build match rule: {e}");
-                return;
-            }
-        };
-        let mut stream = match MessageStream::for_match_rule(rule, &conn, Some(64)).await {
-            Ok(s) => s,
-            Err(e) => {
-                log::warn!("portal relay: cannot subscribe to notification daemon signals: {e}");
-                return;
-            }
-        };
-        while let Some(msg) = stream.next().await {
-            if s.shutdown_flag.load(Ordering::SeqCst) {
-                break;
-            }
-            let Ok(msg) = msg else { continue };
+            .and_then(|b| Ok(b.build()))?)
+}
+
+async fn next_backoff(current_ms: u64) -> u64 {
+    tokio::time::sleep(std::time::Duration::from_millis(current_ms)).await;
+    (current_ms * 2).min(SUBSCRIBE_RETRY_MAX_MS)
+}
+
+async fn handle_relay_message(s: &Arc<Shared>, conn: &zbus::Connection, msg: zbus::Message) {
             let header = msg.header();
             let Some(sender) = header.sender().map(|s| s.to_string()) else {
-                continue;
+                return;
             };
             // Only trust signals whose sender is the *current* owner of
             // org.freedesktop.Notifications. Querying per signal (signals are
             // rare) also catches an owner change before any signal from the
             // new owner arrives, so a stale owner cannot forge one (#6).
-            match fdo_owner(&conn).await {
+            match fdo_owner(conn).await {
                 Some(current) if current == sender => {}
-                _ => continue,
+                _ => return,
             }
             let member = header.member().map(|m| m.to_string()).unwrap_or_default();
             let path = header.path().map(|p| p.to_string()).unwrap_or_default();
             if path != FDO_PATH {
-                continue;
+                return;
             }
             let body = msg.body();
             match member.as_str() {
                 "ActionInvoked" => {
                     let Ok((id, key)) = body.deserialize::<(u32, String)>() else {
-                        continue;
+                        return;
                     };
                     let hit = {
                         let mut r = s.relay.lock().unwrap();
@@ -637,22 +699,99 @@ pub(crate) fn spawn(shared: &Arc<Shared>) {
                 }
                 "ActivationToken" => {
                     let Ok((id, token)) = body.deserialize::<(u32, String)>() else {
-                        continue;
+                        return;
                     };
                     let mut r = s.relay.lock().unwrap();
                     r.on_token(id, token);
                 }
                 "NotificationClosed" => {
                     let Ok((id, _reason)) = body.deserialize::<(u32, u32)>() else {
-                        continue;
+                        return;
                     };
                     let mut r = s.relay.lock().unwrap();
-                    r.forget(id);
+                    r.on_closed(id);
                 }
                 _ => {}
             }
+}
+
+/// Establish the signal subscription and start the relay signal task.
+/// Returns true once the initial AddMatch succeeded, so setup can avoid
+/// announcing the portal service before the relay can observe closes/actions
+/// (review #16). On failure the caller skips portal name acquisition.
+pub(crate) async fn spawn(shared: &Arc<Shared>) -> bool {
+    let Some(conn) = shared.conn.get().cloned() else {
+        log::warn!("portal relay: no session bus connection; disabling portal relay");
+        return false;
+    };
+    let rule = match relay_signal_rule() {
+        Ok(r) => r,
+        Err(e) => {
+            log::warn!("portal relay: cannot build match rule: {e}");
+            return false;
+        }
+    };
+    let mut delay = SUBSCRIBE_RETRY_MIN_MS;
+    let mut stream = None;
+    for attempt in 1..=SUBSCRIBE_ATTEMPTS {
+        match MessageStream::for_match_rule(rule.clone(), &conn, Some(64)).await {
+            Ok(s) => {
+                stream = Some(s);
+                break;
+            }
+            Err(e) => {
+                log::warn!(
+                    "portal relay: cannot subscribe to notification daemon signals (attempt {attempt}/{SUBSCRIBE_ATTEMPTS}): {e}"
+                );
+                if attempt < SUBSCRIBE_ATTEMPTS {
+                    delay = next_backoff(delay).await;
+                }
+            }
+        }
+    }
+    let Some(mut stream) = stream else {
+        log::warn!("portal relay: signal subscription unavailable; not registering portal backend");
+        return false;
+    };
+    let s = shared.clone();
+    let handle = shared.rt.spawn(async move {
+        loop {
+            while let Some(msg) = stream.next().await {
+                if s.shutdown_flag.load(Ordering::SeqCst) {
+                    return;
+                }
+                match msg {
+                    Ok(msg) => handle_relay_message(&s, &conn, msg).await,
+                    Err(e) => {
+                        log::warn!("portal relay: signal stream error: {e}");
+                        break;
+                    }
+                }
+            }
+            if s.shutdown_flag.load(Ordering::SeqCst) {
+                return;
+            }
+            log::warn!("portal relay: signal stream ended; re-subscribing");
+            let mut delay = SUBSCRIBE_RETRY_MIN_MS;
+            loop {
+                if s.shutdown_flag.load(Ordering::SeqCst) {
+                    return;
+                }
+                match MessageStream::for_match_rule(rule.clone(), &conn, Some(64)).await {
+                    Ok(s2) => {
+                        stream = s2;
+                        break;
+                    }
+                    Err(e) => {
+                        log::warn!("portal relay: re-subscribe failed: {e}");
+                        delay = next_backoff(delay).await;
+                    }
+                }
+            }
         }
     });
+    shared.loop_tasks.lock().unwrap().push(handle);
+    true
 }
 
 /// Current unique owner of org.freedesktop.Notifications, if any.
@@ -672,5 +811,61 @@ async fn fdo_owner(conn: &zbus::Connection) -> Option<String> {
         None
     } else {
         Some(owner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // #18: relay reuses direct sound/persistent parsing: `silent` becomes
+    // `none` -> suppress-sound, and `persistent` sets timeout 0.
+    #[test]
+    fn relay_translate_reuses_direct_sound_and_persistent_hints() {
+        let mut props = HashMap::new();
+        props.insert("title".to_string(), OwnedValue::from(zbus::zvariant::Str::from("T")));
+        props.insert("sound".to_string(), OwnedValue::from(zbus::zvariant::Str::from("silent")));
+        props.insert(
+            "display-hint".to_string(),
+            OwnedValue::try_from(Value::from(vec!["persistent"])).unwrap(),
+        );
+        let call = translate("org.example.App", &props);
+        let hints = &call.hints;
+        assert!(matches!(
+            wire::unwrap(hints.get("suppress-sound").expect("suppress-sound hint")),
+            Value::Bool(true)
+        ));
+        assert_eq!(call.timeout, 0, "persistent portal notification must never expire");
+
+        let mut plain = HashMap::new();
+        plain.insert("title".to_string(), OwnedValue::from(zbus::zvariant::Str::from("T")));
+        let call = translate("org.example.App", &plain);
+        assert_eq!(call.timeout, -1);
+        assert!(!call.hints.contains_key("suppress-sound"));
+        assert!(!call.hints.contains_key("sound-file"));
+    }
+
+    // #42: a NotificationClosed for an id whose Notify reply is still in
+    // flight leaves a tombstone that is consumed once when the reply arrives.
+    #[test]
+    fn closed_before_reply_records_single_use_tombstone() {
+        let mut state = RelayState::default();
+        state.on_closed(77);
+        assert!(state.take_closed(77), "in-flight close must be remembered");
+        assert!(!state.take_closed(77), "tombstone must be consumed once");
+        assert!(!state.take_closed(78));
+
+        // A close for a known entry forgets it and leaves no tombstone.
+        state.entries.insert(
+            5,
+            RelayEntry {
+                app_id: "org.example.App".into(),
+                portal_id: "p5".into(),
+                ..RelayEntry::default()
+            },
+        );
+        state.on_closed(5);
+        assert!(!state.entries.contains_key(&5));
+        assert!(!state.take_closed(5));
     }
 }

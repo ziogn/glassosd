@@ -175,29 +175,105 @@ fn spawn_name_owner(shared: &Arc<Shared>) {
         }
     };
     shared.rt.spawn(async move {
-        let mut stream = match MessageStream::for_match_rule(rule, &conn, Some(64)).await {
-            Ok(s) => s,
-            Err(e) => {
-                log::warn!("could not subscribe to NameOwnerChanged: {e}");
-                return;
-            }
-        };
-        while let Some(msg) = stream.next().await {
+        let mut backoff = WATCH_RETRY_MIN;
+        loop {
             if s.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
                 break;
             }
-            let Ok(msg) = msg else { continue };
-            let body = msg.body();
-            let Ok((name, _old, new_owner)) = body.deserialize::<(String, String, String)>() else {
-                continue;
+            // #13: AddMatch can fail transiently (or the bus can restart).
+            // Retry with a finite exponential backoff instead of giving up.
+            let mut stream = match MessageStream::for_match_rule(rule.clone(), &conn, Some(64)).await {
+                Ok(stream) => stream,
+                Err(e) => {
+                    log::warn!(
+                        "could not subscribe to NameOwnerChanged: {e}; retrying in {:?}",
+                        backoff
+                    );
+                    s.watcher_lost(&format!("AddMatch failed: {e}"));
+                    tokio::time::sleep(backoff).await;
+                    backoff = next_backoff(backoff);
+                    continue;
+                }
             };
-            if !name.is_empty() && new_owner.is_empty() {
-                s.service_left_bus(&name);
+            backoff = WATCH_RETRY_MIN;
+            let lost = loop {
+                let Some(item) = stream.next().await else {
+                    break "stream ended".to_string();
+                };
+                if s.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                let msg = match item {
+                    Ok(msg) => msg,
+                    Err(e) => break format!("stream error: {e}"),
+                };
+                let body = msg.body();
+                let Ok((name, _old, new_owner)) = body.deserialize::<(String, String, String)>() else {
+                    continue;
+                };
+                if !name.is_empty() && new_owner.is_empty() {
+                    s.service_left_bus(&name);
+                }
+            };
+            if s.shutdown_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
             }
+            log::warn!("NameOwnerChanged watcher disconnected ({lost}); retrying in {:?}", backoff);
+            s.watcher_lost(&lost);
+            tokio::time::sleep(backoff).await;
+            backoff = next_backoff(backoff);
         }
     });
+}
+
+const WATCH_RETRY_MIN: Duration = Duration::from_millis(250);
+const WATCH_RETRY_MAX: Duration = Duration::from_secs(5);
+
+fn next_backoff(current: Duration) -> Duration {
+    (current * 2).min(WATCH_RETRY_MAX)
 }
 
 // Keep DynamicType import used if the tuple deserialization needs it.
 #[allow(dead_code)]
 fn _assert_dynamic<T: DynamicType>() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handle::tests::test_shared;
+    use crate::handle::DaemonHandle;
+
+    // #13: retry backoff is finite and capped.
+    #[test]
+    fn watcher_backoff_doubles_and_caps() {
+        let mut d = WATCH_RETRY_MIN;
+        for _ in 0..20 {
+            d = next_backoff(d);
+            assert!(d <= WATCH_RETRY_MAX);
+        }
+        assert_eq!(d, WATCH_RETRY_MAX);
+        assert_eq!(next_backoff(WATCH_RETRY_MAX), WATCH_RETRY_MAX);
+    }
+
+    // #13: losing the NameOwnerChanged watcher clears stale inhibitions so
+    // vanished clients cannot keep notifications suppressed forever.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn watcher_lost_clears_inhibitions() {
+        let shared = test_shared("issue13-watcher-lost");
+        shared.inhibit(
+            "org.example.Client".into(),
+            "org.example.App".into(),
+            "working".into(),
+        );
+        assert!(
+            shared.state.lock().unwrap().model.inhibited(),
+            "inhibit must mark the model inhibited"
+        );
+        assert!(shared.state.lock().unwrap().model.is_quiet());
+        shared.watcher_lost("stream ended");
+        let st = shared.state.lock().unwrap();
+        assert!(!st.model.inhibited(), "stale inhibition must be cleared");
+        assert!(st.inhibitions.is_empty());
+        assert!(!st.model.is_quiet());
+    }
+}

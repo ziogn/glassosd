@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use notihub_cli::client::{ControlClient, ZbusClient, BUS_NAME, INTERFACE, OBJECT_PATH};
@@ -16,6 +17,7 @@ use notihub_core::paths::XdgPaths;
 #[derive(Clone, Default)]
 struct State {
     calls: Arc<Mutex<Vec<String>>>,
+    delay_ms: Arc<AtomicU64>,
 }
 
 impl State {
@@ -24,6 +26,9 @@ impl State {
     }
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
+    }
+    fn set_delay_ms(&self, ms: u64) {
+        self.delay_ms.store(ms, Ordering::SeqCst);
     }
 }
 
@@ -34,8 +39,12 @@ struct MockControl {
 #[zbus::interface(name = "org.notihub.Control")]
 impl MockControl {
     #[zbus(name = "Version")]
-    fn version(&self) -> String {
+    async fn version(&self) -> String {
         self.state.record("Version");
+        let delay = self.state.delay_ms.load(Ordering::SeqCst);
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
         "1.0.0-test".to_string()
     }
 
@@ -287,6 +296,35 @@ fn ctl_version_and_dnd_use_real_zbus_client() {
     assert_eq!(String::from_utf8(out).unwrap(), "DND on\n");
 
     assert_eq!(state.calls(), vec!["Version", "ToggleDoNotDisturb"]);
+    drop(client);
+    let _ = shutdown.send(());
+    handle.join().unwrap();
+}
+
+#[test]
+fn zbus_client_times_out_and_reconnects_after_a_stalled_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bus = spawn_private_bus(tmp.path());
+    let state = State::default();
+    let (shutdown, handle) = spawn_mock_service(bus.address.clone(), state.clone());
+    state.set_delay_ms(2500);
+    let client = ZbusClient::at(bus.address.clone());
+    let started = std::time::Instant::now();
+    let err = client.version().unwrap_err();
+    let elapsed = started.elapsed();
+    match &err {
+        notihub_cli::client::ClientError::Failed(msg) => {
+            assert!(msg.contains("timed out"), "unexpected error: {msg}");
+        }
+        other => panic!("expected timeout error, got {other:?}"),
+    }
+    assert!(
+        elapsed >= Duration::from_millis(800) && elapsed < Duration::from_millis(2400),
+        "timeout did not bound the call: {elapsed:?}"
+    );
+    state.set_delay_ms(0);
+    assert_eq!(client.version().unwrap(), "1.0.0-test");
+    assert_eq!(state.calls(), vec!["Version", "Version"]);
     drop(client);
     let _ = shutdown.send(());
     handle.join().unwrap();

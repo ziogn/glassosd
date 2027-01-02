@@ -508,20 +508,45 @@ impl NotifyConfig {
 
     /// Same, with an explicit executable (used by tests).
     pub fn restart_daemon_with(&mut self, program: impl AsRef<OsStr>) -> bool {
-        match Command::new(program)
+        let mut child = match Command::new(program)
             .args(RESTART_ARGS)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
         {
-            Ok(_child) => {
-                self.error.clear();
-                true
-            }
+            Ok(child) => child,
             Err(_) => {
                 self.set_error("Could not restart notihub".to_string());
-                false
+                return false;
+            }
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if status.success() {
+                        self.error.clear();
+                        return true;
+                    }
+                    self.set_error(format!("Could not restart notihub ({status})"));
+                    return false;
+                }
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        self.set_error("Could not restart notihub (timed out)".to_string());
+                        return false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    self.set_error("Could not restart notihub".to_string());
+                    return false;
+                }
             }
         }
     }
@@ -571,5 +596,28 @@ mod tests {
         assert_eq!(specs().len(), 24);
         assert!(spec_for("DoNotDisturb").is_none());
         assert_eq!(spec_for("NotifyWidth").unwrap().default.as_int(), 380);
+    }
+
+    #[test]
+    fn restart_daemon_reports_process_exit_status() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let write_script = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+
+        let failing = write_script("restart-fail", "exit 1");
+        let mut view = NotifyConfig::with_paths(dir.path().join("user.rc"), dir.path().join("system.rc"));
+        assert!(!view.restart_daemon_with(&failing));
+        assert!(view.error().contains("Could not restart notihub"), "error was {:?}", view.error());
+
+        let succeeding = write_script("restart-ok", "exit 0");
+        let mut view = NotifyConfig::with_paths(dir.path().join("user.rc"), dir.path().join("system.rc"));
+        assert!(view.restart_daemon_with(&succeeding));
+        assert_eq!(view.error(), "");
     }
 }

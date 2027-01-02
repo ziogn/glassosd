@@ -343,6 +343,22 @@ impl NotificationModel {
                 None => self.close_hide_without_clock(id),
             }
         }
+        // Rows that were already fading out before the lock/privacy change must
+        // not keep their payload either (#6).
+        let closing_hide: Vec<usize> = self
+            .displayed
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| {
+                n.closing
+                    && self.screen_locked
+                    && self.effective_lock_privacy(n) == LockPrivacy::Hide
+            })
+            .map(|(row, _)| row)
+            .collect();
+        for row in closing_hide {
+            self.clear_row_content(row);
+        }
     }
 
     /// Close a displayed Hide row when no model clock is available: emit the
@@ -355,7 +371,22 @@ impl NotificationModel {
         self.events.push(ModelEvent::Closed { id, reason: CloseReason::Expired });
         self.displayed[row].closing = true;
         self.closing_deadlines[row] = None;
+        if self.screen_locked
+            && self.effective_lock_privacy(&self.displayed[row]) == LockPrivacy::Hide
+        {
+            self.clear_row_content(row);
+        }
         self.events.push(ModelEvent::DataChanged { id: Some(id) });
+    }
+
+    /// Drop the payload of a Hide row that is fading out while locked, so the
+    /// snapshot's raw fields and image never leak it (#6).
+    fn clear_row_content(&mut self, row: usize) {
+        if let Some(n) = self.displayed.get_mut(row) {
+            n.summary.clear();
+            n.body.clear();
+            n.image = Default::default();
+        }
     }
 
     pub fn set_inhibited(&mut self, on: bool, now_ms: i64) {
@@ -558,6 +589,9 @@ impl NotificationModel {
             if updated.app_icon.is_empty() && !updated.image.is_valid() {
                 updated.app_icon = self.displayed[row].app_icon.clone();
             }
+            if !updated.image.is_valid() && self.displayed[row].image.is_valid() {
+                updated.image = self.displayed[row].image.clone();
+            }
             self.displayed[row] = updated;
             self.events.push(ModelEvent::DataChanged { id: Some(n.id) });
             return true;
@@ -568,6 +602,9 @@ impl NotificationModel {
                 updated.group_count = self.waiting[row].group_count;
                 if updated.app_icon.is_empty() && !updated.image.is_valid() {
                     updated.app_icon = self.waiting[row].app_icon.clone();
+                }
+                if !updated.image.is_valid() && self.waiting[row].image.is_valid() {
+                    updated.image = self.waiting[row].image.clone();
                 }
                 self.waiting[row] = updated;
                 self.events.push(ModelEvent::DataChanged { id: None });
@@ -584,7 +621,8 @@ impl NotificationModel {
         for row in 0..self.displayed.len() {
             let matches = !self.displayed[row].stack_tag.is_empty()
                 && self.displayed[row].stack_tag == n.stack_tag
-                && self.displayed[row].app_name == n.app_name;
+                && self.displayed[row].app_name == n.app_name
+                && !self.displayed[row].closing;
             if !matches {
                 continue;
             }
@@ -600,6 +638,9 @@ impl NotificationModel {
             if updated.app_icon.is_empty() && !updated.image.is_valid() {
                 updated.app_icon = old.app_icon.clone();
             }
+            if !updated.image.is_valid() && old.image.is_valid() {
+                updated.image = old.image.clone();
+            }
             if self.hovered.remove(&old.id) {
                 self.hovered.insert(updated.id);
             }
@@ -612,17 +653,22 @@ impl NotificationModel {
         for row in 0..self.waiting.len() {
             let matches = !self.waiting[row].stack_tag.is_empty()
                 && self.waiting[row].stack_tag == n.stack_tag
-                && self.waiting[row].app_name == n.app_name;
+                && self.waiting[row].app_name == n.app_name
+                && !self.waiting[row].closing;
             if !matches {
                 continue;
             }
             let old_id = self.waiting[row].id;
             let old_group = self.waiting[row].group_count;
             let old_icon = self.waiting[row].app_icon.clone();
+            let old_image = self.waiting[row].image.clone();
             let mut updated = n.clone();
             updated.group_count = old_group;
             if updated.app_icon.is_empty() && !updated.image.is_valid() {
                 updated.app_icon = old_icon;
+            }
+            if !updated.image.is_valid() && old_image.is_valid() {
+                updated.image = old_image;
             }
             self.waiting[row] = updated;
             self.events.push(ModelEvent::Closed { id: old_id, reason: CloseReason::Expired });
@@ -712,6 +758,11 @@ impl NotificationModel {
             }
             self.displayed[row].closing = true;
             self.closing_deadlines[row] = Some(now_ms.saturating_add(self.settings.exit_ms));
+            if self.screen_locked
+                && self.effective_lock_privacy(&self.displayed[row]) == LockPrivacy::Hide
+            {
+                self.clear_row_content(row);
+            }
             self.events.push(ModelEvent::DataChanged { id: Some(id) });
             self.sync_state_events();
             return true;
@@ -730,21 +781,37 @@ impl NotificationModel {
     }
 
     pub fn dismiss_all(&mut self, now_ms: i64) -> usize {
-        let mut ids: Vec<u32> = self.displayed.iter().map(|n| n.id).collect();
-        ids.extend(self.waiting.iter().map(|n| n.id));
-        for id in &ids {
-            self.close_id(*id, CloseReason::Dismissed, now_ms);
+        let ids: Vec<u32> = self
+            .displayed
+            .iter()
+            .filter(|n| !n.closing)
+            .map(|n| n.id)
+            .chain(self.waiting.iter().filter(|n| !n.closing).map(|n| n.id))
+            .collect();
+        let mut closed = 0;
+        for id in ids {
+            if self.close_id(id, CloseReason::Dismissed, now_ms) {
+                closed += 1;
+            }
         }
-        ids.len()
+        closed
     }
 
     pub fn hide_for_centre(&mut self, now_ms: i64) -> usize {
-        let mut ids: Vec<u32> = self.displayed.iter().map(|n| n.id).collect();
-        ids.extend(self.waiting.iter().map(|n| n.id));
-        for id in &ids {
-            self.close_id(*id, CloseReason::Expired, now_ms);
+        let ids: Vec<u32> = self
+            .displayed
+            .iter()
+            .filter(|n| !n.closing)
+            .map(|n| n.id)
+            .chain(self.waiting.iter().filter(|n| !n.closing).map(|n| n.id))
+            .collect();
+        let mut closed = 0;
+        for id in ids {
+            if self.close_id(id, CloseReason::Expired, now_ms) {
+                closed += 1;
+            }
         }
-        ids.len()
+        closed
     }
 
     pub fn snooze(&mut self, id: u32, now_ms: i64) -> bool {
@@ -755,6 +822,28 @@ impl NotificationModel {
         self.events.push(ModelEvent::SnoozeRequested { notification });
         self.close_id(id, CloseReason::Dismissed, now_ms);
         true
+    }
+
+    /// Restore a notification whose snooze could not be persisted. A row
+    /// with the same id that is still fading out is revived in place,
+    /// otherwise the notification is queued again. Unlike [`insert`], this
+    /// never emits `SoundWanted` or `Closed`: the card was already shown and
+    /// its original `Closed` is suppressed by the daemon, so only a
+    /// `DataChanged` refresh is emitted.
+    pub fn restore_snoozed(&mut self, mut n: Notification, now_ms: i64) {
+        n.closing = false;
+        if let Some(row) = self.displayed.iter().position(|row| row.id == n.id) {
+            n.displayed_at = Some(now_ms);
+            self.displayed[row] = n.clone();
+            self.closing_deadlines[row] = None;
+            self.hovered.remove(&n.id);
+        } else if let Some(row) = self.waiting.iter().position(|row| row.id == n.id) {
+            self.waiting[row] = n.clone();
+        } else {
+            self.waiting.push_back(n.clone());
+        }
+        self.update(now_ms);
+        self.events.push(ModelEvent::DataChanged { id: Some(n.id) });
     }
 
     pub fn send_reply(&mut self, id: u32, text: &str, now_ms: i64) {
@@ -903,15 +992,24 @@ impl NotificationModel {
 
     /// Summary role; withheld on the lock screen when privacy demands it.
     pub fn visible_summary(&self, n: &Notification) -> String {
-        if self.screen_locked && self.effective_lock_privacy(n) == LockPrivacy::HideContent {
-            return "Notification hidden".to_string();
+        if self.screen_locked {
+            match self.effective_lock_privacy(n) {
+                LockPrivacy::HideContent => return "Notification hidden".to_string(),
+                LockPrivacy::Hide => return String::new(),
+                _ => {}
+            }
         }
         n.summary.clone()
     }
 
     /// Body role; withheld on the lock screen when privacy demands it.
     pub fn visible_body(&self, n: &Notification) -> String {
-        if self.screen_locked && self.effective_lock_privacy(n) == LockPrivacy::HideContent {
+        if self.screen_locked
+            && matches!(
+                self.effective_lock_privacy(n),
+                LockPrivacy::Hide | LockPrivacy::HideContent
+            )
+        {
             return String::new();
         }
         n.body.clone()

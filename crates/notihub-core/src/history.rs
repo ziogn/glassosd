@@ -27,6 +27,8 @@ pub const DEFAULT_AUTO_COLLAPSE_OVER: i32 = 3;
 pub const DEFAULT_NEWEST_FIRST: bool = true;
 /// Debounce interval for writing history back to disk.
 pub const SAVE_DEBOUNCE_MS: u64 = 1500;
+/// Delay before retrying a failed history write (#30).
+pub const SAVE_RETRY_MS: u64 = 5_000;
 /// Debounce interval for applying a search term.
 pub const SEARCH_DEBOUNCE_MS: u64 = 150;
 /// Top bit reserved for notification ids minted by the portal backend.
@@ -540,6 +542,24 @@ pub struct TickOutcome {
     pub save_failed: bool,
 }
 
+/// A serialized history snapshot ready to be written outside the state lock
+/// (#5/#17). Call [`HistorySaveJob::write`] and report the result through
+/// [`HistoryModel::finish_save`].
+#[derive(Debug, Clone)]
+pub struct HistorySaveJob {
+    pub path: PathBuf,
+    pub json: String,
+    generation: u64,
+}
+
+impl HistorySaveJob {
+    /// Atomically replace `path` with this snapshot. Blocking IO; safe to call
+    /// while not holding the daemon state lock.
+    pub fn write(&self) -> io::Result<()> {
+        write_atomic(&self.path, self.json.as_bytes())
+    }
+}
+
 // ---------------------------------------------------------------------------
 // HistoryModel
 // ---------------------------------------------------------------------------
@@ -573,6 +593,7 @@ pub struct HistoryModel {
     auto_collapse_over: i32,
     save_timer_ms: Option<u64>,
     search_timer_ms: Option<u64>,
+    save_generation: u64,
 }
 
 impl HistoryModel {
@@ -620,6 +641,7 @@ impl HistoryModel {
             auto_collapse_over: DEFAULT_AUTO_COLLAPSE_OVER,
             save_timer_ms: None,
             search_timer_ms: None,
+            save_generation: 0,
         }
     }
 
@@ -680,23 +702,33 @@ impl HistoryModel {
     }
 
     /// Write the current backlog to `path` atomically (compact JSON array).
-    /// Clears a pending debounced save. Logs a warning on failure.
+    /// Clears a pending debounced save only when the write succeeds; a failure
+    /// is logged and arms a retry after [`SAVE_RETRY_MS`] (#30).
     pub fn save(&mut self) -> io::Result<()> {
         self.save_inner()
     }
 
     fn save_inner(&mut self) -> io::Result<()> {
-        self.save_timer_ms = None;
         let arr: Vec<Value> = self.all.iter().map(|n| n.to_json_value()).collect();
         let result = write_json_array(&self.path, &arr);
-        if let Err(e) = &result {
-            log::warn!("notihub: could not save {}: {}", self.path.display(), e);
+        match &result {
+            Ok(()) => self.save_timer_ms = None,
+            Err(e) => {
+                log::warn!("notihub: could not save {}: {}", self.path.display(), e);
+                self.save_timer_ms = Some(SAVE_RETRY_MS);
+            }
         }
         result
     }
 
     fn schedule_save(&mut self) {
         self.save_timer_ms = Some(SAVE_DEBOUNCE_MS);
+        self.save_generation = self.save_generation.wrapping_add(1);
+    }
+
+    fn serialize_backlog(&self) -> io::Result<String> {
+        let arr: Vec<Value> = self.all.iter().map(|n| n.to_json_value()).collect();
+        serde_json::to_string(&Value::Array(arr)).map_err(io::Error::other)
     }
 
     /// Advance the model's clocks by `elapsed_ms`. Fires the search debounce
@@ -704,16 +736,7 @@ impl HistoryModel {
     /// replacement for the QTimers.
     pub fn tick(&mut self, elapsed_ms: u64) -> TickOutcome {
         let mut out = TickOutcome::default();
-        if let Some(rem) = self.search_timer_ms {
-            if elapsed_ms >= rem {
-                self.search_timer_ms = None;
-                self.applied_search = self.search.clone();
-                self.rebuild();
-                out.search_applied = true;
-            } else {
-                self.search_timer_ms = Some(rem - elapsed_ms);
-            }
-        }
+        self.tick_search(elapsed_ms, &mut out);
         if let Some(rem) = self.save_timer_ms {
             if elapsed_ms >= rem {
                 match self.save_inner() {
@@ -725,6 +748,98 @@ impl HistoryModel {
             }
         }
         out
+    }
+
+    fn tick_search(&mut self, elapsed_ms: u64, out: &mut TickOutcome) {
+        if let Some(rem) = self.search_timer_ms {
+            if elapsed_ms >= rem {
+                self.search_timer_ms = None;
+                self.applied_search = self.search.clone();
+                self.rebuild();
+                out.search_applied = true;
+            } else {
+                self.search_timer_ms = Some(rem - elapsed_ms);
+            }
+        }
+    }
+
+    /// Advance the search clock like [`HistoryModel::tick`] but never perform
+    /// file IO. When the save debounce is due the timer is left at `Some(0)`
+    /// so the caller can take a [`HistorySaveJob`] and write outside the lock.
+    pub fn tick_without_save(&mut self, elapsed_ms: u64) -> TickOutcome {
+        let mut out = TickOutcome::default();
+        self.tick_search(elapsed_ms, &mut out);
+        if let Some(rem) = self.save_timer_ms {
+            if rem == 0 {
+                // Already due and waiting for the caller to take the job.
+            } else if elapsed_ms >= rem {
+                self.save_timer_ms = Some(0);
+            } else {
+                self.save_timer_ms = Some(rem - elapsed_ms);
+            }
+        }
+        out
+    }
+
+    /// Take the pending history snapshot regardless of whether its debounce is
+    /// due yet (used for explicit flushes/shutdown). Clears the timer; the
+    /// caller writes the job off-lock and reports back via `finish_save`.
+    pub fn take_save_job(&mut self) -> Option<HistorySaveJob> {
+        self.save_timer_ms?;
+        self.save_timer_ms = None;
+        match self.serialize_backlog() {
+            Ok(json) => Some(HistorySaveJob {
+                path: self.path.clone(),
+                json,
+                generation: self.save_generation,
+            }),
+            Err(e) => {
+                log::warn!("notihub: could not save {}: {}", self.path.display(), e);
+                self.save_timer_ms = Some(SAVE_RETRY_MS);
+                None
+            }
+        }
+    }
+
+    /// Take a save job once the debounce marked it due via
+    /// [`HistoryModel::tick_without_save`].
+    pub fn take_pending_save(&mut self) -> Option<HistorySaveJob> {
+        if self.save_timer_ms != Some(0) {
+            return None;
+        }
+        self.take_save_job()
+    }
+
+    /// Report the result of writing a job obtained from `take_save_job` or
+    /// `take_pending_save`. Success clears the timer only if no newer change
+    /// was scheduled meanwhile; failure keeps a retry pending (bounded below
+    /// by [`SAVE_RETRY_MS`]) and returns the error (#30).
+    pub fn finish_save(&mut self, job: HistorySaveJob, result: io::Result<()>) -> io::Result<()> {
+        match result {
+            Ok(()) => {
+                if self.save_generation == job.generation {
+                    self.save_timer_ms = None;
+                }
+                Ok(())
+            }
+            Err(e) => {
+                log::warn!("notihub: could not save {}: {}", job.path.display(), e);
+                self.save_timer_ms = Some(
+                    self.save_timer_ms
+                        .map_or(SAVE_RETRY_MS, |t| t.min(SAVE_RETRY_MS)),
+                );
+                Err(e)
+            }
+        }
+    }
+
+    /// Synchronously flush any pending history snapshot (shutdown path).
+    pub fn flush_pending(&mut self) -> io::Result<()> {
+        let Some(job) = self.take_save_job() else {
+            return Ok(());
+        };
+        let result = job.write();
+        self.finish_save(job, result)
     }
 
     /// Whether a debounced save is waiting for `tick`.
@@ -834,6 +949,14 @@ impl HistoryModel {
 
     pub fn panel_open(&self) -> bool {
         self.panel_open
+    }
+
+    /// Clear the unread counter without changing the panel or any other view
+    /// state (#47). Used by the daemon when a notification is marked read from
+    /// outside the notification centre; unread is memory-only, so no save is
+    /// scheduled.
+    pub fn mark_read(&mut self) {
+        self.unread = 0;
     }
 
     /// Open/close the notification centre. Opening clears unread; closing

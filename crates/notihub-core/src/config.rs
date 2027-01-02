@@ -27,6 +27,8 @@ pub enum ConfigError {
     ReadOnly(PathBuf),
     /// No user configuration path was configured, so nothing can be written.
     NoUserPath,
+    /// A section name is empty or contains unsafe characters.
+    InvalidName(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -37,6 +39,7 @@ impl fmt::Display for ConfigError {
             }
             ConfigError::ReadOnly(path) => write!(f, "{} is read-only", path.display()),
             ConfigError::NoUserPath => write!(f, "no user configuration path"),
+            ConfigError::InvalidName(msg) => write!(f, "invalid section name: {msg}"),
         }
     }
 }
@@ -280,6 +283,23 @@ fn section_name(trimmed: &str) -> Option<&str> {
     }
 }
 
+/// Validate a section-style name (rule set, focus mode, ...) before it is
+/// rendered into an INI header. Rejects empty names, control characters
+/// (including newlines) and square brackets, which would allow header
+/// injection.
+pub fn validate_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("name must not be empty".to_string());
+    }
+    if name.chars().any(char::is_control) {
+        return Err("name must not contain control characters".to_string());
+    }
+    if name.contains('[') || name.contains(']') {
+        return Err("name must not contain '[' or ']'".to_string());
+    }
+    Ok(())
+}
+
 /// Split a `key=value` line. Comments and section headers return `None`.
 fn key_value(line: &str) -> Option<(&str, &str)> {
     let trimmed = line.trim();
@@ -416,6 +436,9 @@ impl IniDoc {
     }
 
     fn set(&mut self, section: &str, key: &str, value: &str) {
+        if validate_name(section).is_err() {
+            return;
+        }
         let mut current: Option<String> = None;
         let mut existing: Vec<usize> = Vec::new();
         for (i, line) in self.lines.iter().enumerate() {
@@ -461,6 +484,9 @@ impl IniDoc {
     }
 
     fn delete(&mut self, section: &str, key: &str) {
+        if validate_name(section).is_err() {
+            return;
+        }
         let mut current: Option<String> = None;
         let mut remove: Vec<usize> = Vec::new();
         for (i, line) in self.lines.iter().enumerate() {
@@ -489,6 +515,9 @@ impl IniDoc {
     }
 
     fn delete_group(&mut self, section: &str) {
+        if validate_name(section).is_err() {
+            return;
+        }
         while let Some((start, end)) = self.section_range(section) {
             self.lines.drain(start..end);
         }
@@ -788,7 +817,7 @@ impl Config {
         if !self.is_writable() {
             return Err(ConfigError::ReadOnly(path));
         }
-        Ok(ConfigEditor { config: self })
+        Ok(ConfigEditor { config: self, pending_error: None })
     }
 
     /// Write one key into the user file, leaving everything else alone.
@@ -814,6 +843,7 @@ impl Config {
 /// A read-modify-write transaction against the user configuration file.
 pub struct ConfigEditor<'a> {
     config: &'a mut Config,
+    pending_error: Option<ConfigError>,
 }
 
 impl<'a> ConfigEditor<'a> {
@@ -844,20 +874,35 @@ impl<'a> ConfigEditor<'a> {
     }
 
     pub fn set(&mut self, section: &str, key: &str, value: &str) {
+        if let Err(msg) = validate_name(section) {
+            self.pending_error.get_or_insert(ConfigError::InvalidName(msg));
+            return;
+        }
         self.config.user.set(section, key, value);
     }
 
     pub fn delete(&mut self, section: &str, key: &str) {
+        if let Err(msg) = validate_name(section) {
+            self.pending_error.get_or_insert(ConfigError::InvalidName(msg));
+            return;
+        }
         self.config.user.delete(section, key);
     }
 
     pub fn delete_group(&mut self, section: &str) {
+        if let Err(msg) = validate_name(section) {
+            self.pending_error.get_or_insert(ConfigError::InvalidName(msg));
+            return;
+        }
         self.config.user.delete_group(section);
     }
 
     /// Persist the user file atomically and reload the in-memory view.
     pub fn commit(self) -> Result<(), ConfigError> {
         let config = self.config;
+        if let Some(err) = self.pending_error {
+            return Err(err);
+        }
         let path = config.user_path.clone().ok_or(ConfigError::NoUserPath)?;
         if let Some(err) = &config.user_load_error {
             return Err(ConfigError::Io {
@@ -950,5 +995,31 @@ mod tests {
             assert!(!encoded.contains('\n'), "encoded contains newline: {encoded:?}");
             assert_eq!(decode_value(&encoded), value, "encoded={encoded:?}");
         }
+    }
+
+    #[test]
+    fn rejects_unsafe_section_names() {
+        assert!(validate_name("Slack").is_ok());
+        assert!(validate_name("Focus work").is_ok());
+        for bad in ["", "   ", "bad\nname", "bad\tname", "bad\rname", "[evil]", "a]b", "a[b"] {
+            assert!(validate_name(bad).is_err(), "{bad:?} should be rejected");
+        }
+        let mut doc = IniDoc::from_text("[Notifications]\nLimit=3\n");
+        doc.set("Bad\nName", "Limit", "9");
+        let text = doc.render();
+        assert!(text.contains("[Notifications]"));
+        assert!(!text.contains("Bad"));
+        assert_eq!(doc.get("Bad\nName", "Limit"), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("notihubrc");
+        let old = "[Notifications]\nLimit=3\n";
+        std::fs::write(&user, old).unwrap();
+        let mut config = Config::with_paths(user.clone(), dir.path().join("system"));
+        let mut editor = config.edit().unwrap();
+        editor.set("Bad\nName", "Limit", "9");
+        let err = editor.commit().unwrap_err();
+        assert!(matches!(err, ConfigError::InvalidName(_)), "unexpected error: {err}");
+        assert_eq!(std::fs::read_to_string(&user).unwrap(), old);
     }
 }

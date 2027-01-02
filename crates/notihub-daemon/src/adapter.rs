@@ -30,6 +30,7 @@ use notihub_ui::model::{
     UiConfigState, UiHistory, UiHistoryRow, UiJob, UiNotification, UiOsd, UiSnoozed, UISnapshot,
     LegacyHint,
 };
+use notihub_ui::backend::AppEntryInfo;
 use notihub_ui::Backend;
 
 use crate::handle::DaemonHandle;
@@ -249,8 +250,60 @@ impl Backend for Adapter {
         let _ = self.tx.send(cmd);
     }
 
+    fn shutdown_requested(&self) -> bool {
+        self.handle.is_shutdown_requested()
+    }
+
     fn extras(&self) -> ControlExtras {
         self.extras.lock().unwrap().clone()
+    }
+
+    /// #19: inject the real desktop application catalog instead of relying on
+    /// the UI trait's default implementation.
+    fn apps(&self) -> Vec<AppEntryInfo> {
+        let mut catalog = notihub_core::apps::AppCatalog::new();
+        catalog.reload_desktop_standard();
+        catalog
+            .applications()
+            .iter()
+            .map(|entry| app_entry_info(entry, "app"))
+            .collect()
+    }
+
+    /// #19: inject the running user systemd services so the application
+    /// management page can list and jump to them.
+    fn services(&self) -> Vec<AppEntryInfo> {
+        let mut catalog = notihub_core::apps::AppCatalog::new();
+        catalog.reload_desktop_standard();
+        // #19/#36: query the user manager with the same bounded system call
+        // used for other external probes so a wedged systemctl cannot block
+        // the caller indefinitely.
+        let output = run_system_call("services", || {
+            std::process::Command::new("systemctl")
+                .args(["--user", "list-units", "--type=service", "--state=running", "--no-legend", "--plain"])
+                .output()
+        });
+        if let Some(Ok(output)) = output {
+            if output.status.success() {
+                catalog.set_systemd_output(&String::from_utf8_lossy(&output.stdout));
+            }
+        }
+        catalog
+            .services()
+            .iter()
+            .map(|entry| app_entry_info(entry, "service"))
+            .collect()
+    }
+}
+
+fn app_entry_info(entry: &notihub_core::apps::AppEntry, kind: &str) -> AppEntryInfo {
+    AppEntryInfo {
+        kind: kind.to_string(),
+        name: entry.name.clone(),
+        id: entry.id.clone(),
+        detail: entry.detail.clone(),
+        icon: entry.icon.clone(),
+        icon_source: entry.icon_source.clone().unwrap_or_default(),
     }
 }
 
@@ -680,16 +733,32 @@ impl Worker {
             Command::DismissLegacyHint(id) => { self.handle.dismiss_legacy_hint(&id); }
             Command::ClearOsd => self.handle.clear_osd(),
             Command::SetVolume(value) => {
-                self.monitor.set_level(SysLevelKind::Volume, value.clamp(0, 100));
+                let monitor = self.monitor.clone();
+                let value = value.clamp(0, 100);
+                run_system_call("volume", move || {
+                    monitor.set_level(SysLevelKind::Volume, value);
+                });
             }
             Command::SetMic(value) => {
-                self.monitor.set_level(SysLevelKind::Microphone, value.clamp(0, 100));
+                let monitor = self.monitor.clone();
+                let value = value.clamp(0, 100);
+                run_system_call("microphone", move || {
+                    monitor.set_level(SysLevelKind::Microphone, value);
+                });
             }
             Command::SetBrightness(value) => {
-                self.monitor.set_level(SysLevelKind::Brightness, value.clamp(0, 100));
+                let monitor = self.monitor.clone();
+                let value = value.clamp(0, 100);
+                run_system_call("brightness", move || {
+                    monitor.set_level(SysLevelKind::Brightness, value);
+                });
             }
             Command::SetBacklight(value) => {
-                self.monitor.set_level(SysLevelKind::Backlight, value.clamp(0, 100));
+                let monitor = self.monitor.clone();
+                let value = value.clamp(0, 100);
+                run_system_call("backlight", move || {
+                    monitor.set_level(SysLevelKind::Backlight, value);
+                });
             }
             Command::SetMuted { kind, muted } => {
                 let kind = match kind {
@@ -698,7 +767,10 @@ impl Worker {
                     LevelKind::Brightness | LevelKind::Backlight => None,
                 };
                 if let Some(kind) = kind {
-                    self.monitor.set_muted(kind, muted);
+                    let monitor = self.monitor.clone();
+                    run_system_call("mute", move || {
+                        monitor.set_muted(kind, muted);
+                    });
                 }
             }
             Command::Media(action) => {
@@ -708,7 +780,10 @@ impl Worker {
                     MediaAction::Previous => SysMediaAction::Previous,
                     MediaAction::Stop => SysMediaAction::Stop,
                 };
-                self.monitor.media(action);
+                let monitor = self.monitor.clone();
+                run_system_call("media", move || {
+                    monitor.media(action);
+                });
             }
             Command::ActivateButton(id) => self.activate_button(&id),
             Command::ControlCall { method, args } => {
@@ -733,6 +808,12 @@ impl Worker {
             }
             Command::SetFont { region, role, field, value } => {
                 let mut fonts = FontConfig::new(paths::user_fonts_file());
+                // #8: a corrupt/unreadable or read-only fonts.json must not
+                // be overwritten and its load error must not be cleared.
+                if !fonts.is_loaded() || !fonts.can_write() {
+                    self.font_error(&fonts);
+                    return;
+                }
                 let ok = match field.as_str() {
                     "shared" => {
                         let shared = matches!(
@@ -783,6 +864,10 @@ impl Worker {
             }
             Command::AddFontFallback { region, role, family } => {
                 let mut fonts = FontConfig::new(paths::user_fonts_file());
+                if !fonts.is_loaded() || !fonts.can_write() {
+                    self.font_error(&fonts);
+                    return;
+                }
                 if fonts.add_fallback_font(&region, &role, &family) {
                     self.set_error(None);
                 } else {
@@ -791,6 +876,10 @@ impl Worker {
             }
             Command::RemoveFontFallback { region, role, index } => {
                 let mut fonts = FontConfig::new(paths::user_fonts_file());
+                if !fonts.is_loaded() || !fonts.can_write() {
+                    self.font_error(&fonts);
+                    return;
+                }
                 if fonts.remove_fallback_font(&region, &role, index) {
                     self.set_error(None);
                 } else {
@@ -799,6 +888,10 @@ impl Worker {
             }
             Command::MoveFontFallback { region, role, from, to } => {
                 let mut fonts = FontConfig::new(paths::user_fonts_file());
+                if !fonts.is_loaded() || !fonts.can_write() {
+                    self.font_error(&fonts);
+                    return;
+                }
                 if fonts.move_fallback_font(&region, &role, from, to) {
                     self.set_error(None);
                 } else {
@@ -888,6 +981,39 @@ fn run_timeout(program: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Upper bound for a single blocking system probe/command issued by the
+/// adapter worker. The underlying wpctl/brightnessctl/playerctl calls can
+/// hang on a wedged compositor or D-Bus service; never let that stall the
+/// command queue indefinitely (#36).
+const SYSTEM_CALL_TIMEOUT: Duration = Duration::from_secs(1);
+
+fn run_system_call<T: Send + 'static>(
+    label: &'static str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let spawned = thread::Builder::new()
+        .name(format!("notihub-sys-{label}"))
+        .spawn(move || {
+            let _ = tx.send(f());
+        });
+    if let Err(err) = spawned {
+        log::warn!("system call {label}: could not spawn worker: {err}");
+        return None;
+    }
+    match rx.recv_timeout(SYSTEM_CALL_TIMEOUT) {
+        Ok(value) => Some(value),
+        Err(RecvTimeoutError::Timeout) => {
+            log::warn!("system call {label}: timed out after {:?}", SYSTEM_CALL_TIMEOUT);
+            None
+        }
+        Err(RecvTimeoutError::Disconnected) => {
+            log::warn!("system call {label}: worker exited without result");
+            None
+        }
+    }
+}
+
 fn run_sh(command: &str) {
     if let Err(err) = std::process::Command::new("/bin/sh")
         .arg("-c")
@@ -961,6 +1087,7 @@ fn set_power_profile(profile: &str) {
 /// Full `notihub` process: daemon + optional iced interface + integrations.
 /// Returns the process exit code.
 pub fn run_notihub(ui_allowed: bool) -> i32 {
+    crate::daemon::install_signal_handlers();
     let mut daemon = match crate::Daemon::start(DaemonConfig::default()) {
         Ok(daemon) => daemon,
         Err(err) => {
@@ -969,6 +1096,7 @@ pub fn run_notihub(ui_allowed: bool) -> i32 {
         }
     };
     let handle = daemon.handle();
+    let shutdown_handle = handle.clone();
     let (adapter, _services) = match Adapter::start(handle) {
         Ok(pair) => pair,
         Err(err) => {
@@ -980,6 +1108,19 @@ pub fn run_notihub(ui_allowed: bool) -> i32 {
     let has_display = std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var_os("WAYLAND_SOCKET").is_some();
     if ui_allowed && has_display {
+        // SIGTERM/SIGINT only set an atomic in the handler. This watcher turns
+        // it into daemon shutdown; the UI event loop polls the same flag and
+        // exits, so the main thread reaches daemon.shutdown() and flushes
+        // debounced history before the process terminates (#17 follow-up).
+        let watcher_handle = shutdown_handle.clone();
+        let _ = thread::Builder::new()
+            .name("notihub-shutdown".into())
+            .spawn(move || {
+                while !crate::daemon::stop_requested() && !watcher_handle.is_shutdown_requested() {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                watcher_handle.shutdown();
+            });
         let result = notihub_ui::run(adapter.clone());
         if let Err(err) = result {
             log::error!("ui: {err}");
@@ -989,11 +1130,202 @@ pub fn run_notihub(ui_allowed: bool) -> i32 {
         if ui_allowed {
             log::info!("notihub: no Wayland display; running headless");
         }
-        loop {
-            thread::park();
+        while !crate::daemon::stop_requested() && !shutdown_handle.is_shutdown_requested() {
+            thread::sleep(Duration::from_millis(25));
         }
     }
     drop(adapter);
     daemon.shutdown();
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handle::tests::test_shared;
+    use std::ffi::OsString;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct EnvGuard {
+        saved: Vec<(&'static str, Option<OsString>)>,
+    }
+
+    impl EnvGuard {
+        fn set(pairs: &[(&'static str, OsString)]) -> Self {
+            let mut saved = Vec::new();
+            for (key, value) in pairs {
+                saved.push((*key, std::env::var_os(key)));
+                std::env::set_var(key, value);
+            }
+            Self { saved }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (key, old) in self.saved.drain(..) {
+                match old {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    fn make_worker(tag: &str) -> Worker {
+        let shared = test_shared(tag);
+        let handle = DaemonHandle::new(shared);
+        let cache = Arc::new(Mutex::new(SnapshotCache::new(&handle)));
+        let initial = cache.lock().unwrap().snapshot.clone();
+        let monitor = SystemMonitor::start();
+        let extras = Arc::new(Mutex::new(initial_extras(&monitor)));
+        Worker {
+            handle,
+            monitor,
+            cache,
+            extras,
+            tray: None,
+            buttons: Vec::new(),
+            button_state: ButtonRuntime::default(),
+            config_error: None,
+            last_hovered: None,
+            prev_power: String::new(),
+            dirty: false,
+            last_revision: 0,
+            next_poll_at: None,
+            last_snapshot: initial,
+        }
+    }
+
+    fn make_adapter(tag: &str) -> Adapter {
+        let shared = test_shared(tag);
+        let handle = DaemonHandle::new(shared);
+        let cache = Arc::new(Mutex::new(SnapshotCache::new(&handle)));
+        let monitor = SystemMonitor::start();
+        let extras = Arc::new(Mutex::new(initial_extras(&monitor)));
+        let (tx, _rx) = mpsc::channel();
+        Adapter {
+            handle,
+            cache,
+            monitor,
+            extras,
+            tx,
+            stop: Arc::new(AtomicBool::new(false)),
+            worker: Mutex::new(None),
+        }
+    }
+
+    /// #8: a corrupt fonts.json must be rejected without overwriting the file
+    /// or clearing the load error.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn corrupt_fonts_file_is_not_overwritten_and_error_is_kept() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!(
+            "notihub-adapter-fonts-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let config_home = dir.join("config");
+        let fonts_dir = config_home.join("notihub");
+        fs::create_dir_all(&fonts_dir).unwrap();
+        let corrupt = b"{ this is not valid json";
+        fs::write(fonts_dir.join("fonts.json"), corrupt).unwrap();
+        let _env = EnvGuard::set(&[
+            ("XDG_CONFIG_HOME", config_home.into_os_string()),
+            ("HOME", dir.join("home").into_os_string()),
+        ]);
+
+        let mut worker = make_worker("issue8-corrupt-fonts");
+        assert!(paths::user_fonts_file().starts_with(&fonts_dir));
+        worker.exec(Command::SetFont {
+            region: "global".into(),
+            role: "main".into(),
+            field: "size".into(),
+            value: "12".into(),
+        });
+        assert!(worker.config_error.is_some(), "font error must be surfaced");
+        assert_eq!(fs::read(fonts_dir.join("fonts.json")).unwrap(), corrupt);
+
+        // Repeating the edit keeps reporting the error instead of silently
+        // rebuilding an empty configuration.
+        worker.exec(Command::SetFont {
+            region: "global".into(),
+            role: "main".into(),
+            field: "size".into(),
+            value: "14".into(),
+        });
+        assert!(worker.config_error.is_some());
+        assert_eq!(fs::read(fonts_dir.join("fonts.json")).unwrap(), corrupt);
+    }
+
+    /// #19: the adapter injects running user systemd services as service
+    /// entries, so the UI service page can locate them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn services_backend_injects_systemd_units() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!(
+            "notihub-adapter-services-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let script = bin.join("systemctl");
+        fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s\\n' 'demo.service loaded active running Demo Service' 'notihub.service loaded active running notiHub'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let old_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut path = OsString::from(&bin);
+        path.push(":");
+        path.push(old_path);
+        let data = dir.join("data");
+        fs::create_dir_all(&data).unwrap();
+        let _env = EnvGuard::set(&[
+            ("PATH", path),
+            ("XDG_DATA_HOME", data.clone().into_os_string()),
+            ("XDG_DATA_DIRS", data.into_os_string()),
+            ("XDG_CONFIG_HOME", dir.join("config").into_os_string()),
+            ("HOME", dir.join("home").into_os_string()),
+        ]);
+
+        let adapter = make_adapter("issue19-services");
+        let services = adapter.services();
+        let demo = services
+            .iter()
+            .find(|s| s.id == "demo")
+            .expect("fake systemd unit must be injected");
+        assert_eq!(demo.kind, "service");
+        assert_eq!(demo.name, "Demo Service");
+        assert!(services.iter().all(|s| s.id != "notihub"), "own daemon unit excluded");
+    }
+
+    /// #36: an external system call that hangs is abandoned at the timeout so
+    /// it cannot stall the adapter worker.
+    #[test]
+    fn hanging_system_call_returns_none_at_timeout() {
+        let started = Instant::now();
+        let result = run_system_call("test-hang", || {
+            thread::sleep(Duration::from_millis(1500));
+            7u32
+        });
+        let elapsed = started.elapsed();
+        assert_eq!(result, None);
+        assert!(
+            elapsed >= Duration::from_millis(900) && elapsed < Duration::from_millis(1500),
+            "unexpected timeout duration: {elapsed:?}"
+        );
+    }
 }

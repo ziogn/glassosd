@@ -9,12 +9,16 @@
 //! * interface: `org.notihub.Control`
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use zbus::proxy;
 
 pub const BUS_NAME: &str = "org.notihub.Daemon";
 pub const OBJECT_PATH: &str = "/Control";
 pub const INTERFACE: &str = "org.notihub.Control";
+
+/// Upper bound for one D-Bus method call (and for connecting).
+const CALL_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientError {
@@ -114,7 +118,7 @@ impl ZbusClient {
                 .map_err(|e| ClientError::Connect(e.to_string()))?;
             match connect(&runtime, self.address.as_deref()) {
                 Ok(conn) => *guard = Some(Connected { runtime, conn }),
-                Err(e) => return Err(map_zbus(e)),
+                Err(e) => return Err(e),
             }
         }
         Ok(guard)
@@ -123,22 +127,56 @@ impl ZbusClient {
 
 macro_rules! proxy_call {
     ($self:expr, $method:ident $(, $arg:expr)*) => {{
-        let guard = $self.ensure_connected()?;
+        let mut guard = $self.ensure_connected()?;
         let connected = guard.as_ref().expect("connected above");
         let result = connected.runtime.block_on(async {
-            let proxy = ControlProxy::new(&connected.conn).await?;
-            proxy.$method($($arg),*).await
+            let call = async {
+                let proxy = ControlProxy::new(&connected.conn).await?;
+                proxy.$method($($arg),*).await
+            };
+            match tokio::time::timeout(CALL_TIMEOUT, call).await {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(err)) => Err(map_zbus(err)),
+                Err(_) => Err(timeout_error()),
+            }
         });
-        result.map_err(map_zbus)
+        if result.is_err() {
+            *guard = None;
+        }
+        result
     }};
 }
-fn connect(runtime: &tokio::runtime::Runtime, address: Option<&str>) -> zbus::Result<zbus::Connection> {
+fn connect(runtime: &tokio::runtime::Runtime, address: Option<&str>) -> Result<zbus::Connection, ClientError> {
     runtime.block_on(async {
-        match address {
-            Some(addr) => zbus::connection::Builder::address(addr)?.build().await,
-            None => zbus::Connection::session().await,
+        let connect = async {
+            match address {
+                Some(addr) => {
+                    zbus::connection::Builder::address(addr)?
+                        .method_timeout(CALL_TIMEOUT)
+                        .build()
+                        .await
+                }
+                None => {
+                    zbus::connection::Builder::session()?
+                        .method_timeout(CALL_TIMEOUT)
+                        .build()
+                        .await
+                }
+            }
+        };
+        match tokio::time::timeout(CALL_TIMEOUT, connect).await {
+            Ok(Ok(conn)) => Ok(conn),
+            Ok(Err(err)) => Err(map_zbus(err)),
+            Err(_) => Err(timeout_error()),
         }
     })
+}
+
+fn timeout_error() -> ClientError {
+    ClientError::Failed(format!(
+        "timed out after {} ms waiting for the notiHub daemon",
+        CALL_TIMEOUT.as_millis()
+    ))
 }
 
 fn map_zbus(err: zbus::Error) -> ClientError {
@@ -159,6 +197,7 @@ fn map_zbus(err: zbus::Error) -> ClientError {
                 ClientError::Failed(text)
             }
         }
+        zbus::Error::InputOutput(io) if io.kind() == std::io::ErrorKind::TimedOut => timeout_error(),
         other => ClientError::Connect(other.to_string()),
     }
 }
@@ -236,27 +275,39 @@ impl ControlClient for ZbusClient {
     }
 
     fn notification_owner_pid(&self) -> Result<Option<u32>, ClientError> {
-        let guard = self.ensure_connected()?;
+        let mut guard = self.ensure_connected()?;
         let connected = guard.as_ref().expect("connected above");
         let result = connected.runtime.block_on(async {
-            let reply = connected
-                .conn
-                .call_method(
-                    Some("org.freedesktop.DBus"),
-                    "/org/freedesktop/DBus",
-                    Some("org.freedesktop.DBus"),
-                    "GetConnectionUnixProcessID",
-                    &("org.freedesktop.Notifications",),
-                )
-                .await?;
-            reply.body().deserialize::<u32>()
+            let call = async {
+                let reply = connected
+                    .conn
+                    .call_method(
+                        Some("org.freedesktop.DBus"),
+                        "/org/freedesktop/DBus",
+                        Some("org.freedesktop.DBus"),
+                        "GetConnectionUnixProcessID",
+                        &("org.freedesktop.Notifications",),
+                    )
+                    .await?;
+                reply.body().deserialize::<u32>()
+            };
+            match tokio::time::timeout(CALL_TIMEOUT, call).await {
+                Ok(Ok(pid)) => Ok(Ok(pid)),
+                Ok(Err(err)) => Ok(Err(err)),
+                Err(_) => Err(timeout_error()),
+            }
         });
+        let result: Result<zbus::Result<u32>, ClientError> = result;
+        if result.is_err() {
+            *guard = None;
+        }
         match result {
-            Ok(pid) => Ok(Some(pid)),
-            Err(err) => match map_zbus(err) {
+            Ok(Ok(pid)) => Ok(Some(pid)),
+            Ok(Err(err)) => match map_zbus(err) {
                 ClientError::NotRunning => Ok(None),
                 other => Err(other),
             },
+            Err(err) => Err(err),
         }
     }
 }

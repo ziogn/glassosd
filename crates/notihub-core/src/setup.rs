@@ -122,7 +122,12 @@ impl SetupFs for SystemFs {
     }
 
     fn write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
-        fs::write(path, data)
+        let existed = path.exists();
+        fs::write(path, data)?;
+        if !existed {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(())
     }
 
     fn write_atomic(&self, path: &Path, data: &[u8]) -> io::Result<()> {
@@ -133,6 +138,7 @@ impl SetupFs for SystemFs {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
         fs::create_dir_all(&parent)?;
+        let existing_perms = fs::metadata(path).ok().map(|m| m.permissions());
         let file_name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -166,6 +172,12 @@ impl SetupFs for SystemFs {
         })();
         drop(file);
         if let Err(e) = write_result {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        let perms = existing_perms
+            .unwrap_or_else(|| fs::Permissions::from_mode(0o600));
+        if let Err(e) = fs::set_permissions(&tmp, perms) {
             let _ = fs::remove_file(&tmp);
             return Err(e);
         }
@@ -413,6 +425,8 @@ enum RecordedChange {
         path: String,
         original: Option<Vec<u8>>,
         backup: Option<String>,
+        #[serde(default)]
+        written: Option<Vec<u8>>,
     },
     PlasmaOsd {
         previous: Option<String>,
@@ -430,6 +444,8 @@ enum RecordedChange {
         path: String,
         original: Option<Vec<u8>>,
         backup: Option<String>,
+        #[serde(default)]
+        written: Option<Vec<u8>>,
     },
 }
 
@@ -443,11 +459,17 @@ struct SetupState {
     version: u32,
     #[serde(default)]
     changes: Vec<RecordedChange>,
+    /// Set before restarting services after portal files were written and
+    /// cleared only after every restart command succeeds. A failed restart
+    /// leaves this set so a later setup run retries the restart instead of
+    /// reporting the portal step as already done.
+    #[serde(default)]
+    portal_restart_pending: bool,
 }
 
 impl SetupState {
     fn empty() -> Self {
-        Self { version: STATE_VERSION, changes: Vec::new() }
+        Self { version: STATE_VERSION, changes: Vec::new(), portal_restart_pending: false }
     }
 }
 
@@ -473,7 +495,7 @@ fn load_state(env: &SetupEnv, fs: &dyn SetupFs) -> Result<SetupState, String> {
 
 fn save_state(env: &SetupEnv, fs: &dyn SetupFs, state: &SetupState) -> Result<(), String> {
     let path = env.state_file();
-    if state.changes.is_empty() {
+    if state.changes.is_empty() && !state.portal_restart_pending {
         if fs.exists(&path) {
             fs.remove_file(&path).map_err(|e| e.to_string())?;
         }
@@ -889,6 +911,9 @@ fn disable_autostart(
         None => None,
     };
     if let Err(e) = write_new_file(fs, &user_path, new_contents.as_bytes()) {
+        if let Some(backup_path) = &backup {
+            let _ = fs.remove_file(Path::new(backup_path));
+        }
         report.step(
             "autostart",
             StepStatus::Failed(e.to_string()),
@@ -900,6 +925,7 @@ fn disable_autostart(
         path: path_string(&user_path),
         original: original.clone(),
         backup: backup.clone(),
+        written: Some(new_contents.as_bytes().to_vec()),
     };
     if let Err(e) = record_change(env, fs, state, change) {
         let restored = match &original {
@@ -942,14 +968,14 @@ fn disable_autostart(
 pub fn portal_conf_notification_backend(contents: &str) -> Option<String> {
     for raw in contents.lines() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
         if key.trim() == PORTAL_INTERFACE_KEY {
-            let value = value.split(['#', ';']).next().unwrap_or(value).trim();
+            let value = value.split('#').next().unwrap_or(value).trim();
             if !value.is_empty() {
                 return Some(value.to_string());
             }
@@ -976,6 +1002,12 @@ fn current_portal_backend(env: &SetupEnv, fs: &dyn SetupFs) -> Option<String> {
 
 /// Content written to portal config files.
 pub fn portal_conf_contents(desktop: &str) -> String {
+    portal_conf_contents_preserving(desktop, &[])
+}
+
+/// Content written to portal config files, keeping other configured backends
+/// after notiHub so they remain available as fallbacks.
+fn portal_conf_contents_preserving(desktop: &str, other_backends: &[String]) -> String {
     let mut contents = String::from(
         "# Written by notihub-setup.\n\
 # Sandboxed apps reach a notification daemon only through the portal, and the\n\
@@ -986,8 +1018,26 @@ pub fn portal_conf_contents(desktop: &str) -> String {
     if !desktop.is_empty() {
         contents.push_str(&format!("default={desktop}\n"));
     }
-    contents.push_str("org.freedesktop.impl.portal.Notification=notihub\n");
+    let mut backends = vec![PORTAL_BACKEND.to_string()];
+    for backend in other_backends {
+        if !backend.is_empty() && !backends.contains(backend) {
+            backends.push(backend.clone());
+        }
+    }
+    contents.push_str(&format!(
+        "org.freedesktop.impl.portal.Notification={}\n",
+        backends.join(";")
+    ));
     contents
+}
+
+fn portal_backend_list(value: &str) -> Vec<String> {
+    value
+        .split([';', ','])
+        .map(str::trim)
+        .filter(|backend| !backend.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn portal_conf_file_names(desktop: &str) -> Vec<String> {
@@ -1013,8 +1063,13 @@ fn portal_step(
         Message::plain("2. Flatpak / portal notification routing"),
     );
     let current = current_portal_backend(env, fs);
+    let current_backends = current
+        .as_deref()
+        .map(portal_backend_list)
+        .unwrap_or_default();
+    let routes_to_notihub = current_backends.iter().any(|backend| backend == PORTAL_BACKEND);
     match &current {
-        Some(backend) if backend == PORTAL_BACKEND => {
+        Some(_) if routes_to_notihub && !state.portal_restart_pending => {
             report.step(
                 "portal",
                 StepStatus::AlreadyDone,
@@ -1022,131 +1077,192 @@ fn portal_step(
             );
             return;
         }
+        Some(_) if routes_to_notihub => {
+            report.note(Message::plain(
+                "Portal routing was written by an earlier run whose service restart failed; retrying the restart.",
+            ));
+        }
         Some(backend) => report.note(Message::new(
             "The notification portal is currently handled by '%1'.",
             [backend.clone()],
         )),
         None => report.note(Message::plain("No notification portal backend is configured.")),
     }
-    let descriptor_found = env.data_search_dirs.iter().any(|dir| {
-        fs.exists(
-            &dir.join("xdg-desktop-portal")
-                .join("portals")
-                .join("notihub.portal"),
-        )
-    });
-    if !descriptor_found {
-        report.step(
-            "portal",
-            StepStatus::Failed("notihub.portal is not installed".to_string()),
-            Message::plain("notihub.portal is not installed, so the portal cannot find notiHub."),
-        );
-        return;
-    }
-    if !ask(
-        confirm,
-        assume_yes,
-        Message::plain(
-            "notiHub can serve the portal directly. Route portal notifications to notiHub?",
-        ),
-    ) {
-        report.step(
-            "portal",
-            StepStatus::Declined,
-            Message::plain("Portal routing left alone"),
-        );
-        return;
-    }
-    let desktop = env.desktop_name();
-    let contents = portal_conf_contents(&desktop);
-    for name in portal_conf_file_names(&desktop) {
-        let path = env.portal_conf_dir().join(&name);
-        let original = if fs.exists(&path) {
-            match fs.read(&path) {
-                Ok(bytes) => Some(bytes),
-                Err(e) => {
-                    let detail = e.to_string();
-                    report.step(
-                        "portal",
-                        StepStatus::Failed(detail.clone()),
-                        Message::new(
-                            "Could not write %1: %2",
-                            [path_string(&path), detail],
-                        ),
-                    );
-                    return;
+    if !routes_to_notihub {
+        let descriptor_found = env.data_search_dirs.iter().any(|dir| {
+            fs.exists(
+                &dir.join("xdg-desktop-portal")
+                    .join("portals")
+                    .join("notihub.portal"),
+            )
+        });
+        if !descriptor_found {
+            report.step(
+                "portal",
+                StepStatus::Failed("notihub.portal is not installed".to_string()),
+                Message::plain("notihub.portal is not installed, so the portal cannot find notiHub."),
+            );
+            return;
+        }
+        if !ask(
+            confirm,
+            assume_yes,
+            Message::plain(
+                "notiHub can serve the portal directly. Route portal notifications to notiHub?",
+            ),
+        ) {
+            report.step(
+                "portal",
+                StepStatus::Declined,
+                Message::plain("Portal routing left alone"),
+            );
+            return;
+        }
+        let desktop = env.desktop_name();
+        let contents = portal_conf_contents_preserving(&desktop, &current_backends);
+        state.portal_restart_pending = true;
+        if let Err(e) = save_state(env, fs, state) {
+            state.portal_restart_pending = false;
+            report.step(
+                "portal",
+                StepStatus::Failed(e.clone()),
+                Message::new("Could not write setup state: %1", [e]),
+            );
+            return;
+        }
+        for name in portal_conf_file_names(&desktop) {
+            let path = env.portal_conf_dir().join(&name);
+            let original = if fs.exists(&path) {
+                match fs.read(&path) {
+                    Ok(bytes) => Some(bytes),
+                    Err(e) => {
+                        let detail = e.to_string();
+                        report.step(
+                            "portal",
+                            StepStatus::Failed(detail.clone()),
+                            Message::new(
+                                "Could not write %1: %2",
+                                [path_string(&path), detail],
+                            ),
+                        );
+                        return;
+                    }
                 }
+            } else {
+                None
+            };
+            let backup = match &original {
+                Some(bytes) => match backup_bytes(env, fs, state, &path, bytes) {
+                    Ok(path) => Some(path),
+                    Err(e) => {
+                        let detail = e.to_string();
+                        report.step(
+                            "portal",
+                            StepStatus::Failed(detail.clone()),
+                            Message::new(
+                                "Could not write %1: %2",
+                                [path_string(&path), detail],
+                            ),
+                        );
+                        return;
+                    }
+                },
+                None => None,
+            };
+            if let Err(e) = write_new_file(fs, &path, contents.as_bytes()) {
+                if let Some(backup_path) = &backup {
+                    let _ = fs.remove_file(Path::new(backup_path));
+                }
+                let detail = e.to_string();
+                report.step(
+                    "portal",
+                    StepStatus::Failed(detail.clone()),
+                    Message::new(
+                        "Could not write %1: %2",
+                        [path_string(&path), detail],
+                    ),
+                );
+                return;
             }
-        } else {
-            None
-        };
-        let backup = match &original {
-            Some(bytes) => match backup_bytes(env, fs, state, &path, bytes) {
-                Ok(path) => Some(path),
-                Err(e) => {
-                    let detail = e.to_string();
-                    report.step(
-                        "portal",
-                        StepStatus::Failed(detail.clone()),
-                        Message::new(
-                            "Could not write %1: %2",
-                            [path_string(&path), detail],
-                        ),
-                    );
-                    return;
+            let change = RecordedChange::PortalFile {
+                path: path_string(&path),
+                original: original.clone(),
+                backup: backup.clone(),
+                written: Some(contents.as_bytes().to_vec()),
+            };
+            if let Err(e) = record_change(env, fs, state, change) {
+                let restored = match &original {
+                    Some(bytes) => write_new_file(fs, &path, bytes),
+                    None => {
+                        if fs.exists(&path) {
+                            fs.remove_file(&path)
+                        } else {
+                            Ok(())
+                        }
+                    }
+                };
+                if restored.is_ok() {
+                    if let Some(backup_path) = &backup {
+                        let _ = fs.remove_file(Path::new(backup_path));
+                    }
                 }
-            },
-            None => None,
-        };
-        if let Err(e) = write_new_file(fs, &path, contents.as_bytes()) {
-            let detail = e.to_string();
+                let detail = if restored.is_ok() {
+                    e.clone()
+                } else {
+                    format!("{e}; could not roll back {}", path.display())
+                };
+                report.step(
+                    "portal",
+                    StepStatus::Failed(detail.clone()),
+                    Message::new("Could not write setup state: %1", [detail]),
+                );
+                return;
+            }
+        }
+    }
+    let check = |program: &str, args: &[&str], label: &str| -> Result<(), String> {
+        match runner.run(program, args) {
+            Ok(output) if output.success() => Ok(()),
+            Ok(output) => Err(format!("{label}: {}", command_detail(&output))),
+            Err(e) => Err(format!("{label}: {e}")),
+        }
+    };
+    let commands: [(&str, &[&str], &str); 3] = [
+        ("systemctl", &["--user", "restart", NOTIHUB_SERVICE], "Could not restart notiHub"),
+        ("sleep", &["1"], "Could not wait for notiHub"),
+        (
+            "systemctl",
+            &["--user", "restart", PORTAL_SERVICE],
+            "Could not restart xdg-desktop-portal",
+        ),
+    ];
+    for (program, args, label) in commands {
+        if let Err(detail) = check(program, args, label) {
             report.step(
                 "portal",
                 StepStatus::Failed(detail.clone()),
                 Message::new(
-                    "Could not write %1: %2",
-                    [path_string(&path), detail],
+                    "Could not finish portal setup: %1. Fix the service and run notihub-setup again.",
+                    [detail],
                 ),
             );
+            report.note(Message::plain(
+                "The portal configuration files were written; run notihub-setup again after fixing the service.",
+            ));
             return;
         }
-        let change = RecordedChange::PortalFile {
-            path: path_string(&path),
-            original: original.clone(),
-            backup: backup.clone(),
-        };
-        if let Err(e) = record_change(env, fs, state, change) {
-            let restored = match &original {
-                Some(bytes) => write_new_file(fs, &path, bytes),
-                None => {
-                    if fs.exists(&path) {
-                        fs.remove_file(&path)
-                    } else {
-                        Ok(())
-                    }
-                }
-            };
-            if restored.is_ok() {
-                if let Some(backup_path) = &backup {
-                    let _ = fs.remove_file(Path::new(backup_path));
-                }
-            }
-            let detail = if restored.is_ok() {
-                e.clone()
-            } else {
-                format!("{e}; could not roll back {}", path.display())
-            };
+    }
+    if state.portal_restart_pending {
+        state.portal_restart_pending = false;
+        if let Err(e) = save_state(env, fs, state) {
             report.step(
                 "portal",
-                StepStatus::Failed(detail.clone()),
-                Message::new("Could not write setup state: %1", [detail]),
+                StepStatus::Failed(e.clone()),
+                Message::new("Could not write setup state: %1", [e]),
             );
             return;
         }
     }
-    let _ = runner.run("systemctl", &["--user", "restart", NOTIHUB_SERVICE]);
-    let _ = runner.run("sleep", &["1"]);
-    let _ = runner.run("systemctl", &["--user", "restart", PORTAL_SERVICE]);
     report.step(
         "portal",
         StepStatus::Changed,
@@ -1575,10 +1691,47 @@ fn undo_file_change(
     step_id: &'static str,
     path: &str,
     original: &Option<Vec<u8>>,
+    written: &Option<Vec<u8>>,
     fs: &dyn SetupFs,
     portal_file_changed: bool,
 ) -> Result<UndoOutcome, (&'static str, String, Message)> {
     let target = PathBuf::from(path);
+    if let Some(expected) = written {
+        match fs.read(&target) {
+            Ok(current) if &current == expected => {}
+            Ok(_) => {
+                let detail = "file was modified after setup".to_string();
+                return Err((
+                    step_id,
+                    detail,
+                    Message::new("Could not restore %1: the file changed since setup", [path.to_string()]),
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if original.is_none() {
+                    return Ok(UndoOutcome {
+                        step_id,
+                        message: Message::new("Removed %1", [path.to_string()]),
+                        portal_file_changed: false,
+                    });
+                }
+                let detail = "file was removed after setup".to_string();
+                return Err((
+                    step_id,
+                    detail,
+                    Message::new("Could not restore %1: the file changed since setup", [path.to_string()]),
+                ));
+            }
+            Err(e) => {
+                let detail = e.to_string();
+                return Err((
+                    step_id,
+                    detail.clone(),
+                    Message::new("Could not restore %1: %2", [path.to_string(), detail]),
+                ));
+            }
+        }
+    }
     match original {
         Some(bytes) => {
             if let Err(e) = write_new_file(fs, &target, bytes) {
@@ -1632,11 +1785,11 @@ fn undo_change(
 ) -> Result<UndoOutcome, (&'static str, String, Message)> {
     let _ = env;
     match change {
-        RecordedChange::PortalFile { path, original, .. } => {
-            undo_file_change("undo-portal", path, original, fs, true)
+        RecordedChange::PortalFile { path, original, written, .. } => {
+            undo_file_change("undo-portal", path, original, written, fs, true)
         }
-        RecordedChange::Autostart { path, original, .. } => {
-            undo_file_change("undo-autostart", path, original, fs, false)
+        RecordedChange::Autostart { path, original, written, .. } => {
+            undo_file_change("undo-autostart", path, original, written, fs, false)
         }
         RecordedChange::PlasmaOsd { previous } => {
             let value = previous.as_deref().unwrap_or("true");
@@ -1803,6 +1956,9 @@ pub fn run_undo(
     }
     remaining.reverse();
     state.changes = remaining;
+    if portal_touched {
+        state.portal_restart_pending = false;
+    }
     if let Err(e) = save_state(env, fs, &state) {
         report.step(
             "undo",

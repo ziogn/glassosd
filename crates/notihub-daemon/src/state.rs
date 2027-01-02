@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Mutable daemon state shared by the D-Bus objects and the UI handle.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -13,8 +14,8 @@ use notihub_core::config::Config;
 use notihub_core::history::HistoryModel;
 use notihub_core::migration::LegacyNotice;
 use notihub_core::model::{ModelSettings, NotificationModel};
-use notihub_core::notification::PORTAL_MASK;
-use notihub_core::rules::Rules;
+use notihub_core::notification::{CloseReason, PORTAL_MASK};
+use notihub_core::rules::{CommandPlan, Rules};
 use notihub_core::snooze::SnoozeStore;
 use notihub_core::sound::{PlayerCache, SoundGate};
 use tokio::sync::{broadcast, watch};
@@ -168,6 +169,12 @@ pub struct State {
     pub paths: DataPaths,
     /// Notification currently hovered by the pointer (pauses its timeout).
     pub hovered: Option<u32>,
+    /// Rule commands produced while the state lock is held; spawned by the
+    /// caller after releasing it (#5).
+    pub pending_commands: Vec<CommandPlan>,
+    /// Recently closed notification ids and reasons, used to reconcile job
+    /// state after a broadcast lag without re-deriving it from the model (#14).
+    pub recent_closed: VecDeque<(u32, CloseReason)>,
 }
 
 impl State {
@@ -225,6 +232,8 @@ impl State {
             shutting_down: false,
             paths,
             hovered: None,
+            pending_commands: Vec::new(),
+            recent_closed: VecDeque::new(),
         }
     }
 
@@ -245,7 +254,15 @@ impl State {
     /// Re-read configuration files and apply them live to the model, rules,
     /// history and sound gate. Mirrors C++ reloadAllFromConfig().
     pub fn apply_config(&mut self, now_ms: i64) {
-        self.config.reload();
+        let mut config = self.config.clone();
+        config.reload();
+        self.apply_loaded_config(config, now_ms);
+    }
+
+    /// Apply an already loaded configuration to the live state. No file IO.
+    pub fn apply_loaded_config(&mut self, config: Config, now_ms: i64) {
+        self.config = config;
+        self.volume_sound_deadline_ms = None;
         self.settings = DaemonSettings::from_config(&self.config);
         let new_modules = ModuleSwitches::from_config(&self.config);
         if new_modules != self.modules {
@@ -272,6 +289,21 @@ impl State {
         let collapsed = notihub_core::rules::always_collapsed_apps(&self.config);
         self.history.reload_rules(collapsed);
         self.sound.set_settings(s.sounds.clone());
+    }
+
+    pub fn record_closed(&mut self, id: u32, reason: CloseReason) {
+        self.recent_closed.push_back((id, reason));
+        while self.recent_closed.len() > 512 {
+            self.recent_closed.pop_front();
+        }
+    }
+
+    pub fn close_reason(&self, id: u32) -> Option<CloseReason> {
+        self.recent_closed
+            .iter()
+            .rev()
+            .find(|(closed_id, _)| *closed_id == id)
+            .map(|(_, reason)| *reason)
     }
 
     pub fn hints(&self) -> Vec<LegacyHint> {
@@ -346,6 +378,9 @@ pub struct Shared {
     pub started: Instant,
     pub shutdown_flag: AtomicBool,
     pub loop_tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// Serializes configuration file IO so revisions and writes stay ordered
+    /// without holding the global state lock (#5).
+    pub config_io: Mutex<()>,
 }
 
 impl Shared {
@@ -373,6 +408,21 @@ impl Shared {
 
     pub fn shutdown(&self) {
         self.shutdown_flag.store(true, Ordering::SeqCst);
+    }
+
+    /// Flush any debounced history snapshot synchronously on shutdown (#17).
+    /// The file write runs outside the state lock.
+    pub fn flush_history_on_shutdown(&self) -> io::Result<()> {
+        let job = {
+            let mut st = self.state.lock().unwrap();
+            st.history.take_save_job()
+        };
+        let Some(job) = job else {
+            return Ok(());
+        };
+        let result = job.write();
+        let mut st = self.state.lock().unwrap();
+        st.history.finish_save(job, result)
     }
 }
 

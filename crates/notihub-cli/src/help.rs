@@ -3,7 +3,7 @@
 use notihub_core::i18n::{lookupf, Lang};
 
 /// Program version; matches the workspace package version.
-pub const VERSION: &str = "1.0.0";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandSpec {
@@ -190,7 +190,7 @@ mod tests {
     fn help_is_bilingual_and_lists_every_command() {
         for lang in [Lang::En, Lang::ZhCn] {
             let text = help_text(lang);
-            assert!(text.contains("notiHub 1.0.0"));
+            assert!(text.contains(&format!("notiHub {}", VERSION)));
             assert!(text.contains("Usage: notihubctl <command> [arguments]") || text.contains("用法：notihubctl <命令> [参数]"));
             for cmd in COMMANDS {
                 assert!(text.contains(cmd.invocation), "missing {} in help", cmd.invocation);
@@ -207,11 +207,18 @@ mod tests {
     }
 
     #[test]
+    fn version_is_derived_from_package_version() {
+        assert_eq!(VERSION, env!("CARGO_PKG_VERSION"));
+        assert!(help_text(Lang::En).contains(&format!("notiHub {}", env!("CARGO_PKG_VERSION"))));
+    }
+
+    #[test]
     fn setup_help_is_bilingual() {
         let en = setup_help_text(Lang::En);
         let zh = setup_help_text(Lang::ZhCn);
+        let version = format!("notiHub {}", VERSION);
         for text in [&en, &zh] {
-            for needle in ["notiHub 1.0.0", "--yes", "--undo", "-h, --help", "--version"] {
+            for needle in [version.as_str(), "--yes", "--undo", "-h, --help", "--version"] {
                 assert!(text.contains(needle), "missing {needle} in {text}");
             }
         }

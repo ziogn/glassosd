@@ -4,6 +4,7 @@
 
 use crate::MediaAction;
 use std::collections::HashMap;
+use std::time::Duration;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedValue, Value};
 
@@ -38,9 +39,23 @@ pub enum MprisPoll {
 
 const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 const PATH: &str = "/org/mpris/MediaPlayer2";
+const MPRIS_TIMEOUT: Duration = Duration::from_millis(500);
+
+fn connection_with_timeout(
+    builder: zbus::blocking::connection::Builder,
+) -> Option<Connection> {
+    builder.method_timeout(MPRIS_TIMEOUT).build().ok()
+}
 
 fn session() -> Option<Connection> {
-    Connection::session().ok()
+    connection_with_timeout(zbus::blocking::connection::Builder::session().ok()?)
+}
+
+#[cfg(test)]
+fn session_at(address: &str) -> Option<Connection> {
+    connection_with_timeout(
+        zbus::blocking::connection::Builder::address(address).ok()?,
+    )
 }
 
 pub fn list_players(conn: &Connection) -> Option<Vec<String>> {
@@ -198,9 +213,13 @@ fn poll_observed_with(conn: &Connection) -> MprisPoll {
 
 pub fn send(action: MediaAction) -> bool {
     let Some(conn) = session() else { return false };
+    send_with(&conn, action)
+}
+
+fn send_with(conn: &Connection, action: MediaAction) -> bool {
     let Some(player) = best_player(&conn) else { return false };
     let dest = format!("org.mpris.MediaPlayer2.{}", player.player);
-    let Ok(proxy) = Proxy::new(&conn, dest.as_str(), PATH, PLAYER_IFACE) else {
+    let Ok(proxy) = Proxy::new(conn, dest.as_str(), PATH, PLAYER_IFACE) else {
         return false;
     };
     let method = match action {
@@ -232,5 +251,90 @@ mod tests {
         };
         assert_eq!(state.player, "spotify");
         assert_eq!(state.playback, "playing");
+    }
+
+    #[test]
+    fn mpris_method_calls_time_out_instead_of_blocking() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Child, Command, Stdio};
+        use std::sync::mpsc;
+        use std::time::Instant;
+
+        struct Bus(Child);
+        impl Drop for Bus {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        struct SlowPlayer;
+        #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
+        impl SlowPlayer {
+            async fn play_pause(&self) {
+                // Keep the method pending without blocking the shared zbus runtime.
+                std::future::pending::<()>().await;
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "notihub-mpris-timeout-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("bus");
+        let config = dir.join("bus.conf");
+        let xml = format!(
+            r#"<busconfig><type>session</type><listen>unix:path={}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/>
+<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"#,
+            socket.display()
+        );
+        std::fs::write(&config, xml).unwrap();
+        let mut child = Command::new("dbus-daemon")
+            .arg(format!("--config-file={}", config.display()))
+            .arg("--print-address=1")
+            .arg("--nofork")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("dbus-daemon must be installed for this test");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let address = line.trim().to_string();
+        let bus = Bus(child);
+
+        let (ready_tx, ready_rx) = mpsc::channel::<()>();
+        let service_address = address.clone();
+        std::thread::spawn(move || {
+            let conn = zbus::blocking::connection::Builder::address(service_address.as_str())
+                .unwrap()
+                .name("org.mpris.MediaPlayer2.slow")
+                .unwrap()
+                .serve_at(PATH, SlowPlayer)
+                .unwrap()
+                .build()
+                .unwrap();
+            let _ = ready_tx.send(());
+            std::thread::sleep(Duration::from_millis(2500));
+            drop(conn);
+        });
+        ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let conn = session_at(&address).expect("connect to private bus");
+        let started = Instant::now();
+        assert!(!send_with(&conn, MediaAction::PlayPause));
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(300) && elapsed < Duration::from_millis(1500),
+            "MPRIS call was not bounded by the timeout: {elapsed:?}"
+        );
+        drop(conn);
+        drop(bus);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
